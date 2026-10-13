@@ -1,0 +1,223 @@
+/**
+ * Agents — the deck (MEMEX_DECK_PLAN.md C1). A list of saved agent builds with
+ * Create / Open / Duplicate / Delete; opening one enters the Loadout grid bound to
+ * that build. Edits save as you make them — there is no save button to forget.
+ *
+ * Deploying a build into a roster seat is C2 and is not claimed here.
+ */
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { loadCatalog } from "../../lib/catalog";
+import { createBuild, duplicateBuild, equippedIn, type AgentBuild } from "../../lib/deck";
+import { listDeck, removeBuild, saveBuild } from "../../lib/deck-client";
+import { itemById } from "../../lib/loadout";
+import { PioneerEmblem } from "../swarm/pioneerArt";
+import { LoadoutView, RARITY_GLOW, seatOf } from "./LoadoutView";
+
+const HEX = "polygon(50% 0%, 93% 25%, 93% 75%, 50% 100%, 7% 75%, 7% 25%)";
+
+const SAVE_DELAY_MS = 250;
+
+function when(iso?: string): string {
+  if (!iso) return "never";
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? "unknown" : d.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+}
+
+export function AgentsView() {
+  const { catalog, error: catalogError } = useMemo(() => loadCatalog(), []);
+  const [builds, setBuilds] = useState<AgentBuild[]>([]);
+  const [skipped, setSkipped] = useState<Array<{ file: string; reason: string }>>([]);
+  const [loading, setLoading] = useState(true);
+  const [notice, setNotice] = useState("");
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [creating, setCreating] = useState(false);
+  const [newName, setNewName] = useState("");
+
+  const total = catalog ? catalog.slots.filter(s => s.id !== "belt").length + 3 : 14;
+
+  const refresh = useCallback(async () => {
+    try {
+      const listing = await listDeck();
+      setBuilds(listing.builds);
+      setSkipped(listing.skipped);
+    } catch (e) {
+      setNotice(`Could not read the deck: ${e instanceof Error ? e.message : String(e)}`);
+    } finally { setLoading(false); }
+  }, []);
+  useEffect(() => { void refresh(); }, [refresh]);
+
+  // Edits from the editor are applied to the list immediately and written after a
+  // short pause; the last write is flushed if the editor closes first.
+  const pending = useRef<{ build: AgentBuild; timer: ReturnType<typeof setTimeout> } | null>(null);
+  const writePending = useCallback(async () => {
+    const p = pending.current;
+    if (!p) return;
+    clearTimeout(p.timer);
+    pending.current = null;
+    try { await saveBuild(p.build); } catch (e) { setNotice(`Not saved: ${e instanceof Error ? e.message : String(e)}`); }
+  }, []);
+  useEffect(() => () => { void writePending(); }, [writePending]);
+
+  const onBuildChange = useCallback((build: AgentBuild) => {
+    setBuilds(list => list.some(b => b.id === build.id) ? list.map(b => b.id === build.id ? build : b) : [build, ...list]);
+    if (pending.current) clearTimeout(pending.current.timer);
+    pending.current = { build, timer: setTimeout(() => { void writePending(); }, SAVE_DELAY_MS) };
+  }, [writePending]);
+
+  const create = async () => {
+    if (!catalog) return;
+    const build = createBuild(catalog, newName);
+    try {
+      await saveBuild(build);
+      setBuilds(list => [build, ...list]);
+      setCreating(false);
+      setNewName("");
+      setOpenId(build.id);
+    } catch (e) { setNotice(`Not created: ${e instanceof Error ? e.message : String(e)}`); }
+  };
+
+  const duplicate = async (build: AgentBuild) => {
+    const copy = duplicateBuild(build);
+    try {
+      await saveBuild(copy);
+      setBuilds(list => [copy, ...list]);
+      setNotice(`Duplicated as “${copy.name}”.`);
+    } catch (e) { setNotice(`Not duplicated: ${e instanceof Error ? e.message : String(e)}`); }
+  };
+
+  const remove = async (build: AgentBuild) => {
+    if (!window.confirm(`Delete “${build.name}”? This removes its build file and cannot be undone.`)) return;
+    try {
+      await removeBuild(build.id);
+      setBuilds(list => list.filter(b => b.id !== build.id));
+      setNotice(`Deleted “${build.name}”.`);
+    } catch (e) { setNotice(`Not deleted: ${e instanceof Error ? e.message : String(e)}`); }
+  };
+
+  const open = builds.find(b => b.id === openId);
+  if (open) {
+    return (
+      <LoadoutView
+        build={open}
+        onBuildChange={onBuildChange}
+        onBack={() => { void writePending().then(() => { setOpenId(null); void refresh(); }); }}
+      />
+    );
+  }
+
+  return (
+    <div className="flex-1 overflow-y-auto p-4 lg:p-6">
+      <div className="mx-auto w-full max-w-4xl">
+        <div className="flex items-start justify-between gap-4">
+          <div>
+            <div className="mb-3 h-1 w-10 rounded-full bg-accent/70" aria-hidden="true" />
+            <h1 className="text-xl font-semibold text-text">Agents</h1>
+            <p className="mt-1 max-w-xl text-sm text-muted">Build named agents from models, skills and tools. Each one speaks for a Pioneer and is saved as its own file.</p>
+          </div>
+          {!creating && (
+            <button
+              onClick={() => setCreating(true)}
+              disabled={!catalog}
+              className="shrink-0 rounded-lg bg-accent px-3 py-2 text-sm font-medium text-canvas hover:bg-accentdim disabled:opacity-50"
+            >
+              Create agent
+            </button>
+          )}
+        </div>
+
+        {catalogError && <div className="mt-3 text-xs text-yellow">Catalog unavailable: {catalogError}</div>}
+
+        {creating && (
+          <form
+            className="mt-4 flex flex-wrap items-center gap-2 rounded-lg border border-border/60 bg-surface2/30 p-3"
+            onSubmit={(e) => { e.preventDefault(); void create(); }}
+          >
+            <label className="sr-only" htmlFor="new-agent-name">Agent name</label>
+            <input
+              id="new-agent-name"
+              autoFocus
+              value={newName}
+              onChange={(e) => setNewName(e.target.value)}
+              placeholder="Name your agent"
+              className="min-w-0 flex-1 rounded-lg border border-border/60 bg-surface2 px-3 py-2 text-sm text-text focus:outline-none focus:ring-1 focus:ring-accent/60"
+            />
+            <button type="submit" className="rounded-lg bg-accent px-3 py-2 text-sm font-medium text-canvas hover:bg-accentdim">Create</button>
+            <button type="button" onClick={() => { setCreating(false); setNewName(""); }} className="rounded-lg border border-border/60 px-3 py-2 text-sm text-muted hover:text-text">Cancel</button>
+          </form>
+        )}
+
+        {notice && <div role="status" className="mt-3 text-xs text-muted">{notice}</div>}
+
+        {skipped.length > 0 && (
+          <div role="alert" className="mt-3 rounded-lg border border-yellow/40 bg-yellow/5 p-3 text-xs text-yellow">
+            {skipped.length} build file{skipped.length === 1 ? "" : "s"} could not be read and {skipped.length === 1 ? "was" : "were"} left untouched:
+            <ul className="mt-1 list-disc pl-5 text-muted">
+              {skipped.map(s => <li key={s.file}><span className="font-mono">{s.file}</span> — {s.reason}</li>)}
+            </ul>
+          </div>
+        )}
+
+        {loading ? (
+          <div className="mt-8 text-sm text-muted">Loading agents…</div>
+        ) : builds.length === 0 ? (
+          <div className="mt-10 rounded-xl border border-dashed border-border/60 p-8 text-center">
+            <div className="text-base text-text">No agents yet</div>
+            <p className="mx-auto mt-1 max-w-sm text-sm text-muted">Create one to pick its model, skills and tools on the loadout grid.</p>
+          </div>
+        ) : (
+          <ul className="mt-5 grid gap-3 sm:grid-cols-2">
+            {builds.map(build => {
+              const seat = seatOf(build.seat);
+              const core = catalog ? itemById(catalog, "weapon", typeof build.gear.weapon === "string" ? build.gear.weapon : null) : null;
+              // The medallion is the agent's identity, so it stays Memex teal; rarity colours
+              // (mythic is red, which reads as an error) appear only on the core-model chip.
+              const hue = "#00cca8";
+              const coreHue = core ? (RARITY_GLOW[core.rarity] ?? RARITY_GLOW.common!) : undefined;
+              const count = equippedIn(build);
+              return (
+                <li
+                  key={build.id}
+                  data-testid={`agent-${build.id}`}
+                  className="group flex flex-col rounded-xl border border-border/60 bg-gradient-to-br from-surface2/50 to-surface p-4 transition-colors hover:border-accent/40"
+                >
+                  <div className="flex items-start gap-3">
+                    <div className="relative h-12 w-12 shrink-0" style={{ filter: `drop-shadow(0 0 6px ${hue}40)` }} aria-hidden="true">
+                      <div className="absolute inset-0" style={{ clipPath: HEX, background: hue }} />
+                      <div className="absolute inset-[2px] flex items-center justify-center bg-canvas" style={{ clipPath: HEX, color: hue }}>
+                        <PioneerEmblem seat={seat.key} size={22} />
+                      </div>
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <h2 className="truncate text-sm font-semibold text-text" title={build.name}>{build.name}</h2>
+                      <div className="mt-0.5 text-[10px] uppercase tracking-widest text-muted">
+                        {build.seat ? `${seat.label}${seat.persona ? ` · ${seat.persona}` : ""}` : "Draft · no seat yet"}
+                      </div>
+                    </div>
+                  </div>
+                  <p className="mt-3 line-clamp-2 min-h-[2.25rem] text-xs text-muted">{build.intent || "No intent written yet."}</p>
+                  <div className="mt-3 flex items-center gap-2 text-[10px]">
+                    <span className="min-w-0 truncate rounded border border-border/60 bg-canvas/60 px-1.5 py-0.5 text-muted" style={coreHue ? { borderLeft: `2px solid ${coreHue}` } : undefined} title={core ? `Core model: ${core.name}` : "No core model equipped"}>
+                      {core ? core.name : "no core model"}
+                    </span>
+                    <span className="ml-auto shrink-0 font-mono text-faint">edited {when(build.updatedAt)}</span>
+                  </div>
+                  <div className="mt-2 flex items-center gap-2">
+                    <div className="h-1 flex-1 overflow-hidden rounded bg-surface" role="progressbar" aria-label="Equipped" aria-valuemin={0} aria-valuemax={total} aria-valuenow={count}>
+                      <div className="h-1 rounded bg-accent transition-all" style={{ width: `${Math.round((count / total) * 100)}%` }} />
+                    </div>
+                    <span className="font-mono text-[10px] text-faint">equipped {count}/{total}</span>
+                  </div>
+                  <div className="mt-4 flex gap-2">
+                    <button onClick={() => setOpenId(build.id)} aria-label={`Open ${build.name}`} className="flex-1 rounded-lg border border-accent/30 bg-accent/10 px-3 py-1.5 text-xs font-medium text-accent hover:bg-accent/20">Open</button>
+                    <button onClick={() => void duplicate(build)} aria-label={`Duplicate ${build.name}`} className="rounded-lg border border-border/60 px-3 py-1.5 text-xs text-muted hover:text-text">Duplicate</button>
+                    <button onClick={() => void remove(build)} aria-label={`Delete ${build.name}`} className="rounded-lg border border-border/60 px-3 py-1.5 text-xs text-red hover:bg-red/10">Delete</button>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </div>
+    </div>
+  );
+}

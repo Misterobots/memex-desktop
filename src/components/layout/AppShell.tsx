@@ -15,7 +15,7 @@ import { UserPermissionsView } from "../views/UserPermissionsView";
 import { PullRequestsView } from "../views/PullRequestsView";
 import { SchedulesView } from "../views/SchedulesView";
 import { SkillsView } from "../views/SkillsView";
-import { LoadoutView } from "../views/LoadoutView";
+import { AgentsView } from "../views/AgentsView";
 import { SitesView } from "../views/SitesView";
 import { DiffReviewModal } from "../shared/DiffReviewModal";
 import { ExportPanel }     from "../shared/ExportPanel";
@@ -61,7 +61,9 @@ function AppShellInner() {
         <StatusBar />
         <div className="flex flex-1 min-h-0">
           <UnifiedSidebar />
-          <div className="flex min-w-0 flex-1">
+          {/* Every routed view must fill the region: a view whose own root omits
+              flex-1 (Memory, Settings) otherwise shrinks to its content width. */}
+          <div className="flex min-h-0 min-w-0 flex-1 [&>*]:min-h-0 [&>*]:min-w-0 [&>*]:flex-1">
             {activeTab === "chat"      && <ChatView />}
             {activeTab === "research"  && <ResearchView />}
             {activeTab === "goals"     && <GoalsView />}
@@ -73,7 +75,7 @@ function AppShellInner() {
             {activeTab === "pulls"     && <PullRequestsView />}
             {activeTab === "schedules" && <SchedulesView />}
             {activeTab === "skills"    && <SkillsView />}
-            {activeTab === "loadout"   && <LoadoutView />}
+            {activeTab === "loadout"   && <AgentsView />}
             {activeTab === "sites"     && <SitesView />}
             {activeTab === "admin"     && <UserPermissionsView />}
             {activeTab === "settings"  && <SettingsView />}
