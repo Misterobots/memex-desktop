@@ -27,10 +27,16 @@ describe("GPU memory detection", () => {
   const GiB = 1024 ** 3;
 
   it("reads nvidia-smi MiB totals as GB", () => {
-    const stdout = "NVIDIA GeForce RTX 5060 Ti, 16311\r\nNVIDIA GeForce RTX 5060 Ti, 16311\r\n";
+    const stdout = "0, GPU-aaaa, NVIDIA GeForce RTX 5060 Ti, 16311\r\n1, GPU-bbbb, NVIDIA GeForce RTX 5060 Ti, 16311\r\n";
     expect(parseNvidiaSmiCsv(stdout)).toEqual([
-      { name: "NVIDIA GeForce RTX 5060 Ti", vramGb: 15.9 },
-      { name: "NVIDIA GeForce RTX 5060 Ti", vramGb: 15.9 },
+      { name: "NVIDIA GeForce RTX 5060 Ti", vramGb: 15.9, index: 0, id: "nvidia:GPU-aaaa", selectionSupported: true },
+      { name: "NVIDIA GeForce RTX 5060 Ti", vramGb: 15.9, index: 1, id: "nvidia:GPU-bbbb", selectionSupported: true },
+    ]);
+  });
+
+  it("does not make a GPU targetable when the driver cannot supply a UUID", () => {
+    expect(parseNvidiaSmiCsv("0, N/A, RTX 4090, 24576\n")).toEqual([
+      { name: "RTX 4090", vramGb: 24, index: 0 },
     ]);
   });
 
@@ -57,10 +63,10 @@ describe("GPU memory detection", () => {
     const calls: string[] = [];
     const gpus = await detectGpusWith("win32", async (command) => {
       calls.push(command);
-      if (command === "nvidia-smi") return "NVIDIA GeForce RTX 4090, 24576\n";
+      if (command === "nvidia-smi") return "0, GPU-4090, NVIDIA GeForce RTX 4090, 24576\n";
       return JSON.stringify({ Name: "NVIDIA GeForce RTX 4090", AdapterRAM: 4294967295 });
     });
-    expect(gpus).toEqual([{ name: "NVIDIA GeForce RTX 4090", vramGb: 24 }]);
+    expect(gpus).toEqual([{ name: "NVIDIA GeForce RTX 4090", vramGb: 24, index: 0, id: "nvidia:GPU-4090", selectionSupported: true }]);
     expect(calls).toEqual(["nvidia-smi"]);
   });
 
@@ -83,7 +89,7 @@ describe("GPU memory detection", () => {
   });
 
   it("recommends the top tier for a 24 GB card it could measure, and never a 4 GB tier for a saturated read", () => {
-    const measured = parseNvidiaSmiCsv("RTX 4090, 24576\n");
+    const measured = parseNvidiaSmiCsv("0, GPU-4090, RTX 4090, 24576\n");
     expect(recommendLocalModels(measured, 32)[0]?.model).toBe("qwen3.8:27b");
     const saturated = parseWmiGpus(JSON.stringify({ Name: "RTX 4090", AdapterRAM: 4294967295 }));
     const first = recommendLocalModels(saturated, 32)[0]?.model;

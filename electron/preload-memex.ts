@@ -64,9 +64,20 @@ contextBridge.exposeInMainWorld("memex", {
     },
   },
 
+  harness: {
+    status: () => ipcRenderer.invoke("harness:status"),
+    setManaged: (enabled: boolean) => ipcRenderer.invoke("harness:setManaged", enabled),
+    authorizeWebSocket: (url: string) => ipcRenderer.invoke("harness:authorizeWebSocket", url),
+    onStatus: (cb: (status: unknown) => void) => {
+      ipcRenderer.on("harness:changed", (_e, status) => cb(status));
+      return () => ipcRenderer.removeAllListeners("harness:changed");
+    },
+  },
+
   // File system
   fs: {
     readFile:     (path: string)                  => ipcRenderer.invoke("fs:readFile", path),
+    readFileBase64: (path: string)                => ipcRenderer.invoke("fs:readFileBase64", path),
     stat:         (path: string)                  => ipcRenderer.invoke("fs:stat", path),
     previewWrite: (path: string)                  => ipcRenderer.invoke("fs:previewWrite", path) as Promise<string>,
     writeFile:    (path: string, content: string) => ipcRenderer.invoke("fs:writeFile", path, content),
@@ -302,6 +313,22 @@ contextBridge.exposeInMainWorld("memex", {
   },
 
   gauntlet: { ...bridgeNamespace("gauntlet", { create: "create", get: "get", forSession: "forSession", patch: "patch", accept: "accept" }), resume: (id: string, clarification: string) => ipcRenderer.invoke("gauntlet:resume", id, clarification) },
+
+  skillRepo: {
+    list: (repo: string) => ipcRenderer.invoke("skillRepo:list", repo),
+    fetch: (repo: string, sha: string, dir: string) => ipcRenderer.invoke("skillRepo:fetch", repo, sha, dir),
+    install: (payload: unknown) => ipcRenderer.invoke("skillRepo:install", payload),
+  },
+
+  deck: {
+    list: () => ipcRenderer.invoke("deck:list"),
+    save: (build: unknown) => ipcRenderer.invoke("deck:save", build),
+    remove: (id: string) => ipcRenderer.invoke("deck:remove", id),
+  },
+
+  discovery: {
+    scanLan: () => ipcRenderer.invoke("discovery:scanLan"),
+  },
 
   localLlm: {
     inspect: () => ipcRenderer.invoke("localLlm:inspect"),

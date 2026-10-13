@@ -154,6 +154,15 @@ describe("readRuntimeTopology", () => {
     expect(result.nodes).toHaveLength(2);
   });
 
+  it("forwards a managed-harness header without changing the requested profile address", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify(LIVE), { status: 200 }));
+    await readRuntimeTopology("http://127.0.0.1:58152", fetchMock, { Authorization: "Bearer launch-secret" });
+    expect(fetchMock).toHaveBeenCalledWith(
+      "http://127.0.0.1:58152/api/v1/health/nodes",
+      expect.objectContaining({ headers: { Authorization: "Bearer launch-secret" } }),
+    );
+  });
+
   it("refuses an address that is not http(s) without fetching it", async () => {
     const fetchMock = vi.fn();
     const result = await readRuntimeTopology("file:///C:/secrets", fetchMock);

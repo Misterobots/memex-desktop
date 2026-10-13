@@ -62,7 +62,7 @@ function Step({
   nextDisabled?: boolean;
 }) {
   return (
-    <div className="flex flex-col h-full">
+    <div className="flex w-full flex-col">
       {/* Progress dots */}
       <div className="flex gap-1.5 mb-6">
         {Array.from({ length: total }).map((_, i) => (
@@ -74,7 +74,7 @@ function Step({
       <h2 className="text-xl font-semibold text-text mb-1">{title}</h2>
       <p className="text-xs text-muted mb-6">Step {index + 1} of {total}</p>
 
-      <div className="flex-1 min-h-0 space-y-4 overflow-y-auto pr-1">{children}</div>
+      <div className="space-y-4">{children}</div>
 
       <div className="flex gap-3 pt-6">
         {onBack && (
@@ -322,6 +322,13 @@ function AssignRow({
           />
         )}
       </div>
+
+      {row.key === "embedding" && (
+        <div className="rounded-lg border border-accent/25 bg-accent/5 px-2.5 py-2 text-[11px] text-muted" data-testid="native-embedder" data-native-embedder="embeddinggemma-2">
+          <div className="font-medium text-text/90">Memex Memory · EmbeddingGemma 2 text</div>
+          <p className="mt-0.5">Bundled native embedder · 768 dimensions. It is used by MemPalace memory, not pulled through Ollama and not assignable to a Pioneer role.</p>
+        </div>
+      )}
 
       {laneIds.length === 0 ? (
         // No lane to name: the row cannot be filled, so it shows no input rather than
@@ -600,11 +607,37 @@ export function SetupWizard({ onComplete }: Props) {
           ...urls,
           ollamaUrl: ollama?.baseUrl ?? urls.ollamaUrl,
           llamaCppUrl: urls.llamaCppUrl || llama?.baseUrl || "",
+          // Found on this machine, not assumed: only fills a field the user left empty.
+          mempalaceUrl: urls.mempalaceUrl || result.mempalace?.url || "",
         };
       });
     } catch {
       setLocalError("Could not inspect local services. You can still enter their addresses below.");
     } finally { setLocalBusy(false); }
+  };
+
+  const [scanState, setScanState] = useState<"idle" | "scanning" | "done">("idle");
+  const [scanNote, setScanNote] = useState("");
+  /** "Home LAN" and other multi-machine setups: look for the services on the subnets
+   * this computer is attached to and fill whatever is found into empty fields. */
+  const scanNetwork = async () => {
+    if (!bridge?.discovery) return;
+    setScanState("scanning");
+    setScanNote("");
+    try {
+      const found = await bridge.discovery.scanLan();
+      setLocalUrls((urls) => ({
+        ...urls,
+        harnessUrl: found.harness ?? urls.harnessUrl,
+        ollamaUrl: found.ollama ?? urls.ollamaUrl,
+        mempalaceUrl: urls.mempalaceUrl || found.mempalace || "",
+      }));
+      const names = [found.harness && "Memex harness", found.ollama && "Ollama", found.mempalace && "memory service"].filter(Boolean);
+      setScanNote(names.length ? `Found: ${names.join(", ")}. Review the addresses below.` : "Nothing answered on this machine or the networks it is attached to.");
+      setShowAddresses(true);
+    } catch {
+      setScanNote("The network scan could not run.");
+    } finally { setScanState("done"); }
   };
 
   // The scan used to be a side effect of clicking the Local LLMs card. That
@@ -791,13 +824,10 @@ export function SetupWizard({ onComplete }: Props) {
   })();
 
   return (
-    // The outer fixed layer owns the scroll. Setup is `fixed inset-0 z-50`, so nothing
-    // behind it is reachable while it is open: if this container cannot scroll, a Confirm
-    // control that falls below the visible area is not an inconvenience, it is a lockout.
-    // `items-start` plus the card's `my-auto` centres the card when there is room and
-    // starts it at the top when there is not, so nothing can be trapped above or below
-    // the fold whatever the card's own height turns out to be.
-    <div className="fixed inset-0 z-50 bg-canvas overflow-y-auto flex items-start justify-center p-6">
+    // This fixed layer owns the only scroll path. The inner wrapper is at least viewport
+    // height, so ordinary desktop steps centre naturally, while a taller wizard expands
+    // the wrapper and remains reachable from its first control through Confirm.
+    <div className="fixed inset-0 z-50 overflow-y-auto bg-canvas">
       {/* The app uses a hidden native title bar. The regular shell supplies its
           own drag region, but setup replaces that shell completely; keep a
           dedicated strip available throughout onboarding. */}
@@ -805,14 +835,11 @@ export function SetupWizard({ onComplete }: Props) {
           owner, so a strip pinned to it would travel with the content and the
           frameless window would lose its drag handle as soon as a step scrolled. */}
       <div className="drag-region fixed inset-x-0 top-0 h-10" aria-hidden="true" />
-      {/* No height contest here. CSS resolves `min-height` before `max-height`, so the
-          card's old 520px floor beat its own `calc(100vh - 3rem)` ceiling on a short
-          window and the card grew past the thing meant to bound it — a trap that holds
-          whatever the reason for the cap not sticking turns out to be. The card is
-          content-sized now; the scroller above is the guarantee, and the Step body's own
-          min-h-0 overflow-y-auto stays as the secondary scroller for a step long enough
-          to want one. */}
-      <div className="no-drag my-auto w-full max-w-md bg-surface border border-border/60 rounded-2xl p-8 shadow-2xl flex flex-col">
+      <div className="flex min-h-full w-full items-center justify-center px-4 py-14 sm:px-6">
+        {/* Setup is a desktop workspace, not a phone sheet. `max-w-3xl` gives connection
+            and assignment steps room for their status and evidence while retaining a
+            readable line length; the one outer scroll owner still protects tall steps. */}
+        <div className="no-drag flex w-full max-w-3xl flex-col rounded-2xl border border-border/60 bg-surface p-6 shadow-2xl sm:p-8 xl:max-w-4xl">
 
         {/* Step 0: local engines, run style, routing table */}
         {step === 0 && (
@@ -912,7 +939,15 @@ export function SetupWizard({ onComplete }: Props) {
                       {showAddresses ? "Hide service addresses" : "Advanced: edit service addresses"}
                     </button>
                     {!localUrls.mempalaceUrl.trim() && (
-                      <p className="text-[11px] text-muted">No memory service is configured, and Memex will not guess one: the memory-backed features report as unavailable until you enter an address.</p>
+                      <p className="text-[11px] text-muted">No memory service is configured, and Memex will not guess one: the memory-backed features report as unavailable until one is found or you enter an address.</p>
+                    )}
+                    {bridge?.discovery && (
+                      <div className="flex items-center gap-2">
+                        <button onClick={() => void scanNetwork()} disabled={scanState === "scanning"} className="text-xs text-accent hover:text-accent/80 disabled:opacity-50">
+                          {scanState === "scanning" ? "Scanning…" : "Scan my network for services"}
+                        </button>
+                        {scanNote && <span role="status" className="text-[11px] text-muted">{scanNote}</span>}
+                      </div>
                     )}
                     {showAddresses && (
                       <>
@@ -1147,6 +1182,7 @@ export function SetupWizard({ onComplete }: Props) {
           </Step>
         )}
 
+        </div>
       </div>
     </div>
   );

@@ -1,14 +1,11 @@
 import { useEffect, useState, useCallback } from "react";
 import { desktop, type RuntimeProfile, type ShortcutConfig } from "../../lib/desktop";
 import { useStore } from "../../lib/store";
-import { getAgentRuntime } from "../../lib/runtime-urls";
-import { apiFetch } from "../../lib/api-fetch";
 import { SkillRegistry } from "../settings/SkillRegistry";
 import { McpBridge } from "../settings/McpBridge";
 import { ShortcutCapture } from "../settings/ShortcutCapture";
 import { GitHubPushConnect } from "../settings/GitHubPushConnect";
 import { Hooks } from "../settings/Hooks";
-import { MemoryView } from "./MemoryView";
 import { UnrealEngineSetup } from "../setup/UnrealEngineSetup";
 import { RuntimeNodes } from "../settings/RuntimeNodes";
 import { ModelProviders } from "../settings/ModelProviders";
@@ -224,36 +221,10 @@ function ProfileEditor({
 
 // ---------------------------------------------------------------------------
 // Web Settings-lite — shown when there is no Electron bridge (mobile/web app).
-// Surfaces identity + connection instead of a dead "Desktop only" screen.
+// Surfaces connection status instead of a dead "Desktop only" screen.
 // ---------------------------------------------------------------------------
-interface CallerIdentity {
-  username?:       string;
-  email?:          string;
-  name?:           string;
-  groups?:         string[];
-  security_level?: string;
-}
-
 function WebSettings() {
   const { connections, selectedModel } = useStore();
-  const [identity, setIdentity] = useState<CallerIdentity | null>(null);
-  const [idStatus, setIdStatus] = useState<"loading" | "ok" | "error">("loading");
-
-  useEffect(() => {
-    let alive = true;
-    (async () => {
-      try {
-        const r = await apiFetch(`${getAgentRuntime()}/api/v1/identity`, { signal: AbortSignal.timeout(6000) });
-        if (!r.ok) throw new Error(`HTTP ${r.status}`);
-        const data = await r.json();
-        if (alive) { setIdentity(data?.caller_identity ?? null); setIdStatus("ok"); }
-      } catch {
-        if (alive) setIdStatus("error");
-      }
-    })();
-    return () => { alive = false; };
-  }, []);
-
   const backends: Array<[string, string]> = [
     ["Agent Runtime",       connections.agentRuntime],
     ["Memory (MemPalace)",  connections.mempalace],
@@ -261,37 +232,9 @@ function WebSettings() {
   ];
 
   return (
-    <div className="flex-1 overflow-y-auto px-6 py-6 space-y-5 max-w-2xl">
+    <div className="flex-1 overflow-y-auto">
+    <div className="mx-auto w-full max-w-2xl px-4 py-6 sm:px-6 space-y-5">
       <AppearanceLayoutSection />
-      <Section title="Account">
-        {idStatus === "loading" && <p className="text-sm text-muted">Loading identity…</p>}
-        {idStatus === "error"   && <p className="text-sm text-muted">Identity unavailable.</p>}
-        {identity && (
-          <div className="space-y-2">
-            <Row label="Signed in as">
-              <span className="text-sm text-text">{identity.name || identity.username || "—"}</span>
-            </Row>
-            {identity.email && (
-              <Row label="Email"><span className="text-sm text-text/80">{identity.email}</span></Row>
-            )}
-            {identity.username && identity.username !== identity.name && (
-              <Row label="Username"><span className="text-sm font-mono text-text/80">{identity.username}</span></Row>
-            )}
-            {identity.groups && identity.groups.length > 0 && (
-              <Row label="Groups"><span className="text-sm text-text/80">{identity.groups.join(", ")}</span></Row>
-            )}
-            {identity.security_level && (
-              <Row label="Access">
-                <span className="text-[11px] px-2 py-0.5 rounded-full border border-accent/30 text-accent">
-                  {identity.security_level}
-                </span>
-              </Row>
-            )}
-          </div>
-        )}
-        <p className="text-[11px] text-muted pt-1">Authenticated via Authentik SSO at the gateway.</p>
-      </Section>
-
       <Section title="Connection">
         <div className="space-y-1.5">
           {backends.map(([label, state]) => (
@@ -314,6 +257,7 @@ function WebSettings() {
           skill registry are managed in the Memex Desktop app.
         </p>
       </Section>
+    </div>
     </div>
   );
 }
@@ -344,6 +288,8 @@ export function SettingsView() {
   const [extensionIds,     setExtensionIds]    = useState<string[]>([]);
   const [newExtId,         setNewExtId]        = useState("");
   const [extIdError,       setExtIdError]      = useState("");
+  const [harnessStatus,    setHarnessStatus]   = useState<{ state: string; error?: string; baseUrl?: string | null }>({ state: "disabled" });
+  const [harnessBusy,      setHarnessBusy]     = useState(false);
 
   // ── Keyboard shortcuts ──────────────────────────────────────────────────────
   const [shortcuts,        setShortcuts]        = useState<ShortcutConfig | null>(null);
@@ -373,6 +319,7 @@ export function SettingsView() {
     setUpdateState(update.state);
     setAppVersion(version);
     setCadBridge(await bridge.cadPrint.getBridgeConfig());
+    setHarnessStatus(await bridge.harness.status());
   }, [bridge]);
 
   const updateShortcut = async (key: keyof ShortcutConfig, value: string) => {
@@ -383,7 +330,8 @@ export function SettingsView() {
   useEffect(() => {
     load();
     const off = bridge?.updater.onStatus((s) => { setUpdaterStatus(formatUpdaterStatus(s)); setUpdateState(s.state); });
-    return () => { off?.(); };
+    const offHarness = bridge?.harness.onStatus((status) => setHarnessStatus(status));
+    return () => { off?.(); offHarness?.(); };
   }, [load]);
 
   // ── Profile actions ───────────────────────────────────────────────────────
@@ -470,10 +418,18 @@ export function SettingsView() {
     setCadBridge(await bridge.cadPrint.getBridgeConfig());
   };
 
+  const setManagedHarness = async (enabled: boolean) => {
+    if (!bridge) return;
+    setHarnessBusy(true);
+    try { setHarnessStatus(await bridge.harness.setManaged(enabled)); }
+    finally { setHarnessBusy(false); }
+  };
+
   if (!bridge) return <WebSettings />;
 
   return (
-    <div className="flex-1 overflow-y-auto px-6 py-6 space-y-5 max-w-2xl">
+    <div className="flex-1 overflow-y-auto">
+    <div className="mx-auto w-full max-w-2xl px-4 py-6 sm:px-6 space-y-5">
 
       <AppearanceLayoutSection />
 
@@ -547,6 +503,23 @@ export function SettingsView() {
           }}
           className="px-3 py-1.5 rounded-lg bg-surface2 border border-border/60 text-sm hover:bg-surface2/80"
         >Set up Local LLMs…</button>
+      </Section>
+
+      <Section title="Built-in Memex runtime">
+        <div className="space-y-2">
+          <div className="flex items-start justify-between gap-4">
+            <div>
+              <div className="text-sm text-text/90">Run the local harness with Memex Desktop</div>
+              <p className="mt-0.5 text-xs text-muted">Uses a private loopback process and keeps your saved external profile unchanged when it stops.</p>
+            </div>
+            <Toggle checked={harnessStatus.state !== "disabled"} onChange={(enabled) => void setManagedHarness(enabled)} />
+          </div>
+          {harnessBusy && <p role="status" className="text-xs text-muted">Starting or stopping the local runtime…</p>}
+          {harnessStatus.state === "ready" && <p role="status" className="text-xs text-accent">Running locally at {harnessStatus.baseUrl}.</p>}
+          {harnessStatus.state === "disabled" && <p className="text-xs text-muted">Off. Existing profiles continue to work as configured.</p>}
+          {harnessStatus.state === "unavailable" && <p role="status" className="text-xs text-yellow">{harnessStatus.error}</p>}
+          {harnessStatus.state !== "disabled" && harnessStatus.state !== "ready" && harnessStatus.state !== "unavailable" && <p role="status" className="text-xs text-muted">Runtime state: {harnessStatus.state}.</p>}
+        </div>
       </Section>
 
       <Section title="Model hosts">
@@ -731,13 +704,7 @@ export function SettingsView() {
         <GitHubPushConnect />
       </Section>
 
-      {/* ── Memory Management ── */}
-      <Section title="Memory Management (MemPalace)">
-        <div className="h-[420px] -m-4 overflow-hidden rounded-b-xl">
-          <MemoryView />
-        </div>
-      </Section>
-
+    </div>
     </div>
   );
 }

@@ -13,16 +13,18 @@ export interface HealthStatus {
 let timer:      ReturnType<typeof setInterval> | null = null;
 let lastStatus: HealthStatus | null = null;
 
-async function probe(url: string): Promise<NativeConnectionStatus> {
+export type HarnessHeaders = (url: string) => Record<string, string> | null;
+
+async function probe(url: string, headersFor?: HarnessHeaders): Promise<NativeConnectionStatus> {
   try {
-    const r = await fetch(url, { signal: AbortSignal.timeout(4000) });
+    const r = await fetch(url, { headers: headersFor?.(url) ?? undefined, signal: AbortSignal.timeout(4000) });
     return classifyHealthResponse(r.status);
   } catch { return "disconnected"; }
 }
 
-async function agentHealth(url: string): Promise<{ agentRuntime: NativeConnectionStatus; ollama: NativeConnectionStatus }> {
+async function agentHealth(url: string, headersFor?: HarnessHeaders): Promise<{ agentRuntime: NativeConnectionStatus; ollama: NativeConnectionStatus }> {
   try {
-    const r = await fetch(url, { signal: AbortSignal.timeout(4000) });
+    const r = await fetch(url, { headers: headersFor?.(url) ?? undefined, signal: AbortSignal.timeout(4000) });
     const agentRuntime = classifyHealthResponse(r.status);
     if (agentRuntime !== "connected") return { agentRuntime, ollama: "disconnected" };
     const body = await r.json() as { nodes?: Array<{ healthy?: boolean }> };
@@ -40,13 +42,13 @@ async function agentHealth(url: string): Promise<{ agentRuntime: NativeConnectio
   }
 }
 
-async function check(config: ConfigStore): Promise<HealthStatus> {
+async function check(config: ConfigStore, headersFor?: HarnessHeaders): Promise<HealthStatus> {
   const { agentRuntime, mempalace } = config.getUrls();
   const [runtimeHealth, mp] = await Promise.all([
     // The harness reports its model-node registry; this is the authoritative
     // model-health signal for the active profile.
-    agentHealth(`${agentRuntime}/api/v1/health/nodes`),
-    probe(`${mempalace}/health`),
+    agentHealth(`${agentRuntime}/api/v1/health/nodes`, headersFor),
+    probe(`${mempalace}/health`, headersFor),
   ]);
   return {
     agentRuntime: runtimeHealth.agentRuntime,
@@ -56,19 +58,19 @@ async function check(config: ConfigStore): Promise<HealthStatus> {
   };
 }
 
-export function startHealthLoop(config: ConfigStore, getMain: () => BrowserWindow | null): void {
+export function startHealthLoop(config: ConfigStore, getMain: () => BrowserWindow | null, headersFor?: HarnessHeaders): void {
   if (timer) clearInterval(timer);
   const tick = async () => {
-    lastStatus = await check(config);
+    lastStatus = await check(config, headersFor);
     getMain()?.webContents.send("health:status", lastStatus);
   };
   tick();
   timer = setInterval(tick, 30_000);
 }
 
-export function registerHealthIpc(config: ConfigStore, getMain: () => BrowserWindow | null): void {
+export function registerHealthIpc(config: ConfigStore, getMain: () => BrowserWindow | null, headersFor?: HarnessHeaders): void {
   ipcMain.handle("health:check", async () => {
-    lastStatus = await check(config);
+    lastStatus = await check(config, headersFor);
     getMain()?.webContents.send("health:status", lastStatus);
     return lastStatus;
   });

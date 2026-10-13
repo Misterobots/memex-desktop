@@ -27,11 +27,17 @@ import { BrowserPane }     from "./browser-pane";
 import { PermissionStore }    from "./permission-store";
 import { WorktreeManager }    from "./worktree-manager";
 import { GauntletHandoffStore } from "./gauntlet-handoff-store";
+import { HarnessService } from "./harness-service";
+import { applyUserDataOverride } from "./user-data-override";
 
 // `electron .` does not reliably set NODE_ENV. app.isPackaged is the actual
 // distinction that matters for electron-updater: source/dev launches must
 // never try to query the production release feed.
 const isDev = !app.isPackaged;
+
+// Used only by isolated QA/developer launches. The normal product path never
+// sets this variable, so it continues to use Electron's default profile.
+applyUserDataOverride(app);
 
 // ---------------------------------------------------------------------------
 // Shared singletons — created in whenReady, referenced by all modules
@@ -48,6 +54,7 @@ let hooks:      HooksStore;
 let permissions: PermissionStore;
 let worktrees:   WorktreeManager;
 let gauntletHandoffs: GauntletHandoffStore;
+let harness: HarnessService | null = null;
 const lsp     = new LspManager(() => mainWindow);
 const browser = new BrowserBridge();
 const browserPane = new BrowserPane(() => mainWindow);
@@ -81,19 +88,26 @@ app.whenReady().then(() => {
   mainWindow = createMainWindow(config, getTray, () => isQuitting);
   tray       = createTray(getMain, toggleQuickWindow);
 
-  const doStartHealthLoop = () => startHealthLoop(config, getMain);
+  harness = new HarnessService(config, getMain);
+  const harnessHeaders = (url: string) => harness?.headersFor(url) ?? null;
+  const doStartHealthLoop = () => startHealthLoop(config, getMain, harnessHeaders);
   doStartHealthLoop();
 
   setupUpdater(getMain, getTray, isDev);
   registerUpdaterIpc();
-  registerHealthIpc(config, getMain);
+  registerHealthIpc(config, getMain, harnessHeaders);
   registerQuickIpc(getMain);
   registerShortcuts(config, getMain, toggleQuickWindow);
   registerShortcutIpc(config, getMain, toggleQuickWindow);
   registerNativeHost();
   browser.start((msg) => mainWindow?.webContents.send("browser:message", msg));
 
-  registerAllIpc({ config, firewall, permissions, worktrees, lsp, browser, browserPane, runs, evals, artifacts, hooks, gauntletHandoffs, getMain, startHealthLoop: doStartHealthLoop });
+  registerAllIpc({ config, firewall, permissions, worktrees, lsp, browser, browserPane, runs, evals, artifacts, hooks, gauntletHandoffs, harness, getMain, startHealthLoop: doStartHealthLoop });
+
+  // Managed mode is opt-in. The returned status is surfaced to the renderer;
+  // a disabled or unavailable embedded runtime never changes a user's saved
+  // external profile.
+  void harness.startIfEnabled().finally(doStartHealthLoop);
 
   app.on("activate", () => {
     if (mainWindow) { mainWindow.show(); mainWindow.focus(); }
@@ -108,7 +122,17 @@ app.whenReady().then(() => {
 // "Quit", Cmd+Q, app.quit() from the updater, ...) — see windows.ts's close
 // handler, which otherwise intercepts every close identically and just
 // re-hides to tray, so "Quit" would silently do nothing.
-app.on("before-quit", () => { isQuitting = true; });
+let finishingQuit = false;
+app.on("before-quit", (event) => {
+  isQuitting = true;
+  // Electron's quit event is synchronous. Hold it only long enough to end a
+  // child we own; a second app.quit() below is allowed through.
+  if (!finishingQuit && harness?.isRunning()) {
+    event.preventDefault();
+    finishingQuit = true;
+    void harness.stop().finally(() => app.quit());
+  }
+});
 app.on("will-quit", () => { globalShortcut.unregisterAll(); lsp.stopAll(); browser.stop(); browserPane.dispose(); });
 app.on("window-all-closed", () => { if (process.platform !== "darwin") app.quit(); });
 

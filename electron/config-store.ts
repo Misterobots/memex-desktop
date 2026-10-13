@@ -98,6 +98,14 @@ export interface UnrealEngineConfig {
   commandPath: string;
 }
 
+/** Whether the app runs the Python harness itself (electron/harness-supervisor.ts), and with which interpreter. Off by
+ * default: an existing setup that points at a harness elsewhere keeps working unchanged. */
+export interface ManagedHarnessSettings {
+  managed?: boolean;
+  /** Path to a Python that has the harness's packages; empty means the app's own runtime folder. */
+  python?: string;
+}
+
 export interface AppConfig {
   activeProfileId:     string;
   profiles:            RuntimeProfile[];
@@ -113,6 +121,7 @@ export interface AppConfig {
   runStyle?: RunStyle;
   engines?:  Record<string, EngineConfig>;
   routing?:  Record<string, RouteTarget>;
+  harness?:  ManagedHarnessSettings;
 }
 
 function defaultShortcuts(): ShortcutConfig {
@@ -124,21 +133,13 @@ function defaultShortcuts(): ShortcutConfig {
   };
 }
 
-// Seed profiles — installed on first run if config.json doesn't exist.
+// Seed profiles — installed on first run if config.json doesn't exist. A network
+// ("Home LAN") is not a seed: it is something guided setup finds and writes. Configs
+// that already carry one keep it; `load()` only ever adds seeds that are missing.
 // Memex Desktop is local-only: every install reaches the runtime its own user
 // runs, so there is no hosted seed here. `migrateLocalOnlyProfiles` strips the
 // retired "Memex Anywhere" profile from configs written before that decision.
 const SEED_PROFILES: RuntimeProfile[] = [
-  {
-    id:           "home-lan",
-    name:         "Home LAN",
-    providerType: "internal",
-    agentRuntime: "http://192.168.2.101:8008",
-    mempalace:    "http://192.168.2.102:8200",
-    ollama:       "http://192.168.2.101:11434",
-    defaultModel: "qwen3:14b",
-    readonly:     true,
-  },
   {
     id:           "localhost",
     name:         "Localhost",
@@ -146,8 +147,10 @@ const SEED_PROFILES: RuntimeProfile[] = [
     // Lovelace's WSL/Docker port relay listens on IPv6 loopback.  An explicit
     // address avoids Windows resolving localhost to an unusable IPv4 route.
     agentRuntime: "http://[::1]:8008",
-    // Memory is a companion service on Hopper, not a local process.
-    mempalace:    "http://192.168.2.102:8200",
+    // No default memory service: an address would be a guess about someone's
+    // network. Guided setup probes for one (electron/service-probe.ts) and the
+    // memory-backed features report as unavailable until one is set.
+    mempalace:    "",
     // Model availability for the picker is discovered against this address by
     // engine-registry.ts — the harness is no longer the authority on what models
     // exist. Inference *health* still derives from the harness node registry
@@ -308,6 +311,28 @@ export class ConfigStore {
 
   getActiveId(): string { return this.config.activeProfileId; }
 
+  getHarnessSettings(): ManagedHarnessSettings { return { ...(this.config.harness ?? {}) }; }
+
+  setHarnessSettings(settings: ManagedHarnessSettings): void {
+    this.config = { ...this.config, harness: { ...(this.config.harness ?? {}), ...settings } };
+    this.save();
+  }
+
+  /**
+   * The address of the harness this app is running itself, while it runs. It is held only in memory and layered over the
+   * active profile when addresses are read (`getEffectiveActive`, `getUrls`): it is never written to config.json, so the
+   * profile the user saved (perhaps a harness on another machine) is still there when the managed one is off.
+   */
+  private runtimeOverride: { agentRuntime: string; mempalace: string } | null = null;
+
+  setRuntimeOverride(override: { agentRuntime: string; mempalace: string } | null): void { this.runtimeOverride = override; }
+
+  /** The active profile as the rest of the app should address it: the saved profile, with the managed harness on top. */
+  getEffectiveActive(): RuntimeProfile {
+    const active = this.getActive();
+    return this.runtimeOverride ? { ...active, agentRuntime: this.runtimeOverride.agentRuntime, mempalace: this.runtimeOverride.mempalace } : active;
+  }
+
   setActive(id: string): boolean {
     if (!this.config.profiles.find((p) => p.id === id)) return false;
     this.config.activeProfileId = id;
@@ -435,7 +460,7 @@ export class ConfigStore {
 
   /** Convenience: URLs for the active profile (used in main.ts) */
   getUrls(): { agentRuntime: string; mempalace: string; ollama: string } {
-    const p = this.getActive();
+    const p = this.getEffectiveActive();
     return {
       agentRuntime: p.agentRuntime,
       mempalace:    p.mempalace,

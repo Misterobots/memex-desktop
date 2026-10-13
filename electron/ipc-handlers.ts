@@ -24,6 +24,7 @@ import { exec }      from "child_process";
 import { promisify } from "util";
 import { join, dirname, basename } from "path";
 import * as pty      from "node-pty";
+import { existingTerminalPid } from "./terminal-session";
 import type { ConfigStore }       from "./config-store";
 import type { WorkspaceFirewall } from "./workspace-firewall";
 import type { LspManager }        from "./lsp-manager";
@@ -38,6 +39,12 @@ import type { HooksStore }             from "./hooks-store";
 import type { PermissionStore }        from "./permission-store";
 import type { WorktreeManager }        from "./worktree-manager";
 import type { GauntletHandoffStore }   from "./gauntlet-handoff-store";
+import type { HarnessService } from "./harness-service";
+import { networkInterfaces, homedir } from "os";
+import { fetchSkillFiles, listRepoSkills, type FetchLike } from "./skill-fetch";
+import { installSkill, type InstallSource } from "./skill-install";
+import { DeckStore } from "./deck-store";
+import { HARNESS_PORT, MEMPALACE_PORT, OLLAMA_PORT, lanCandidates, loopbackCandidates, ollamaHosts, probeFirst } from "./service-probe";
 import { collectResidentModels, type OllamaPsModel } from "./ollama-residency";
 import { discoverEngineModels, engineDescriptors, enginesModelsFor } from "./engine-registry";
 import { enginesCapabilitiesFor, type CapabilityReport } from "./model-capabilities";
@@ -111,12 +118,13 @@ export interface IpcContext {
   artifacts: ArtifactStore;
   hooks:     HooksStore;
   gauntletHandoffs: GauntletHandoffStore;
+  harness?: HarnessService;
   getMain:   () => BrowserWindow | null;
   startHealthLoop: () => void;
 }
 
 export function registerAllIpc(ctx: IpcContext): void {
-  const { config, firewall, permissions, worktrees, lsp, browser, browserPane, runs, evals, artifacts, hooks, gauntletHandoffs, getMain, startHealthLoop } = ctx;
+  const { config, firewall, permissions, worktrees, lsp, browser, browserPane, runs, evals, artifacts, hooks, gauntletHandoffs, harness, getMain, startHealthLoop } = ctx;
 
   // ── Identity ──────────────────────────────────────────────────────────────
   ipcMain.handle("identity:get", () => getCurrentUid());
@@ -169,9 +177,15 @@ export function registerAllIpc(ctx: IpcContext): void {
     } else if (active.providerType === "external" && active.apiKey) {
       headers.set("Authorization", `Bearer ${active.apiKey}`);
     }
+    // This credential is launch-only and stays in the Electron main process.
+    for (const [name, value] of Object.entries(harness?.headersFor(request.url) ?? {})) headers.set(name, value);
 
     return { headers, request };
   };
+
+  ipcMain.handle("harness:status", () => harness?.status() ?? { state: "disabled" });
+  ipcMain.handle("harness:setManaged", (_e, enabled: boolean) => harness?.setManaged(enabled === true) ?? { state: "disabled" });
+  ipcMain.handle("harness:authorizeWebSocket", (_e, url: string) => harness?.authorizeWebSocket(url) ?? null);
 
   ipcMain.handle("api:request", async (_e, request: ApiRequest) => {
     const prepared = await prepareApiRequest(request);
@@ -236,6 +250,10 @@ export function registerAllIpc(ctx: IpcContext): void {
   ipcMain.handle("fs:readFile", async (_e, path: string) => {
     if (!await firewall.checkRead(path, getMain())) throw new Error("Permission denied");
     return readFileSync(path, "utf-8");
+  });
+  ipcMain.handle("fs:readFileBase64", async (_e, path: string) => {
+    if (!await firewall.checkRead(path, getMain())) throw new Error("Permission denied");
+    return readFileSync(path).toString("base64");
   });
   ipcMain.handle("fs:stat", async (_e, path: string) => {
     if (!await firewall.checkRead(path, getMain())) throw new Error("Permission denied");
@@ -344,6 +362,12 @@ export function registerAllIpc(ctx: IpcContext): void {
 
   ipcMain.handle("pty:create", async (_e, id: string, cwd?: string) => {
     if (!await firewall.checkPty(cwd, getMain())) throw new Error("Permission denied");
+    // A terminal can have a visible host and a retained hidden host while Code
+    // switches panels. The main process owns that session identity, so a
+    // second renderer mount must reconnect to the existing PTY rather than
+    // replace it (and orphan the original process).
+    const existingPid = existingTerminalPid(ptyProcesses, id);
+    if (existingPid !== undefined) return { pid: existingPid };
     const sh = process.platform === "win32" ? "powershell.exe" : (process.env.SHELL ?? "bash");
     const p  = pty.spawn(sh, [], {
       name: "xterm-color", cols: 120, rows: 36,
@@ -638,7 +662,10 @@ export function registerAllIpc(ctx: IpcContext): void {
   // profile's own stored address, so the renderer cannot aim this at a host of its
   // choosing. Read-only and never written to `config.json` — which hosts exist and
   // what they hold is runtime state, not user intent.
-  ipcMain.handle("runtime:nodes", () => readRuntimeTopology(config.getUrls().agentRuntime, fetch));
+  ipcMain.handle("runtime:nodes", () => {
+    const agentRuntime = config.getUrls().agentRuntime;
+    return readRuntimeTopology(agentRuntime, fetch, harness?.headersFor(agentRuntime) ?? undefined);
+  });
 
   // ── Model providers (D6) ──────────────────────────────────────────────────
   // Same rule as `runtime:nodes`: no caller-supplied address. The runtime URL comes
@@ -715,12 +742,7 @@ export function registerAllIpc(ctx: IpcContext): void {
   ipcMain.handle("ollama:getLoadedModels", async () => {
     try {
       const urls = config.getUrls();
-      const hosts = Array.from(new Set([
-        urls.ollama ?? "http://localhost:11434",
-        "http://127.0.0.1:11434",
-        "http://192.168.2.101:11434",
-        "http://192.168.2.103:11434",
-      ]));
+      const hosts = ollamaHosts({ active: urls.ollama, profiles: config.getAll(), engines: config.getRouting().engines });
       const reports: Array<{ base: string; models: OllamaPsModel[] }> = [];
       for (const base of hosts) {
         try {
@@ -739,12 +761,7 @@ export function registerAllIpc(ctx: IpcContext): void {
   // ── Ollama unload model from VRAM ─────────────────────────────────────────
   ipcMain.handle("ollama:unloadModel", async (_e, model?: string) => {
     const urls = config.getUrls();
-    const hosts = Array.from(new Set([
-      urls.ollama ?? "http://localhost:11434",
-      "http://127.0.0.1:11434",
-      "http://192.168.2.101:11434",
-      "http://192.168.2.103:11434",
-    ]));
+    const hosts = ollamaHosts({ active: urls.ollama, profiles: config.getAll(), engines: config.getRouting().engines });
     const unloaded: string[] = [];
 
     for (const base of hosts) {
@@ -784,12 +801,7 @@ export function registerAllIpc(ctx: IpcContext): void {
   ipcMain.handle("ollama:loadModel", async (_e, model: string) => {
     if (!model) return { ok: false, error: "No model specified" };
     const urls = config.getUrls();
-    const hosts = Array.from(new Set([
-      urls.ollama ?? "http://localhost:11434",
-      "http://127.0.0.1:11434",
-      "http://192.168.2.101:11434",
-      "http://192.168.2.103:11434",
-    ]));
+    const hosts = ollamaHosts({ active: urls.ollama, profiles: config.getAll(), engines: config.getRouting().engines });
 
     const cleanModel = model.replace(/^ollama\//, "");
 
@@ -819,6 +831,54 @@ export function registerAllIpc(ctx: IpcContext): void {
   // The real probes for engine discovery: `engine-discovery.ts` stays free of `fs`,
   // so the filesystem and environment are handed to it here, where the rest of the
   // machine's capabilities are already wired up.
+  // Real skills from GitHub (Loadout Apply). List first, download only what was chosen,
+  // and install behind ONE firewall question per skill folder; see skill-fetch.ts and
+  // skill-install.ts for the bounds and the path rules.
+  ipcMain.handle("skillRepo:list", (_e, repo: string) => listRepoSkills(String(repo), fetch as unknown as FetchLike));
+  ipcMain.handle("skillRepo:fetch", (_e, repo: string, sha: string, dir: string) =>
+    fetchSkillFiles(String(repo), String(sha), String(dir), fetch as unknown as FetchLike));
+  ipcMain.handle("skillRepo:install", (_e, payload: { slug: string; files: Array<{ path: string; content: string }>; source: InstallSource }) =>
+    installSkill(
+      { skillsRoot: join(homedir(), ".agents", "skills"), slug: String(payload?.slug), files: payload?.files ?? [], source: payload?.source },
+      {
+        join,
+        fs: {
+          mkdirp: (dir) => { mkdirSync(dir, { recursive: true }); },
+          writeFile: (path, data) => writeFileSync(path, data, "utf-8"),
+          exists: (path) => existsSync(path),
+        },
+        allow: (dir) => firewall.checkMkdir(dir, getMain()),
+      },
+    ));
+
+  // The deck (MEMEX_DECK_PLAN.md C1): one file per agent build, in userData/deck.
+  // Saves go through DeckStore, which validates before writing and refuses ids that
+  // could address a path outside the directory.
+  const deck = new DeckStore(join(app.getPath("userData"), "deck"), {
+    mkdir: (dir) => { mkdirSync(dir, { recursive: true }); },
+    readdir: (dir) => readdirSync(dir),
+    readFile: (path) => readFileSync(path, "utf-8"),
+    writeFile: (path, data) => writeFileSync(path, data, "utf-8"),
+    rename: (from, to) => renameSync(from, to),
+    unlink: (path) => unlinkSync(path),
+    exists: (path) => existsSync(path),
+  }, join);
+  ipcMain.handle("deck:list", () => deck.list());
+  ipcMain.handle("deck:save", (_e, build: unknown) => deck.save(build));
+  ipcMain.handle("deck:remove", (_e, id: string) => deck.remove(id));
+
+  // Guided setup's "scan my network": the only place a LAN is swept, and only on request.
+  // Each service is looked for on the subnets this computer is actually attached to.
+  ipcMain.handle("discovery:scanLan", async () => {
+    const interfaces = networkInterfaces();
+    const find = (port: number, path: string) =>
+      probeFirst({ candidates: [...loopbackCandidates(port), ...lanCandidates(interfaces, port)], path, fetchFn: (url, init) => fetch(url, init) });
+    const [harness, ollama, mempalace] = await Promise.all([
+      find(HARNESS_PORT, "/api/v1/health/nodes"), find(OLLAMA_PORT, "/api/tags"), find(MEMPALACE_PORT, "/health"),
+    ]);
+    return { harness, ollama, mempalace };
+  });
+
   ipcMain.handle("localLlm:inspect", () => {
     // Whatever the routing table already names is probed there first: a llama.cpp lane
     // the user wrote by hand must not come back as missing because this app only knew

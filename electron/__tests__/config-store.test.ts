@@ -220,3 +220,42 @@ describe("a bad hand-edit and the file it lives in", () => {
     expect(files.get(CONFIG)!.charCodeAt(0)).not.toBe(0xfeff);
   });
 });
+
+describe("seed profiles", () => {
+  it("a fresh install gets this machine only: no LAN profile, no memory address", () => {
+    const store = new ConfigStore(USER_DATA);
+    expect(store.getAll().map((profile) => profile.id)).toEqual(["localhost"]);
+    expect(store.getActive().mempalace).toBe("");
+  });
+
+  it("an existing config keeps a LAN profile the user already has", () => {
+    write(preRoutingConfig);
+    const store = new ConfigStore(USER_DATA);
+    expect(store.getAll().find((profile) => profile.id === "home-lan")?.agentRuntime).toBe("http://192.168.2.101:8008");
+  });
+});
+
+describe("the managed harness", () => {
+  it("is off until asked for, and the setting is kept in config.json", () => {
+    const store = new ConfigStore(USER_DATA);
+    expect(store.getHarnessSettings()).toEqual({});
+    store.setHarnessSettings({ managed: true, python: "C:/py/python.exe" });
+    expect(read().harness).toEqual({ managed: true, python: "C:/py/python.exe" });
+    store.setHarnessSettings({ managed: false });                               // a partial change keeps the rest
+    expect(new ConfigStore(USER_DATA).getHarnessSettings()).toEqual({ managed: false, python: "C:/py/python.exe" });
+  });
+
+  it("is addressed through an in-memory override that the saved profile never sees", () => {
+    write(preRoutingConfig);
+    const store = new ConfigStore(USER_DATA);
+    const saved = store.getActive();
+    store.setRuntimeOverride({ agentRuntime: "http://127.0.0.1:50123", mempalace: "http://127.0.0.1:50123/memory" });
+    expect(store.getUrls()).toMatchObject({ agentRuntime: "http://127.0.0.1:50123", mempalace: "http://127.0.0.1:50123/memory" });
+    expect(store.getEffectiveActive()).toMatchObject({ id: saved.id, agentRuntime: "http://127.0.0.1:50123" });
+    expect(store.getActive().agentRuntime).toBe(saved.agentRuntime);           // the profile itself is untouched
+    store.setHarnessSettings({ managed: true });                                // any save while the override is set...
+    expect(JSON.stringify(read())).not.toContain("50123");                      // ...does not write it to disk
+    store.setRuntimeOverride(null);
+    expect(store.getUrls().agentRuntime).toBe(saved.agentRuntime);
+  });
+});
