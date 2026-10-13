@@ -45,3 +45,17 @@ release*/
 /view_*.py
 /view_*.png
 /view_*.scad
+
+# Python bytecode and test caches (runtime/ is the agent harness)
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Release-only native runtime payloads are independently hash-qualified and
+# far too large for source control. Keep the manifest and input inventory.
+/runtime/native/python/
+/runtime/native/wheelhouse/
+
+# Harness run output: coordinator scratch dumps and generated TTS audio
+/runtime/agents/scratchpad/
+/runtime/agents/output_*.wav

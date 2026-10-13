@@ -1,0 +1,1 @@
+{"type": "ambiguity_resolution", "prompt": "Read the dashboard model, context, approval status, and project name in chat.", "question": "Are you asking about your system's ability to access chat data (meta-question) or requesting analysis of specific data fields from a dashboard?", "_saved_at": 1789584852.1484952}

@@ -1,0 +1,9 @@
+# Dependencies of the in-process memory service (memex_memory). Versions are the ones the hooks and tests were
+# verified against (THIRD_PARTY_REVIEW.md 3a-3f). mempalace is pinned exactly: palace.py patches two of its internals.
+mempalace==3.10.0
+chromadb==1.5.9
+onnxruntime==1.30.0
+tokenizers==0.23.2
+huggingface_hub>=1.0
+numpy>=2.0
+networkx>=3.2,<4.0
