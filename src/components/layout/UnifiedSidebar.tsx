@@ -4,10 +4,37 @@ import { desktop } from "../../lib/desktop";
 import { SessionList } from "../sidebar/SessionList";
 import { CodeUtilityMenu } from "../dev/CodeUtilityMenu";
 import { CreateProjectModal } from "./CreateProjectModal";
+import type { AppTab, ExperienceId } from "../../types/memex";
+import { NARROW_PX, SIDEBAR_OVERLAY_EVENT } from "../../lib/sidebar";
 
 function basename(path: string) {
   return path.split(/[\\/]/).filter(Boolean).pop() || path;
 }
+
+const svg = (children: JSX.Element) => (
+  <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5">{children}</svg>
+);
+
+/**
+ * The workspaces of the Chat shell. Sites is a surface *inside* Design and
+ * schedules are a tab *inside* Routines, so neither gets a second entry here.
+ */
+const WORKSPACE_NAV: Array<{ tab: AppTab; label: string; icon: JSX.Element }> = [
+  { tab: "research", label: "Research", icon: svg(<><circle cx="7" cy="7" r="4.5" /><path d="M10.5 10.5L14 14M5 7h4M7 5v4" /></>) },
+  { tab: "design", label: "Design", icon: svg(<><rect x="2" y="2.5" width="12" height="11" rx="1.5" /><path d="M5 6h6M5 8.5h4M5 11h2" /></>) },
+  { tab: "art", label: "Art & Print", icon: svg(<><rect x="2" y="2.5" width="12" height="11" rx="1.5" /><circle cx="5.5" cy="6" r="1.2" /><path d="M2.5 12l3.5-3.5 2.5 2.5 2-2 3 3" /></>) },
+  { tab: "goals", label: "Routines", icon: svg(<><circle cx="8" cy="8" r="6" /><circle cx="8" cy="8" r="3" /><circle cx="8" cy="8" r="0.5" fill="currentColor" /></>) },
+  // The deck of saved agent builds. The route id stays "loadout": that is the grid's
+  // established tab, and renaming it would touch persisted state and every caller.
+  { tab: "loadout", label: "Agents", icon: svg(<><circle cx="8" cy="5" r="2.5" /><path d="M3 14c.4-3 2-4.5 5-4.5s4.6 1.5 5 4.5" /></>) },
+  { tab: "memory", label: "Memory", icon: svg(<><ellipse cx="8" cy="4" rx="5.5" ry="2" /><path d="M2.5 4v8c0 1.1 2.46 2 5.5 2s5.5-.9 5.5-2V4" /><path d="M2.5 8c0 1.1 2.46 2 5.5 2s5.5-.9 5.5-2" /></>) },
+];
+
+/** Where a session lives, so a pinned entry opens the thing it names. */
+const TAB_FOR_EXPERIENCE: Record<ExperienceId, AppTab> = {
+  chat: "chat", code: "dev", research: "research", goals: "goals",
+  product_design: "design", sites: "sites", design: "art",
+};
 
 export interface UserProject {
   id: string;
@@ -17,7 +44,35 @@ export interface UserProject {
 
 export function UnifiedSidebar() {
   const { sidebarOpen, cwd, setCwd, activeTab, setActiveTab, createSession, sessions, activeSession, setActiveSession, deleteSession } = useStore();
-  const [recentsOpen, setRecentsOpen] = useState(false);
+  // Recents is how a user gets back to a conversation, so it starts open and
+  // remembers the choice instead of hiding history behind a footer toggle.
+  const [recentsOpen, setRecentsOpen] = useState(() => {
+    try { return localStorage.getItem("memex.layout.recentsOpen") !== "0"; } catch { return true; }
+  });
+  const toggleRecents = () => setRecentsOpen((open) => {
+    try { localStorage.setItem("memex.layout.recentsOpen", open ? "0" : "1"); } catch { /* storage unavailable */ }
+    return !open;
+  });
+  // Below this width a permanent rail would leave the workspace unusable, so the
+  // sidebar becomes a dismissible overlay instead.
+  // The overlay's open state is transient and separate from the saved `sidebarOpen`
+  // preference, which only governs the wide layout (see lib/sidebar.ts).
+  const [narrow, setNarrow] = useState(() => typeof window !== "undefined" && window.innerWidth < NARROW_PX);
+  const [overlayOpen, setOverlayOpen] = useState(false);
+  useEffect(() => {
+    const onResize = () => {
+      const next = window.innerWidth < NARROW_PX;
+      setNarrow(next);
+      if (!next) setOverlayOpen(false);
+    };
+    const onToggle = () => setOverlayOpen((open) => !open);
+    window.addEventListener("resize", onResize);
+    window.addEventListener(SIDEBAR_OVERLAY_EVENT, onToggle);
+    return () => {
+      window.removeEventListener("resize", onResize);
+      window.removeEventListener(SIDEBAR_OVERLAY_EVENT, onToggle);
+    };
+  }, []);
   const [expandedProjects, setExpandedProjects] = useState<Set<string>>(new Set());
   const [projectMenuOpen, setProjectMenuOpen] = useState<string | null>(null);
   const [sessionMenuOpen, setSessionMenuOpen] = useState<string | null>(null);
@@ -145,79 +200,84 @@ export function UnifiedSidebar() {
 
 
 
-  if (!sidebarOpen) return null;
+  if (narrow ? !overlayOpen : !sidebarOpen) return null;
 
 
   const pinnedSessions = sessions.filter(s => s.pinned);
+  const inCode = activeTab === "dev" || activeTab === "pulls" || activeTab === "eval";
+  // Run a navigation, then get out of the way when the sidebar is an overlay.
+  const go = (fn: () => void) => () => { fn(); if (narrow) setOverlayOpen(false); };
+  const openSession = (s: (typeof sessions)[number]) => {
+    setCwd(s.experience === "code" ? (s.workspaceKey ?? null) : null);
+    setActiveSession(s.id);
+    setActiveTab(TAB_FOR_EXPERIENCE[s.experience] ?? "chat");
+  };
+  const togglePin = (id: string) => {
+    const session = useStore.getState().sessions.find((item) => item.id === id);
+    if (session) useStore.getState().setSessionPinned(id, !session.pinned);
+  };
+  const archiveSession = (id: string, title: string) => {
+    if (!window.confirm(`Archive “${title}”? This removes it from recents on this device and Memex sync.`)) return;
+    deleteSession(id);
+  };
   const visibleProjects = projects.filter(p => !archivedProjects.has(p.id) && !archivedProjects.has(p.path));
 
   return (
-    <aside style={{ width: sidebarWidth }} className="relative flex flex-shrink-0 flex-col border-r border-border/60 bg-surface text-sm overflow-y-auto overflow-x-hidden [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+    <>
+    {narrow && <div className="fixed inset-x-0 bottom-0 top-11 z-30 bg-black/50" aria-hidden="true" onClick={() => setOverlayOpen(false)} />}
+    <aside
+      style={{ width: narrow ? "min(82vw, 320px)" : sidebarWidth }}
+      className={`flex flex-shrink-0 flex-col border-r border-border/60 bg-surface text-sm overflow-y-auto overflow-x-hidden [scrollbar-width:none] [&::-webkit-scrollbar]:hidden ${narrow ? "fixed bottom-0 left-0 top-11 z-40 shadow-2xl" : "relative"}`}
+    >
       
       {/* App Toggle and More Menu */}
       <div className="px-3 pt-3 pb-2 flex items-center gap-2">
         <div className="flex bg-surface2 rounded-lg p-1 flex-1">
           <button
-            onClick={() => { setCwd(null); setActiveTab("chat"); }}
-            className={`flex-1 text-xs font-medium py-1.5 rounded-md transition-colors ${activeTab !== "dev" ? "bg-surface text-text shadow-sm" : "text-faint hover:text-text"}`}
+            onClick={go(() => { setCwd(null); setActiveTab("chat"); })}
+            className={`flex-1 text-xs font-medium py-1.5 rounded-md transition-colors ${!inCode ? "bg-surface text-text shadow-sm" : "text-faint hover:text-text"}`}
           >
             Chat
           </button>
           <button
-            onClick={() => { setActiveTab("dev"); }}
-            className={`flex-1 text-xs font-medium py-1.5 rounded-md transition-colors ${activeTab === "dev" ? "bg-surface text-text shadow-sm" : "text-faint hover:text-text"}`}
+            onClick={go(() => { setActiveTab("dev"); })}
+            className={`flex-1 text-xs font-medium py-1.5 rounded-md transition-colors ${inCode ? "bg-surface text-text shadow-sm" : "text-faint hover:text-text"}`}
           >
             Code
           </button>
         </div>
-        <CodeUtilityMenu onNavigate={(tab) => { setCwd(null); setActiveTab(tab); }} />
+        <CodeUtilityMenu onNavigate={(tab) => { setCwd(null); setActiveTab(tab); if (narrow) setOverlayOpen(false); }} />
       </div>
 
-      {/* Top Links (excluding Pull Requests) */}
+      {/* Workspaces. Each of these was previously reachable only from the empty-chat
+          welcome cards, so once a conversation existed there was no way back to them. */}
       <nav aria-label="Main navigation" className="px-2 py-2 space-y-0.5">
-        <div className="flex items-center justify-between group rounded-md px-3 py-2 hover:bg-surface2 transition-colors cursor-pointer" onClick={() => { setCwd(null); setActiveTab("chat"); createSession("chat"); }}>
-          <div className="flex items-center gap-2.5 text-text">
-            <span className="text-faint">
-              <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5">
-                <path d="M2 4.5A1.5 1.5 0 013.5 3h9A1.5 1.5 0 0114 4.5v6a1.5 1.5 0 01-1.5 1.5H6l-3 2.5v-2.5H3.5A1.5 1.5 0 012 10.5v-6z" />
-              </svg>
-            </span>
-            <span>New chat</span>
-          </div>
-          <button className="text-faint hover:text-text opacity-0 group-hover:opacity-100">
-            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><circle cx="8" cy="8" r="6"/><path d="M8 5v6M5 8h6"/></svg>
-          </button>
-        </div>
-
         <button
-          onClick={() => { setCwd(null); setActiveTab("sites"); }}
-          className={`w-full flex items-center gap-2.5 rounded-md px-3 py-2 text-left transition-colors ${activeTab === "sites" && !cwd ? "bg-surface2 text-text" : "text-muted hover:bg-surface2 hover:text-text"}`}
+          onClick={go(() => { setCwd(null); setActiveTab("chat"); createSession("chat"); })}
+          className="w-full flex items-center gap-2.5 rounded-md px-3 py-2 text-left text-text hover:bg-surface2 transition-colors"
         >
-          <span className={activeTab === "sites" && !cwd ? "text-accent" : "text-faint"}>
-            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><rect x="2" y="2.5" width="12" height="11" rx="1.5" /><path d="M2.5 6h11M5 4.25h.01M7 4.25h.01M9 4.25h.01M5 9h6M5 11h3" /></svg>
+          <span className="text-faint">
+            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5">
+              <path d="M2 4.5A1.5 1.5 0 013.5 3h9A1.5 1.5 0 0114 4.5v6a1.5 1.5 0 01-1.5 1.5H6l-3 2.5v-2.5H3.5A1.5 1.5 0 012 10.5v-6z" />
+            </svg>
           </span>
-          <span>Sites</span>
+          <span>New chat</span>
         </button>
 
-        <button
-          onClick={() => { setCwd(null); setActiveTab("schedules"); }}
-          className={`w-full flex items-center gap-2.5 rounded-md px-3 py-2 text-left transition-colors ${activeTab === "schedules" && !cwd ? "bg-surface2 text-text" : "text-muted hover:bg-surface2 hover:text-text"}`}
-        >
-          <span className={activeTab === "schedules" && !cwd ? "text-accent" : "text-faint"}>
-            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><circle cx="8" cy="8" r="5.5" /><path d="M8 4.5V8l2.5 1.5" /></svg>
-          </span>
-          <span>Scheduled</span>
-        </button>
-
-        <button
-          onClick={() => { setCwd(null); setActiveTab("skills"); }}
-          className={`w-full flex items-center gap-2.5 rounded-md px-3 py-2 text-left transition-colors ${activeTab === "skills" && !cwd ? "bg-surface2 text-text" : "text-muted hover:bg-surface2 hover:text-text"}`}
-        >
-          <span className={activeTab === "skills" && !cwd ? "text-accent" : "text-faint"}>
-            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M8 2a6 6 0 100 12A6 6 0 008 2zM8 5v3l2 2"/></svg>
-          </span>
-          <span>Plugins</span>
-        </button>
+        {WORKSPACE_NAV.map((item) => {
+          const active = activeTab === item.tab && !cwd;
+          return (
+            <button
+              key={item.tab}
+              onClick={go(() => { setCwd(null); setActiveTab(item.tab); })}
+              aria-current={active ? "page" : undefined}
+              className={`w-full flex items-center gap-2.5 rounded-md px-3 py-2 text-left transition-colors ${active ? "bg-surface2 text-text" : "text-muted hover:bg-surface2 hover:text-text"}`}
+            >
+              <span className={active ? "text-accent" : "text-faint"}>{item.icon}</span>
+              <span>{item.label}</span>
+            </button>
+          );
+        })}
       </nav>
 
       {/* Pinned */}
@@ -225,7 +285,7 @@ export function UnifiedSidebar() {
         <h3 className="px-3 py-1.5 text-xs font-semibold text-faint">Pinned</h3>
         <div className="space-y-0.5 mt-0.5">
           {pinnedSessions.length > 0 ? pinnedSessions.map(s => (
-            <button key={s.id} onClick={() => { setCwd(s.workspaceKey || null); setActiveTab("chat"); }} className="w-full text-left px-3 py-1.5 rounded-md text-text hover:bg-surface2 truncate text-sm">
+            <button key={s.id} onClick={go(() => openSession(s))} className="w-full text-left px-3 py-1.5 rounded-md text-text hover:bg-surface2 truncate text-sm">
               {s.title}
             </button>
           )) : (
@@ -239,15 +299,6 @@ export function UnifiedSidebar() {
         <div className="flex items-center justify-between px-3 py-1.5">
           <h3 className="text-xs font-semibold text-faint">Projects</h3>
           <div className="flex items-center gap-1">
-            <button
-              onClick={() => {}}
-              className="p-1 text-faint hover:text-text rounded-md hover:bg-surface2 transition-colors"
-              title="Project settings"
-            >
-              <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor">
-                <path d="M3 8a1.5 1.5 0 11-3 0 1.5 1.5 0 013 0zm6 0a1.5 1.5 0 11-3 0 1.5 1.5 0 013 0zm6 0a1.5 1.5 0 11-3 0 1.5 1.5 0 013 0z"/>
-              </svg>
-            </button>
             <button
               onClick={() => setCreateProjectOpen(true)}
               className="p-1 text-faint hover:text-text rounded-md hover:bg-surface2 transition-colors"
@@ -410,22 +461,12 @@ export function UnifiedSidebar() {
                           >
                             {s.title}
                           </button>
-                          <div className="absolute right-1 opacity-0 group-hover:opacity-100 flex items-center gap-0.5 bg-surface2 px-1 rounded-md shadow-sm">
-                            <button
-                              className="p-1 text-faint hover:text-red-400 rounded-sm"
-                              title="Archive"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                deleteSession(s.id);
-                              }}
-                            >
-                              <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5">
-                                <path d="M3 4l10 0M4 4v10h8V4M6 4V2h4v2"/>
-                              </svg>
-                            </button>
+                          <div className={`absolute right-1 items-center gap-0.5 bg-surface2 px-1 rounded-md shadow-sm group-hover:flex focus-within:flex ${sessionMenuOpen === s.id ? "flex" : "hidden"}`}>
                             <div className="relative">
                               <button
                                 className="p-1 text-faint hover:text-text rounded-sm"
+                                title="Conversation actions"
+                                aria-label={`Actions for ${s.title}`}
                                 onClick={(e) => {
                                   e.stopPropagation();
                                   setSessionMenuOpen(sessionMenuOpen === s.id ? null : s.id);
@@ -437,13 +478,11 @@ export function UnifiedSidebar() {
                               </button>
                               {sessionMenuOpen === s.id && (
                                 <div
-                                  className="absolute right-0 top-full mt-1 w-36 rounded-lg border border-border/60 bg-surface/95 shadow-xl z-50 py-1 text-xs text-text backdrop-blur-md"
+                                  className="absolute right-0 top-full mt-1 w-36 rounded-lg border border-border/60 bg-surface shadow-xl z-50 py-1 text-xs text-text"
                                   onClick={(e) => e.stopPropagation()}
                                 >
-                                  <button onClick={() => { setSessionMenuOpen(null); }} className="w-full text-left px-3 py-1.5 hover:bg-surface2">Duplicate</button>
-                                  <button onClick={() => { setSessionMenuOpen(null); }} className="w-full text-left px-3 py-1.5 hover:bg-surface2">Branch</button>
-                                  <button onClick={() => { setSessionMenuOpen(null); }} className="w-full text-left px-3 py-1.5 hover:bg-surface2">Pin</button>
-                                  <button onClick={() => { deleteSession(s.id); setSessionMenuOpen(null); }} className="w-full text-left px-3 py-1.5 hover:bg-red-500/10 text-red-400">Archive</button>
+                                  <button onClick={() => { togglePin(s.id); setSessionMenuOpen(null); }} className="w-full text-left px-3 py-1.5 hover:bg-surface2">{s.pinned ? "Unpin" : "Pin"}</button>
+                                  <button onClick={() => { setSessionMenuOpen(null); archiveSession(s.id, s.title); }} className="w-full text-left px-3 py-1.5 hover:bg-red-500/10 text-red-400">Archive</button>
                                 </div>
                               )}
                             </div>
@@ -474,7 +513,7 @@ export function UnifiedSidebar() {
         const sectionLabel = exp?.label ?? "Recents";
         return (
           <div className="mt-auto px-2 pb-3">
-            <button onClick={() => setRecentsOpen(!recentsOpen)} className="w-full flex items-center justify-between px-3 py-1.5 text-xs font-semibold text-faint hover:text-text rounded-md hover:bg-surface2 transition-colors">
+            <button onClick={toggleRecents} className="w-full flex items-center justify-between px-3 py-1.5 text-xs font-semibold text-faint hover:text-text rounded-md hover:bg-surface2 transition-colors">
               <span>{sectionLabel}</span>
               <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" className={`transition-transform ${recentsOpen ? "rotate-90" : ""}`}>
                 <path d="M6 4l4 4-4 4"/>
@@ -516,5 +555,6 @@ export function UnifiedSidebar() {
         onCreate={handleCreateProject}
       />
     </aside>
+    </>
   );
 }

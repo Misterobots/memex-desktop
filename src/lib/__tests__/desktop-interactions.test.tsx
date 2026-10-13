@@ -51,6 +51,29 @@ describe("desktop parity interaction contracts (mocked runtime)", () => {
     expect(useStore.getState().activeSession("code", "C:/alpha")!.messages.at(-1)!.events.at(-1)!.data?.type).toBe("cancelled");
   });
 
+  it("continues the previous Collective as a debate instead of starting fresh research", async () => {
+    useStore.setState({
+      sessions: [{
+        id: "collective-session", title: "Perspectives", experience: "code", workspaceKey: "C:/alpha", createdAt: 1,
+        messages: [{
+          id: "collective-answer", role: "assistant", content: "Perspective matrix complete", timestamp: 2,
+          mode: "swarm", events: [{ type: "status", content: "Collective ready", data: { coordination_id: "coord-12345678" } }],
+        }],
+      }],
+      activeSessionIds: { "code:C:/alpha": "collective-session" },
+    });
+    const user = userEvent.setup();
+    render(<InputBar lockMode="swarm" experience="code" workspaceKey="C:/alpha" />);
+    await user.type(screen.getByRole("textbox"), "Debate it out: resolve the cost disagreement{enter}");
+    expect(vi.mocked(streamChat).mock.calls[0][0]).toMatchObject({
+      mode: "swarm",
+      collectiveDebate: {
+        parentCoordinationId: "coord-12345678",
+        focus: "resolve the cost disagreement",
+      },
+    });
+  });
+
   it("makes Gauntlet available in Code, requires its quality bar, and serializes Collective orchestration", async () => {
     const user = userEvent.setup();
     render(<InputBar experience="code" workspaceKey="C:/alpha" modeOptions={CODE_MODES} defaultMode="swarm" />);
@@ -154,6 +177,68 @@ describe("desktop parity interaction contracts (mocked runtime)", () => {
     await waitFor(() => expect(screen.getByRole("textbox")).toHaveProperty("value", "alpha draft"));
   });
 
+  it("sends only the remaining bounded text attachments and records safe message metadata", async () => {
+    const openFiles = vi.fn().mockResolvedValue(["C:/notes/brief.md", "C:/notes/data.json"]);
+    const stat = vi.fn()
+      .mockResolvedValueOnce({ mtimeMs: 1, size: 12 })
+      .mockResolvedValueOnce({ mtimeMs: 1, size: 7 });
+    const readFile = vi.fn()
+      .mockResolvedValueOnce("first brief")
+      .mockResolvedValueOnce('{"a":1}');
+    window.memex = { isDesktop: true, dialog: { openFiles }, fs: { stat, readFile } } as never;
+    const user = userEvent.setup();
+    render(<InputBar />);
+
+    await user.click(screen.getByTitle("Attach"));
+    await user.click(screen.getByText("Attach text files"));
+    await waitFor(() => expect(screen.getByTestId("composer-attachments").textContent).toContain("brief.md"));
+    expect(openFiles).toHaveBeenCalledWith({ title: "Attach text files", multiSelections: true });
+    expect(readFile).toHaveBeenCalledTimes(2);
+
+    await user.click(screen.getByRole("button", { name: "Remove data.json" }));
+    await user.type(screen.getByRole("textbox"), "Use the attached brief{enter}");
+    const request = vi.mocked(streamChat).mock.calls[0][0];
+    expect(request.attachments).toEqual([expect.objectContaining({ name: "brief.md", mimeType: "text/markdown", size: 11 })]);
+    expect(JSON.stringify(request.attachments)).not.toContain("C:/notes");
+    const message = useStore.getState().activeSession()!.messages[0];
+    expect(message.attachments).toEqual([{ name: "brief.md", mimeType: "text/markdown", size: 11 }]);
+  });
+
+  it("accepts an explicit explorer file-context request without attaching an editor selection implicitly", async () => {
+    const stat = vi.fn().mockResolvedValue({ mtimeMs: 1, size: 12 });
+    const readFile = vi.fn().mockResolvedValue("project brief");
+    window.memex = { isDesktop: true, fs: { stat, readFile } } as never;
+    const user = userEvent.setup();
+    render(<InputBar experience="code" workspaceKey="C:/project" />);
+
+    window.dispatchEvent(new CustomEvent("chat:attach-file", { detail: "C:/project/brief.md" }));
+    await waitFor(() => expect(screen.getByTestId("composer-attachments").textContent).toContain("brief.md"));
+    await user.type(screen.getByRole("textbox"), "Use this project brief{enter}");
+    expect(vi.mocked(streamChat).mock.calls[0][0].attachments).toEqual([
+      expect.objectContaining({ name: "brief.md", mimeType: "text/markdown", size: 13 }),
+    ]);
+    expect(readFile).toHaveBeenCalledWith("C:/project/brief.md");
+  });
+
+  it("sends bounded image context through the guarded binary bridge", async () => {
+    const openFiles = vi.fn().mockResolvedValue(["C:/images/reference.png"]);
+    const stat = vi.fn().mockResolvedValue({ mtimeMs: 1, size: 8 });
+    const readFileBase64 = vi.fn().mockResolvedValue("cG5nZGF0YQ==");
+    window.memex = { isDesktop: true, dialog: { openFiles }, fs: { stat, readFileBase64 } } as never;
+    const user = userEvent.setup();
+    render(<InputBar />);
+
+    await user.click(screen.getByTitle("Attach"));
+    await user.click(screen.getByText("Attach images"));
+    await waitFor(() => expect(screen.getByTestId("composer-attachments").textContent).toContain("reference.png"));
+    expect(readFileBase64).toHaveBeenCalledWith("C:/images/reference.png");
+    expect(document.querySelector("img")?.getAttribute("src")).toBe("data:image/png;base64,cG5nZGF0YQ==");
+    await user.type(screen.getByRole("textbox"), "Use this image{enter}");
+    expect(vi.mocked(streamChat).mock.calls[0][0].attachments).toEqual([
+      { name: "reference.png", mimeType: "image/png", data: "cG5nZGF0YQ==", size: 8 },
+    ]);
+  });
+
   it("switches only scoped sessions without cancelling another thread's stream", async () => {
     const store = useStore.getState();
     const first = store.createSession("code", "C:/alpha");
@@ -168,6 +253,31 @@ describe("desktop parity interaction contracts (mocked runtime)", () => {
     expect(store.activeSession("code", "C:/beta")!.id).toBe(other);
     expect(useStore.getState().streamingSessions[second]).toBe(true);
     expect(stop).not.toHaveBeenCalled();
+  });
+
+  it("keeps pinned conversations first and commits an explicit inline rename", async () => {
+    const store = useStore.getState();
+    const older = store.createSession("chat");
+    const newer = store.createSession("chat");
+    useStore.setState((state) => ({
+      sessions: state.sessions.map((session) => {
+        if (session.id === older) return { ...session, title: "Pinned history", updatedAt: 100 };
+        if (session.id === newer) return { ...session, title: "Latest work", updatedAt: 200 };
+        return session;
+      }),
+    }));
+    useStore.getState().setSessionPinned(older, true);
+    render(<SessionList />);
+
+    const rows = Array.from(screen.getByTestId("session-list").querySelectorAll<HTMLButtonElement>("[data-session-row]"));
+    expect(rows.map((row) => row.getAttribute("aria-label"))).toEqual(["Pinned history", "Latest work"]);
+    await userEvent.setup().click(screen.getByRole("button", { name: "Rename conversation: Pinned history" }));
+    const input = screen.getByRole("textbox", { name: "Rename conversation: Pinned history" });
+    fireEvent.change(input, { target: { value: "  Decisions  " } });
+    fireEvent.keyDown(input, { key: "Enter" });
+
+    expect(useStore.getState().sessions.find((session) => session.id === older)?.title).toBe("Decisions");
+    expect(useStore.getState().activeSession()?.id).toBe(newer);
   });
 
   it("requires distinct explicit approve/reject actions in diff review", async () => {

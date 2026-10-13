@@ -1,7 +1,7 @@
 /**
  * Active runtime URL accessors.
  * In Electron, populated from the active RuntimeProfile via window.memex.config.
- * In browser / tests, falls back to the Home LAN defaults.
+ * In browser / tests, falls back to this machine's loopback defaults.
  *
  * Call initRuntimeUrls() once at app boot before any fetch calls.
  */
@@ -15,7 +15,7 @@ const WEB = !isDesktop();
 
 let _agentRuntime = WEB ? ""        : AGENT_RUNTIME_DEFAULT; // "" => same-origin (/v1/…)
 let _mempalace    = WEB ? "/mp"     : MEMPALACE_DEFAULT;
-let _ollama       = WEB ? "/ollama" : "http://192.168.2.101:11434";
+let _ollama       = WEB ? "/ollama" : "http://[::1]:11434";
 
 export const getAgentRuntime = (): string => _agentRuntime;
 export const getMempalace    = (): string => _mempalace;

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useCallback } from "react";
+import { useEffect, useRef, useCallback, useState } from "react";
 import { Terminal } from "xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { WebLinksAddon } from "@xterm/addon-web-links";
@@ -16,6 +16,7 @@ export function TerminalPane({ id, cwd, className = "" }: Props) {
   const termRef      = useRef<Terminal | null>(null);
   const fitRef       = useRef<FitAddon | null>(null);
   const cleanupRef   = useRef<Array<() => void>>([]);
+  const [processState, setProcessState] = useState<"starting" | "running" | "stopping" | "exited" | "unavailable">("starting");
 
   const fit = useCallback(() => {
     if (!fitRef.current || !termRef.current) return;
@@ -82,12 +83,17 @@ export function TerminalPane({ id, cwd, className = "" }: Props) {
     const bridge = desktop();
     if (bridge) {
       bridge.pty.create(id, cwd).then(() => {
+        setProcessState("running");
         const offData = bridge.pty.onData(id, (data: string) => term.write(data));
         const offExit = bridge.pty.onExit(id, () => {
           try { localStorage.setItem(sessionMarker, "exited"); } catch { /* storage unavailable */ }
+          setProcessState("exited");
           term.write("\r\n\x1b[90m[process exited]\x1b[0m\r\n");
         });
         cleanupRef.current.push(offData, offExit);
+      }).catch(() => {
+        setProcessState("unavailable");
+        term.write("\r\n\x1b[31m[terminal could not start; check workspace permissions]\x1b[0m\r\n");
       });
 
       // onData captures all input including paste and control sequences,
@@ -105,18 +111,27 @@ export function TerminalPane({ id, cwd, className = "" }: Props) {
     return () => {
       cleanupRef.current.forEach((fn) => fn());
       cleanupRef.current = [];
-      desktop()?.pty.kill(id);
       term.dispose();
       termRef.current = null;
       fitRef.current  = null;
     };
   }, [id, cwd]);
 
+  const stopProcess = () => {
+    if (processState !== "running") return;
+    setProcessState("stopping");
+    void desktop()?.pty.kill(id);
+  };
+
   return (
-    <div
-      ref={containerRef}
-      className={`bg-surface ${className}`}
-      style={{ padding: "8px 4px" }}
-    />
+    <div className={`relative bg-surface ${className}`}>
+      <div className="absolute right-2 top-2 z-10 flex items-center gap-2 text-[10px]">
+        <span className={processState === "running" ? "text-green" : processState === "stopping" ? "text-yellow" : "text-muted"}>
+          {processState === "running" ? "Process running" : processState === "stopping" ? "Stopping…" : processState === "exited" ? "Process exited" : processState === "unavailable" ? "Unavailable" : "Starting…"}
+        </span>
+        {processState === "running" && <button type="button" onClick={stopProcess} className="rounded border border-red-400/40 bg-canvas/90 px-2 py-1 text-red-300 hover:bg-red-400/10">Stop process</button>}
+      </div>
+      <div ref={containerRef} className="h-full" style={{ padding: "8px 4px" }} />
+    </div>
   );
 }

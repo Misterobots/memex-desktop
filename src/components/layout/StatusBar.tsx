@@ -1,5 +1,6 @@
 import { useStore } from "../../lib/store";
-import { AccountMenu } from "./AccountMenu";
+import { SettingsMenu } from "./SettingsMenu";
+import { toggleSidebarForLayout } from "../../lib/sidebar";
 import { isDesktop } from "../../lib/desktop";
 import { fmtTokens } from "../../lib/tokens";
 
@@ -41,7 +42,7 @@ function SessionUsage() {
 }
 
 export function StatusBar() {
-  const { connections, selectedModel, toggleSidebar, sidebarOpen } = useStore();
+  const { connections, sidebarOpen } = useStore();
 
   // The harness is the desktop application's connection. Memory and a direct
   // Ollama endpoint are useful local capabilities, but they are optional: the
@@ -60,7 +61,7 @@ export function StatusBar() {
     <div className="drag-region flex items-center justify-between h-11 px-4 bg-canvas border-b border-border/60 flex-shrink-0">
       <div className="no-drag flex items-center gap-3">
         <button
-          onClick={toggleSidebar}
+          onClick={toggleSidebarForLayout}
           className="text-faint hover:text-text transition-colors p-1 -ml-1 rounded hover:bg-surface"
           title={sidebarOpen ? "Hide sidebar" : "Show sidebar"}
         >
@@ -76,7 +77,7 @@ export function StatusBar() {
       </div>
 
       <div className={`no-drag flex items-center gap-2 sm:gap-3 ${reserveForWindowControls ? "pr-[140px]" : ""}`}>
-        <AccountMenu />
+        <SettingsMenu />
         <div
           className="flex items-center gap-1.5 px-2 py-1 rounded-md hover:bg-surface transition-colors cursor-default"
           title={`runtime: ${connections.agentRuntime} · memory: ${connections.mempalace} · ollama: ${connections.ollama}`}
@@ -87,9 +88,6 @@ export function StatusBar() {
           </span>
         </div>
         <SessionUsage />
-        <span className="hidden sm:inline-block text-xs text-faint px-2 py-1 rounded-md bg-surface border border-border/60 max-w-[160px] truncate">
-          {selectedModel}
-        </span>
         <button
           onClick={() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "e", ctrlKey: true, shiftKey: true, bubbles: true }))}
           title="Export session (Ctrl+Shift+E)"

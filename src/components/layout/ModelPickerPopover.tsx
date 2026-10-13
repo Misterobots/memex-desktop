@@ -21,9 +21,11 @@ function shortName(model: string): string {
 
 function hostLabel(host?: string): string {
   if (!host) return "";
-  if (host.includes("103")) return "Turing";
-  if (host.includes("101") || host.includes("127.0.0.1") || host.includes("localhost")) return "Lovelace";
-  return host.replace(/^https?:\/\//, "").split(":")[0];
+  let name = host;
+  try { name = new URL(host.includes("://") ? host : `http://${host}`).hostname; } catch { /* keep the raw value */ }
+  // Loopback is this machine whatever the box is called; any other host shows as itself.
+  if (name === "localhost" || name === "127.0.0.1" || name === "[::1]" || name === "::1") return "This machine";
+  return name;
 }
 
 function matchesModel(a: string, b: string): boolean {

@@ -2,9 +2,16 @@ import { useRef, useState, useCallback, useEffect } from "react";
 import { defaultRunPreferences, sessionScopeKey, useStore } from "../../lib/store";
 import { runRoleModels, streamChat } from "../../lib/sse-stream";
 import { desktop, type GauntletHandoff } from "../../lib/desktop";
+import {
+  attachmentPayloads, formatAttachmentSize, makeTextAttachment, MAX_TEXT_ATTACHMENTS,
+  makeImageAttachment, MAX_IMAGE_ATTACHMENT_BYTES, MAX_IMAGE_ATTACHMENT_TOTAL_BYTES,
+  MAX_TEXT_ATTACHMENT_BYTES, MAX_TEXT_ATTACHMENT_TOTAL_BYTES, type ComposerAttachment,
+} from "../../lib/composer-attachments";
 import { pushSession } from "../../lib/conv-sync";
 import { extractConversationMemory } from "../../lib/memex-client";
-import { MODE_FLAGS, MODE_LABELS, type ExperienceId, type MemexMode, type ChatMessage, type MessageEvent } from "../../types/memex";
+import { collectiveDebateContinuation, debateFocusFromPrompt } from "../../lib/collective-continuation";
+import { listTasksDetailed } from "../../lib/tasks-api";
+import { MODE_FLAGS, MODE_LABELS, type AppTab, type ExperienceId, type MemexMode, type ChatMessage, type MessageEvent } from "../../types/memex";
 import { ModelPickerPopover } from "./ModelPickerPopover";
 import { ContextMeter } from "./ContextMeter";
 import { RunControls } from "../chat/VerbosityControl";
@@ -58,6 +65,8 @@ export interface SlashCommand {
   category: "Flow" | "Workflow" | "Utility";
   description: string;
   targetMode?: MemexMode;
+  /** Opens a destination instead of inserting text into the composer. */
+  navigateTo?: AppTab;
 }
 
 export const SLASH_COMMANDS: SlashCommand[] = [
@@ -192,6 +201,13 @@ export const SLASH_COMMANDS: SlashCommand[] = [
     description: "Summarize earlier conversation turns to reclaim token budget.",
   },
   {
+    cmd: "/skills",
+    label: "Skills & Plugins",
+    category: "Utility",
+    description: "Open the skills and plugins manager.",
+    navigateTo: "skills",
+  },
+  {
     cmd: "/clear",
     label: "Clear Thread",
     category: "Utility",
@@ -238,6 +254,8 @@ export function InputBar({ extraFlags = {}, lockMode, lockModeLabel, placeholder
   const [modeOpen, setModeOpen] = useState(false);
   const [modeNotice, setModeNotice] = useState("");
   const [plusMenuOpen, setPlusMenuOpen] = useState(false);
+  const [attachments, setAttachments] = useState<ComposerAttachment[]>([]);
+  const [attachmentNotice, setAttachmentNotice] = useState("");
   const [gauntletBar, setGauntletBar] = useState("");
   const [gauntletError, setGauntletError] = useState("");
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -336,6 +354,129 @@ export function InputBar({ extraFlags = {}, lockMode, lockModeLabel, placeholder
     return () => document.removeEventListener("mousedown", handler);
   }, [plusMenuOpen]);
 
+  const addTextAttachments = useCallback(async (paths: string[]) => {
+    const bridge = desktop();
+    if (!bridge) {
+      setAttachmentNotice("Text attachments are available in the desktop app.");
+      return;
+    }
+    try {
+      if (!paths.length) return;
+      const next = [...attachments];
+      const skipped: string[] = [];
+      for (const path of paths) {
+        if (next.length >= MAX_TEXT_ATTACHMENTS) {
+          skipped.push("the four-file limit");
+          break;
+        }
+        try {
+          const stat = await bridge.fs.stat(path);
+          const currentBytes = next.filter((item) => !item.mimeType.startsWith("image/")).reduce((total, item) => total + item.size, 0);
+          if (stat.size > MAX_TEXT_ATTACHMENT_BYTES) {
+            skipped.push("files over 128 KB");
+            continue;
+          }
+          if (currentBytes + stat.size > MAX_TEXT_ATTACHMENT_TOTAL_BYTES) {
+            skipped.push("the 384 KB total limit");
+            continue;
+          }
+          const attachment = makeTextAttachment(path, await bridge.fs.readFile(path), stat.size);
+          if (!attachment) {
+            skipped.push("unsupported or oversized files");
+            continue;
+          }
+          if (currentBytes + attachment.size > MAX_TEXT_ATTACHMENT_TOTAL_BYTES) {
+            skipped.push("the 384 KB total limit");
+            continue;
+          }
+          if (!next.some((item) => item.id === attachment.id)) next.push(attachment);
+        } catch {
+          skipped.push("files that could not be read");
+        }
+      }
+      setAttachments(next);
+      setAttachmentNotice(skipped.length
+        ? `Skipped ${[...new Set(skipped)].join(", ")}.`
+        : next.length ? "Text context is ready to send." : "No supported text files were selected.");
+    } catch {
+      setAttachmentNotice("Could not read the selected text file.");
+    }
+  }, [attachments]);
+
+  const chooseTextAttachments = useCallback(async () => {
+    setPlusMenuOpen(false);
+    const bridge = desktop();
+    if (!bridge) {
+      setAttachmentNotice("Text attachments are available in the desktop app.");
+      return;
+    }
+    try {
+      await addTextAttachments(await bridge.dialog.openFiles({ title: "Attach text files", multiSelections: true }));
+    } catch {
+      setAttachmentNotice("Could not open the text-file picker.");
+    }
+  }, [addTextAttachments]);
+
+  const chooseImageAttachments = useCallback(async () => {
+    setPlusMenuOpen(false);
+    const bridge = desktop();
+    if (!bridge) {
+      setAttachmentNotice("Image attachments are available in the desktop app.");
+      return;
+    }
+    try {
+      const paths = await bridge.dialog.openFiles({ title: "Attach images", multiSelections: true });
+      if (!paths.length) return;
+      const next = [...attachments];
+      const skipped: string[] = [];
+      for (const path of paths) {
+        if (next.length >= MAX_TEXT_ATTACHMENTS) {
+          skipped.push("the four-attachment limit");
+          break;
+        }
+        try {
+          const stat = await bridge.fs.stat(path);
+          const imageBytes = next.filter((item) => item.mimeType.startsWith("image/")).reduce((total, item) => total + item.size, 0);
+          if (stat.size > MAX_IMAGE_ATTACHMENT_BYTES) {
+            skipped.push("images over 5 MB");
+            continue;
+          }
+          if (imageBytes + stat.size > MAX_IMAGE_ATTACHMENT_TOTAL_BYTES) {
+            skipped.push("the 10 MB image limit");
+            continue;
+          }
+          const attachment = makeImageAttachment(path, await bridge.fs.readFileBase64(path), stat.size);
+          if (!attachment) {
+            skipped.push("unsupported images");
+            continue;
+          }
+          if (!next.some((item) => item.id === attachment.id)) next.push(attachment);
+        } catch {
+          skipped.push("images that could not be read");
+        }
+      }
+      setAttachments(next);
+      setAttachmentNotice(skipped.length
+        ? `Skipped ${[...new Set(skipped)].join(", ")}.`
+        : next.length ? "Image context is ready to send." : "No supported images were selected.");
+    } catch {
+      setAttachmentNotice("Could not open the image picker.");
+    }
+  }, [attachments]);
+
+  // Code's explorer deliberately emits an explicit attachment request rather
+  // than treating a file opened for editing as prompt context. The composer is
+  // the only place that reads and serializes the file, so its existing bounds
+  // and the workspace firewall remain the one authority.
+  useEffect(() => {
+    const receiveExplorerAttachment = (event: Event) => {
+      const path = (event as CustomEvent<unknown>).detail;
+      if (typeof path === "string" && path.trim()) void addTextAttachments([path]);
+    };
+    window.addEventListener("chat:attach-file", receiveExplorerAttachment);
+    return () => window.removeEventListener("chat:attach-file", receiveExplorerAttachment);
+  }, [addTextAttachments]);
+
   const submit = useCallback(async () => {
     const content = text.trim();
     if (!content || streaming || disabledReason) return;
@@ -345,17 +486,36 @@ export function InputBar({ extraFlags = {}, lockMode, lockModeLabel, placeholder
       setGauntletError("Choose a named, fetchable reference for the quality bar before starting the Gauntlet.");
       return;
     }
+    const session = activeSession(experience, workspaceKey);
+    const sessionId = session?.id ?? createSession(experience, workspaceKey);
+    // A debate must name the specific completed Collective it is continuing.
+    // The current stream stores that ID on its assistant message; the board
+    // lookup is a narrowly scoped recovery path for older conversations.
+    let collectiveDebate = mode === "swarm"
+      ? collectiveDebateContinuation(content, session?.messages ?? [], [], sessionId)
+      : null;
+    if (mode === "swarm" && debateFocusFromPrompt(content) !== null && !collectiveDebate) {
+      const tasks = await listTasksDetailed("all");
+      collectiveDebate = collectiveDebateContinuation(content, session?.messages ?? [], tasks.tasks, sessionId);
+      if (!collectiveDebate) {
+        setModeNotice("Memex could not identify a completed Collective in this conversation, so it has not started a new run. Open the matrix's Debate action, or run Collective first.");
+        return;
+      }
+    }
+
+    const outgoingAttachments = attachmentPayloads(attachments);
+    const attachmentMetadata = outgoingAttachments.map(({ name, mimeType, size }) => ({ name, mimeType, size }));
     useStore.getState().clearWorkspaceDraft(draftKey);
     useStore.getState().clearWorkspaceDraft(gauntletDraftKey);
     setText("");
+    setAttachments([]);
+    setAttachmentNotice("");
     setGauntletBar("");
     setModeNotice("");
 
-    const session = activeSession(experience, workspaceKey);
-    const sessionId = session?.id ?? createSession(experience, workspaceKey);
-
     addMessage(sessionId, {
       id: `msg-${Date.now()}-u`, role: "user", content,
+      ...(attachmentMetadata.length ? { attachments: attachmentMetadata } : {}),
       events: [], timestamp: Date.now(), mode,
     } as ChatMessage);
 
@@ -449,6 +609,8 @@ export function InputBar({ extraFlags = {}, lockMode, lockModeLabel, placeholder
           },
           clarifications: handoffPacket?.clarifications ?? [],
       } : undefined,
+      collectiveDebate: collectiveDebate ?? undefined,
+      attachments: outgoingAttachments,
       modeFlags: { ...MODE_FLAGS[mode], ...extraFlags, ...(runPreferences.reasoningEffort === "high" ? { ultrathink_mode: true } : {}) },
       sessionId,
       workspaceKey,
@@ -523,7 +685,7 @@ export function InputBar({ extraFlags = {}, lockMode, lockModeLabel, placeholder
       },
     });
     setStreaming(sessionId, true, stop);
-  }, [text, streaming, disabledReason, mode, experience, workspaceKey, extraFlags, runPreferences, gauntletBar, draftKey, gauntletDraftKey]);
+  }, [text, streaming, disabledReason, mode, experience, workspaceKey, extraFlags, runPreferences, gauntletBar, attachments, draftKey, gauntletDraftKey]);
 
   const [slashIndex, setSlashIndex] = useState(0);
   const [slashDismissed, setSlashDismissed] = useState(false);
@@ -539,6 +701,12 @@ export function InputBar({ extraFlags = {}, lockMode, lockModeLabel, placeholder
   }, [slashQuery]);
 
   const selectSlashCommand = useCallback((cmd: SlashCommand) => {
+    if (cmd.navigateTo) {
+      setText("");
+      setSlashDismissed(true);
+      useStore.getState().setActiveTab(cmd.navigateTo);
+      return;
+    }
     setText(cmd.cmd + " ");
     if (cmd.targetMode && availableModes.includes(cmd.targetMode)) {
       setMode(cmd.targetMode);
@@ -654,6 +822,19 @@ export function InputBar({ extraFlags = {}, lockMode, lockModeLabel, placeholder
             <input aria-label="Gauntlet quality bar" value={gauntletBar} onChange={(event) => { setGauntletBar(event.target.value); setGauntletError(""); }} placeholder="A named, fetchable reference — URL, product, repo, or publication" className="mt-1 w-full rounded-md border border-border/60 bg-canvas px-2 py-1.5 text-xs text-text placeholder-faint focus:outline-none focus:border-accent" />
             {gauntletError && <span role="alert" className="mt-1 block text-xs text-yellow">{gauntletError}</span>}
           </label>}
+          {attachments.length > 0 && (
+            <div className="mb-2 flex flex-wrap gap-1.5 px-1" data-testid="composer-attachments">
+              {attachments.map((attachment) => (
+                <span key={attachment.id} className="inline-flex max-w-full items-center gap-1 rounded-md border border-accent/30 bg-accent/10 px-2 py-1 text-xs text-text">
+                  {attachment.mimeType.startsWith("image/") && <img src={`data:${attachment.mimeType};base64,${attachment.data}`} alt="" className="h-5 w-5 rounded object-cover" />}
+                  <span className="truncate">{attachment.name}</span>
+                  <span className="shrink-0 text-faint">{formatAttachmentSize(attachment.size)}</span>
+                  <button type="button" aria-label={`Remove ${attachment.name}`} title={`Remove ${attachment.name}`} onClick={() => setAttachments((items) => items.filter((item) => item.id !== attachment.id))} className="shrink-0 text-muted hover:text-text">×</button>
+                </span>
+              ))}
+            </div>
+          )}
+          {attachmentNotice && <p role="status" className="mb-2 px-2 text-xs text-muted">{attachmentNotice}</p>}
           <div className="flex items-start gap-2">
             <div className="relative" ref={plusMenuRef}>
               <button 
@@ -666,7 +847,10 @@ export function InputBar({ extraFlags = {}, lockMode, lockModeLabel, placeholder
               {plusMenuOpen && (
                 <div className="absolute bottom-full left-0 mb-2 w-52 rounded-xl border border-border bg-surface/95 shadow-2xl z-50 p-2 text-sm text-text flex flex-col gap-0.5 backdrop-blur-md">
                   <div className="px-2 py-1 text-[10px] font-bold tracking-widest text-muted uppercase">Add</div>
-                  <button onClick={() => { setPlusMenuOpen(false); }} className="flex items-center gap-2.5 rounded-md px-2 py-1.5 text-left text-xs font-medium hover:bg-surface2/60 transition-colors text-text/90 hover:text-text"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="text-faint"><path d="M13.4 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8.4l-6.6-6.6z"></path><path d="M14 2v7h7"></path></svg>Attach File/Folder</button>
+                  <button type="button" onClick={() => void chooseTextAttachments()} className="flex items-center gap-2.5 rounded-md px-2 py-1.5 text-left text-xs font-medium hover:bg-surface2/60 transition-colors text-text/90 hover:text-text"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="text-faint"><path d="M13.4 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8.4l-6.6-6.6z"></path><path d="M14 2v7h7"></path></svg>Attach text files</button>
+                  <p className="px-2 pb-1 text-[10px] leading-snug text-faint">Up to 4 total attachments. Text files: 128 KB each; contents are sent with this turn and are not saved in drafts.</p>
+                  <button type="button" onClick={() => void chooseImageAttachments()} className="flex items-center gap-2.5 rounded-md px-2 py-1.5 text-left text-xs font-medium hover:bg-surface2/60 transition-colors text-text/90 hover:text-text"><span className="text-sm text-faint">▣</span>Attach images</button>
+                  <p className="px-2 pb-1 text-[10px] leading-snug text-faint">PNG, JPEG, WebP, or GIF. Up to 5 MB each and 10 MB total; images are not saved in drafts.</p>
                   <div className="h-px bg-border/40 my-1 mx-2" />
                   <div className="px-2 py-1 text-[10px] font-bold tracking-widest text-muted uppercase">Tools</div>
                   <button onClick={() => { setPlusMenuOpen(false); setText("/sites "); textareaRef.current?.focus(); }} className="flex items-center gap-2.5 rounded-md px-2 py-1.5 text-left text-xs font-medium hover:bg-surface2/60 transition-colors text-text/90 hover:text-text"><span className="text-sm">🌐</span>Sites</button>

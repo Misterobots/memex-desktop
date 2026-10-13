@@ -142,6 +142,25 @@ describe("experience-owned sessions", () => {
 
     expect(useStore.getState().activeSession("research")?.title).toBe("Compare durable job queue designs for this system");
   });
+
+  it("keeps a conversation pin on the canonical session record", () => {
+    const id = useStore.getState().createSession("chat");
+    useStore.getState().addMessage(id, { id: "message-1", role: "user", content: "Keep this thread", events: [], timestamp: 1, mode: "chat" });
+    const before = useStore.getState().sessions.find((session) => session.id === id)!.updatedAt!;
+    useStore.getState().setSessionPinned(id, true);
+    const pinned = useStore.getState().sessions.find((session) => session.id === id)!;
+    expect(pinned.pinned).toBe(true);
+    expect(pinned.updatedAt).toBeGreaterThanOrEqual(before);
+  });
+
+  it("renames a conversation through the canonical session record", () => {
+    const id = useStore.getState().createSession("chat");
+    useStore.getState().renameSession(id, "  Architecture decisions  ");
+
+    expect(useStore.getState().sessions.find((session) => session.id === id)?.title).toBe("Architecture decisions");
+    useStore.getState().renameSession(id, "   ");
+    expect(useStore.getState().sessions.find((session) => session.id === id)?.title).toBe("Architecture decisions");
+  });
 });
 
 /**

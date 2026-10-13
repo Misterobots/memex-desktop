@@ -285,7 +285,7 @@ export function DevView() {
       
       {/* File explorer / Side panel */}
       {sidePanelOpen && (
-        <aside ref={explorerRef} style={{ width: explorerWidth }} className="relative flex-shrink-0 border-l border-border/60 bg-surface flex flex-col">
+        <aside ref={explorerRef} style={{ width: explorerWidth, maxWidth: "calc(100% - 320px)" }} className="relative flex-shrink-0 border-l border-border/60 bg-surface flex flex-col">
           <button
             type="button"
             aria-label="Resize panel"

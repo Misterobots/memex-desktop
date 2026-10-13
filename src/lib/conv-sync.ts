@@ -44,13 +44,28 @@ type PendingPush = {
 };
 
 const pendingPushes = new Map<string, PendingPush>();
+// PUTs already on the wire, per session id. An archive has to follow these, not
+// race them: the PUT is an upsert, so one that lands after the DELETE resurrects
+// the conversation and it reappears the next time the app pulls the list.
+const inFlightPushes = new Map<string, Promise<void>>();
 const RETRY_DELAYS_MS = [1500, 3000, 6000, 12000];
+
+/** Drop a queued push. Called on archive so a debounced PUT cannot re-create the row. */
+export function cancelPendingPush(id: string): void {
+  const pending = pendingPushes.get(id);
+  if (pending?.timer) clearTimeout(pending.timer);
+  pendingPushes.delete(id);
+}
 
 function schedulePush(id: string, pending: PendingPush, delayMs: number): void {
   if (pending.timer) clearTimeout(pending.timer);
   pending.timer = setTimeout(() => {
     pending.timer = undefined;
-    void performPush(id, pending);
+    const running = performPush(id, pending);
+    inFlightPushes.set(id, running);
+    void running.finally(() => {
+      if (inFlightPushes.get(id) === running) inFlightPushes.delete(id);
+    });
   }, delayMs);
 }
 
@@ -88,11 +103,30 @@ export function pushSession(session: Session): void {
   schedulePush(session.id, pending, 1200);
 }
 
-/** Archive a session on the backend (DELETE is a soft archive there). */
-export function archiveRemoteSession(id: string): void {
-  apiFetch(`${getAgentRuntime()}/v1/conversations/${encodeURIComponent(id)}`, {
-    method: "DELETE",
-  }).catch(() => {});
+/**
+ * Archive a session on the backend.
+ *
+ * The endpoint is a hard delete (`DELETE FROM hive_conversations`), not a soft
+ * archive — the older comment here said otherwise and misled the diagnosis of the
+ * "archived sessions come back" bug.
+ *
+ * Sequencing matters: cancel any queued push, then wait out one already on the wire,
+ * and only then DELETE. Otherwise the upsert lands after the delete and the session
+ * returns on the next `fetchRemoteSessions()` at startup.
+ */
+export async function archiveRemoteSession(id: string): Promise<void> {
+  cancelPendingPush(id);
+  const running = inFlightPushes.get(id);
+  if (running) await running.catch(() => {});
+  try {
+    await apiFetch(`${getAgentRuntime()}/v1/conversations/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    });
+  } catch {
+    // Offline or unreachable: the local removal still stands, and the row is
+    // re-archived on the next attempt. Silently swallowing this is what let the
+    // bug look like a persistence failure rather than a missing call.
+  }
 }
 
 /** @deprecated use archiveRemoteSession; retained for legacy callers. */
