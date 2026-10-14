@@ -9,6 +9,7 @@ import { Hooks } from "../settings/Hooks";
 import { UnrealEngineSetup } from "../setup/UnrealEngineSetup";
 import { RuntimeNodes } from "../settings/RuntimeNodes";
 import { ModelProviders } from "../settings/ModelProviders";
+import { AddModel } from "../settings/AddModel";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -509,14 +510,14 @@ export function SettingsView() {
         <div className="space-y-2">
           <div className="flex items-start justify-between gap-4">
             <div>
-              <div className="text-sm text-text/90">Run the local harness with Memex Desktop</div>
-              <p className="mt-0.5 text-xs text-muted">Uses a private loopback process and keeps your saved external profile unchanged when it stops.</p>
+              <div className="text-sm text-text/90">Start Memex's own agent runtime on this PC</div>
+              <p className="mt-0.5 text-xs text-muted">The runtime is the service that takes your chats and tool requests and sends them to models. Turning this on launches one bundled with the app, reachable only from this computer. Turning it off goes back to whichever profile you have selected — your saved profiles are never edited.</p>
             </div>
             <Toggle checked={harnessStatus.state !== "disabled"} onChange={(enabled) => void setManagedHarness(enabled)} />
           </div>
           {harnessBusy && <p role="status" className="text-xs text-muted">Starting or stopping the local runtime…</p>}
           {harnessStatus.state === "ready" && <p role="status" className="text-xs text-accent">Running locally at {harnessStatus.baseUrl}.</p>}
-          {harnessStatus.state === "disabled" && <p className="text-xs text-muted">Off. Existing profiles continue to work as configured.</p>}
+          {harnessStatus.state === "disabled" && <p className="text-xs text-muted">Off. The app is using your selected profile's runtime, if it has one.</p>}
           {harnessStatus.state === "unavailable" && <p role="status" className="text-xs text-yellow">{harnessStatus.error}</p>}
           {harnessStatus.state !== "disabled" && harnessStatus.state !== "ready" && harnessStatus.state !== "unavailable" && <p role="status" className="text-xs text-muted">Runtime state: {harnessStatus.state}.</p>}
         </div>
@@ -524,6 +525,13 @@ export function SettingsView() {
 
       <Section title="Model hosts">
         <RuntimeNodes />
+      </Section>
+
+      <Section title="Add or import a model">
+        <p className="text-xs text-muted">
+          Download a model by name, or import a GGUF or Modelfile from disk, onto one of your Ollama engines.
+        </p>
+        <AddModel />
       </Section>
 
       <Section title="Model providers">

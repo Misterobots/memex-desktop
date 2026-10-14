@@ -46,7 +46,11 @@ import { installSkill, type InstallSource } from "./skill-install";
 import { DeckStore } from "./deck-store";
 import { HARNESS_PORT, MEMPALACE_PORT, OLLAMA_PORT, lanCandidates, loopbackCandidates, ollamaHosts, probeFirst } from "./service-probe";
 import { collectResidentModels, type OllamaPsModel } from "./ollama-residency";
-import { discoverEngineModels, engineDescriptors, enginesModelsFor } from "./engine-registry";
+import { discoverEngineModels, engineDescriptors, enginesModelsFor, resolveStoredEngine } from "./engine-registry";
+import { importOllamaModel, pullOllamaModel, suggestModelName, type TransferProgress } from "./model-import";
+import { createReadStream } from "fs";
+import { createHash, randomUUID } from "crypto";
+import { Readable } from "stream";
 import { enginesCapabilitiesFor, type CapabilityReport } from "./model-capabilities";
 import { runRoleMap, validateRouting } from "./routing-config";
 import { readRuntimeTopology } from "./runtime-nodes";
@@ -619,6 +623,80 @@ export function registerAllIpc(ctx: IpcContext): void {
     const engine = engineDescriptors(config.getRouting().engines).find((d) => d.id === engineId);
     if (!engine) return [];
     return discoverEngineModels(engine);
+  });
+
+  // Adding a model to an Ollama lane. The lane is named by id and its address comes from
+  // the stored routing table; a picked file is held here and only a token reaches the
+  // renderer, so the renderer cannot ask for an arbitrary path to be uploaded.
+  const pickedModelFiles = new Map<string, string>();
+  const ollamaLane = (arg: unknown) => {
+    const lane = resolveStoredEngine(config.getRouting().engines, arg);
+    if (!lane) throw new Error("That engine is not in the routing table");
+    if (lane.kind !== "ollama") throw new Error(`${lane.label ?? lane.id} is not an Ollama engine, so models cannot be added to it here`);
+    return lane;
+  };
+  const progressTo = (jobId: unknown) => (p: TransferProgress) => {
+    if (typeof jobId === "string") getMain()?.webContents.send("engines:progress", { jobId, ...p });
+  };
+
+  ipcMain.handle("engines:pull", async (_e, arg: { id?: string; model?: string; jobId?: string }) => {
+    try {
+      const lane = ollamaLane(arg);
+      await pullOllamaModel(lane.baseUrl, String(arg?.model ?? "").trim(), (url, init) => fetch(url, init), progressTo(arg?.jobId));
+      return { ok: true };
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : "Could not pull model" };
+    }
+  });
+
+  ipcMain.handle("engines:pickModelFile", async () => {
+    const main = getMain();
+    const options = {
+      title: "Import a model",
+      properties: ["openFile" as const],
+      filters: [
+        { name: "GGUF model or Modelfile", extensions: ["gguf", "modelfile"] },
+        { name: "All files", extensions: ["*"] },
+      ],
+    };
+    const r = main ? await dialog.showOpenDialog(main, options) : await dialog.showOpenDialog(options);
+    const path = r.canceled ? "" : r.filePaths[0];
+    if (!path) return null;
+    const token = randomUUID();
+    pickedModelFiles.set(token, path);
+    return {
+      token,
+      fileName: basename(path),
+      kind: /\.(gguf|bin)$/i.test(path) ? "gguf" : "modelfile",
+      suggestedName: suggestModelName(path),
+    };
+  });
+
+  ipcMain.handle("engines:importModel", async (_e, arg: { id?: string; token?: string; name?: string; jobId?: string }) => {
+    try {
+      const lane = ollamaLane(arg);
+      const path = pickedModelFiles.get(String(arg?.token ?? ""));
+      if (!path) throw new Error("Choose the file again — that selection has expired");
+      const result = await importOllamaModel(
+        { baseUrl: lane.baseUrl, name: String(arg?.name ?? "").trim(), path },
+        {
+          fetchFn: (url, init) => fetch(url, init),
+          readText: (p) => readFileSync(p, "utf-8"),
+          dirname,
+          exists: (p) => existsSync(p),
+          hashFile: (p) => new Promise((resolve, reject) => {
+            const hash = createHash("sha256");
+            createReadStream(p).on("data", (chunk) => hash.update(chunk)).on("error", reject).on("end", () => resolve(hash.digest("hex")));
+          }),
+          openBody: (p) => Readable.toWeb(createReadStream(p)) as unknown as BodyInit,
+        },
+        progressTo(arg?.jobId),
+      );
+      pickedModelFiles.delete(String(arg?.token));
+      return { ok: true, unsupported: result.unsupported };
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : "Could not import model" };
+    }
   });
 
   // Candidates for a lane the wizard has discovered but not stored yet, so

@@ -140,9 +140,25 @@ export interface EngineModel {
   engineId: string;
   engineKind: EngineDescriptor["kind"];
   engineLabel: string;
+  /** The engine's address — which machine holds this model. */
+  baseUrl?: string;
   model: string;
   sizeBytes?: number;
   resident?: boolean;
+}
+
+export interface ModelTransferProgress {
+  jobId: string;
+  status: string;
+  completed?: number;
+  total?: number;
+}
+
+export interface PickedModelFile {
+  token: string;
+  fileName: string;
+  kind: "gguf" | "modelfile";
+  suggestedName: string;
 }
 
 export interface LocalLlmInspection {
@@ -403,6 +419,13 @@ export interface MemexBridge {
      * silent must read as unverifiable in the UI, not as a pass. Answers are cached in
      * main per `engineId:model`, so this is cheap enough to call once per visible row. */
     capabilities: (lane: { id: string; model: string }) => Promise<CapabilityReport>;
+    /** Download a tag onto an Ollama lane. Progress arrives through `onProgress`. */
+    pull: (req: { id: string; model: string; jobId: string }) => Promise<{ ok: boolean; error?: string }>;
+    /** Ask the user for a .gguf or Modelfile. The path stays in main; only a token returns. */
+    pickModelFile: () => Promise<PickedModelFile | null>;
+    /** Create a model on an Ollama lane from a picked file. */
+    importModel: (req: { id: string; token: string; name: string; jobId: string }) => Promise<{ ok: boolean; error?: string; unsupported?: string[] }>;
+    onProgress: (listener: (progress: ModelTransferProgress) => void) => () => void;
   };
 
   /** D2 — the routing table `config.json` carries, plus what is wrong with it.

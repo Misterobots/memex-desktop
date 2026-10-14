@@ -271,6 +271,17 @@ contextBridge.exposeInMainWorld("memex", {
     // smuggles a URL into a probe.
     capabilities: (lane: { id: string; model: string }) =>
       ipcRenderer.invoke("engines:capabilities", { id: lane.id, model: lane.model }),
+    // Rebuilt field by field, as above: main resolves the address from the stored lane.
+    pull: (req: { id: string; model: string; jobId: string }) =>
+      ipcRenderer.invoke("engines:pull", { id: req.id, model: req.model, jobId: req.jobId }),
+    pickModelFile: () => ipcRenderer.invoke("engines:pickModelFile"),
+    importModel: (req: { id: string; token: string; name: string; jobId: string }) =>
+      ipcRenderer.invoke("engines:importModel", { id: req.id, token: req.token, name: req.name, jobId: req.jobId }),
+    onProgress: (listener: (progress: unknown) => void) => {
+      const handler = (_e: unknown, progress: unknown) => listener(progress);
+      ipcRenderer.on("engines:progress", handler);
+      return () => { ipcRenderer.removeListener("engines:progress", handler); };
+    },
   },
 
   // Routing table (D2). Hand-written rather than auto-wired: the channel names are
