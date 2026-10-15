@@ -4,7 +4,7 @@ import { desktop, type CapabilityReport, type EngineModel, type RuntimeProfile, 
 import { getAgentRuntime } from "../../lib/runtime-urls";
 import { useStore } from "../../lib/store";
 import { getMyPermissions } from "../../lib/user-permissions";
-import { compareLocations, hostLabel, modelLocation } from "../../lib/model-location";
+import { compareLocations, hostLabel, modelLocation, modelPlace } from "../../lib/model-location";
 import { AddModel } from "../settings/AddModel";
 // Shared with the main process rather than mirrored: the picker must not hold its
 // own idea of how a slot resolves. See the header of electron/routing-config.ts.
@@ -41,6 +41,7 @@ type CatalogModel = {
    * hold the same tag, so the name alone does not identify the entry. */
   engineId?: string;
   engineLabel?: string;
+  engineKind?: string;
   /** The engine's address — which machine holds this model. */
   baseUrl?: string;
   /** D7 — the provider this row is reached through, when it is not a local lane at
@@ -161,6 +162,8 @@ export function ModelPickerPopover() {
   const [loadedModels, setLoadedModels] = useState<LoadedOllamaModel[]>([]);
   const [unloading, setUnloading] = useState(false);
   const [loadingModel, setLoadingModel] = useState(false);
+  /** The outcome of the last pre-load, kept visible: a load that failed must say so. */
+  const [loadNote, setLoadNote] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
   // Why a pick did not reach config.json. Without this a refusal looks like success
   // and the choice quietly reverts on the next launch.
   const [writeNotice, setWriteNotice] = useState("");
@@ -349,6 +352,7 @@ export function ModelPickerPopover() {
           id: row.model,
           engineId: row.engineId,
           engineLabel: row.engineLabel,
+          engineKind: row.engineKind,
           baseUrl: row.baseUrl,
         }));
         // D7 — what the runtime offers through a connected provider key. Asked for
@@ -490,12 +494,27 @@ export function ModelPickerPopover() {
     }
   };
 
+  const notify = (text: string) => window.dispatchEvent(new CustomEvent("memex:notice", { detail: text }));
+
   const handlePreload = async (modelName: string) => {
     const bridge = desktop();
     setLoadingModel(true);
+    setLoadNote(null);
     try {
       if (bridge?.ollama?.loadModel) {
-        await bridge.ollama.loadModel(modelName);
+        // Ask the host the picked row came from, not whichever Ollama answers first.
+        const row = models.find((candidate) => matchesModel(candidate.id, modelName));
+        const result = await bridge.ollama.loadModel(modelName, row?.baseUrl);
+        if (result.ok) {
+          const where = result.host ? hostLabel(result.host) : "";
+          const text = `${shortName(modelName)} is loaded in VRAM${where ? ` on ${where}` : ""}.`;
+          setLoadNote({ kind: "ok", text });
+          notify(text);
+        } else {
+          const text = result.error ?? `Could not load ${shortName(modelName)}.`;
+          setLoadNote({ kind: "error", text });
+          notify(text);
+        }
       } else {
         await fetch("http://localhost:11434/api/generate", {
           method: "POST",
@@ -506,6 +525,9 @@ export function ModelPickerPopover() {
       await fetchLoadedModels();
     } catch (e) {
       console.error("Failed to load model:", e);
+      const text = `Could not load ${shortName(modelName)}: ${e instanceof Error ? e.message : "the desktop service did not answer"}.`;
+      setLoadNote({ kind: "error", text });
+      notify(text);
     } finally {
       setLoadingModel(false);
     }
@@ -541,6 +563,13 @@ export function ModelPickerPopover() {
 
   const chooseModel = async (model: string, engineId?: string, gateway?: string) => {
     setSelectedModel(model);
+    setLoadNote(null);
+    // Closing the picker is otherwise the only response to a pick, which reads as "nothing happened".
+    notify(gateway
+      ? `Using ${shortName(model)} through your ${gateway} key.`
+      : loadedModels.some((lm) => matchesModel(lm.name, model))
+        ? `Using ${shortName(model)}. It is already in VRAM.`
+        : `Using ${shortName(model)}. It is not in VRAM yet: it loads with your first message, or reopen the picker to pre-load it.`);
     setPickSource(gateway ? "gateway" : "engine");
     const bridge = desktop();
     if (bridge) {
@@ -684,6 +713,9 @@ export function ModelPickerPopover() {
           <span className="h-1.5 w-1.5 rounded-full bg-amber-500/70 flex-shrink-0" title={`Selected model is idle (${loadedModels.length} background model${loadedModels.length > 1 ? "s" : ""} in VRAM)`} />
         )}
         <span className="font-mono max-w-[120px] truncate">{shortName(selectedModel)}</span>
+        {selectedRow && (selectedRow.engineLabel || selectedRow.gateway) && (
+          <span data-place="selected" className="hidden sm:inline max-w-[110px] truncate text-[10px] text-faint">{modelPlace(selectedRow)}</span>
+        )}
         {notOffered && (
           // Said on the trigger, where the choice was already made, rather than only
           // inside the list the user has to open to discover it. `notOffered` is only
@@ -846,6 +878,12 @@ export function ModelPickerPopover() {
             </div>
           )}
 
+          {loadNote && (
+            <div role={loadNote.kind === "error" ? "alert" : "status"} className={`px-3 py-1.5 border-b border-border/40 text-[11px] ${loadNote.kind === "error" ? "bg-red-500/10 text-red-300" : "bg-green/10 text-green"}`}>
+              {loadNote.text}
+            </div>
+          )}
+
           {routingNote && (
             <div className="px-3 py-1.5 border-b border-border/40 bg-surface/40">
               {/* One text node, so the engine name in this line cannot be read as a
@@ -946,7 +984,7 @@ export function ModelPickerPopover() {
                               : "bg-surface border-border/40 text-muted/90"
                           }`}
                         >
-                          {m.gateway ?? m.engineLabel}
+                          {m.gateway ?? modelPlace(m)}
                         </span>
                       )}
                       {m.answeredElsewhere && (

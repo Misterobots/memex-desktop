@@ -208,6 +208,8 @@ export function UnifiedSidebar() {
   // Chat and Code are separate shells: each shows only its own sessions and tools. Design
   // and Routines are shared, so there the saved shell decides. With Code off there is only Chat.
   const codeEnabled = codeAvailable({ codeEnabled: codeOn, featureFlags });
+  // Studio keeps its own threads and library beside the work, so the sidebar does not repeat them.
+  const onStudio = (activeTab as AppTab) === "studio";
   const inCode = codeEnabled && (isCodeTab(activeTab) || (shellMode === "code" && (activeTab === "studio" || activeTab === "goals" || activeTab === "schedules")));
   const pinnedSessions = sessions.filter(s => s.pinned && (s.experience === "code") === inCode);
   const navItems = WORKSPACE_NAV.filter((item) => item.modes.includes(inCode ? "code" : "chat") && tabAllowed({ codeEnabled: codeOn, featureFlags }, item.tab));
@@ -509,7 +511,7 @@ export function UnifiedSidebar() {
 
       {/* Context-aware sessions for the active experience. Code keeps its threads under
           each project, so its Recents would only repeat Chat's. */}
-      {!inCode && (() => {
+      {!inCode && !onStudio && (() => {
         type SessionExp = { experience: import("../../types/memex").ExperienceId; label: string; newLabel: string };
         const EXPERIENCE_MAP: Partial<Record<string, SessionExp>> = {
           chat:     { experience: "chat",           label: "Recents",       newLabel: "New chat" },

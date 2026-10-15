@@ -763,6 +763,42 @@ describe("ModelPickerPopover — gateway models", () => {
     expect(trigger.title).not.toContain("not offered");
   });
 
+  it("pre-loads on the host the picked row came from, and says when it worked", async () => {
+    useLocalEngines(async () => [engineRow(OLLAMA, "qwen3:14b", { baseUrl: OLLAMA.baseUrl }), engineRow(OLLAMA, "qwen3:8b", { baseUrl: OLLAMA.baseUrl })]);
+    window.memex!.ollama!.getLoadedModels = vi.fn().mockResolvedValue([]);
+    window.memex!.ollama!.loadModel = vi.fn().mockResolvedValue({ ok: true, host: "http://[::1]:11434" });
+    window.memex!.config.getActive = vi.fn().mockResolvedValue({ ...LOCAL_PROFILE, defaultModel: "qwen3:14b" });
+    useStore.setState({ selectedModel: "qwen3:14b" });
+
+    const user = userEvent.setup();
+    render(<ModelPickerPopover />);
+    await user.click(await screen.findByRole("button", { name: /qwen3 14b/i }));
+    await user.click(await screen.findByRole("button", { name: /pre-load/i }));
+
+    await waitFor(() => expect(window.memex!.ollama!.loadModel).toHaveBeenCalledWith("qwen3:14b", "http://[::1]:11434"));
+    expect((await screen.findByRole("status")).textContent).toMatch(/qwen3 14b is loaded in VRAM on This machine/i);
+  });
+
+  it("shows why a pre-load failed instead of leaving the button looking inert", async () => {
+    useLocalEngines(async () => [engineRow(OLLAMA, "qwen3:14b")]);
+    window.memex!.ollama!.getLoadedModels = vi.fn().mockResolvedValue([]);
+    window.memex!.ollama!.loadModel = vi.fn().mockResolvedValue({ ok: false, error: "Could not reach Ollama (http://[::1]:11434). Is it running?" });
+    window.memex!.config.getActive = vi.fn().mockResolvedValue({ ...LOCAL_PROFILE, defaultModel: "qwen3:14b" });
+    useStore.setState({ selectedModel: "qwen3:14b" });
+    const notices: string[] = [];
+    const listen = (e: Event) => notices.push((e as CustomEvent<string>).detail);
+    window.addEventListener("memex:notice", listen);
+
+    const user = userEvent.setup();
+    render(<ModelPickerPopover />);
+    await user.click(await screen.findByRole("button", { name: /qwen3 14b/i }));
+    await user.click(await screen.findByRole("button", { name: /pre-load/i }));
+
+    expect((await screen.findByRole("alert")).textContent).toContain("Could not reach Ollama");
+    expect(notices.some((n) => n.includes("Could not reach Ollama"))).toBe(true);
+    window.removeEventListener("memex:notice", listen);
+  });
+
   it("offers no VRAM preload for a model that does not run on a lane", async () => {
     useLocalEngines(async () => [engineRow(OLLAMA, "qwen3:14b")]);
     window.memex!.config.getActive = vi.fn().mockResolvedValue({

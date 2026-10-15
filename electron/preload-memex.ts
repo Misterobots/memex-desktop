@@ -337,7 +337,7 @@ contextBridge.exposeInMainWorld("memex", {
     contextLength:   (model: string) => ipcRenderer.invoke("ollama:contextLength", model) as Promise<number | null>,
     getLoadedModels: () => ipcRenderer.invoke("ollama:getLoadedModels"),
     unloadModel:     (model?: string) => ipcRenderer.invoke("ollama:unloadModel", model),
-    loadModel:       (model: string) => ipcRenderer.invoke("ollama:loadModel", model),
+    loadModel:       (model: string, baseUrl?: string) => ipcRenderer.invoke("ollama:loadModel", model, baseUrl),
   },
 
   gauntlet: { ...bridgeNamespace("gauntlet", { create: "create", get: "get", forSession: "forSession", patch: "patch", accept: "accept" }), resume: (id: string, clarification: string) => ipcRenderer.invoke("gauntlet:resume", id, clarification) },

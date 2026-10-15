@@ -34,6 +34,7 @@ import { setupDecomp } from "./decomp-setup";
 import { connectDecompAgents, startDecomp, DECOMP_INSTALL_PAGE } from "./decomp";
 import { getCurrentUid, setCurrentUid } from "./identity";
 import { gitSummary } from "./git-summary";
+import { loadModelOnHost } from "./ollama-load";
 import { gitChanges, gitFileDiff } from "./git-review";
 import { updateNativeHostManifest }     from "./browser-bridge";
 import type { RunStore }               from "./run-store";
@@ -906,28 +907,11 @@ export function registerAllIpc(ctx: IpcContext): void {
   });
 
   // ── Ollama pre-load / warm-up model into VRAM ──────────────────────────────
-  ipcMain.handle("ollama:loadModel", async (_e, model: string) => {
-    if (!model) return { ok: false, error: "No model specified" };
+  ipcMain.handle("ollama:loadModel", async (_e, model: string, baseUrl?: string) => {
+    if (!model) return { ok: false, error: "No model specified", attempts: [] };
     const urls = config.getUrls();
     const hosts = ollamaHosts({ active: urls.ollama, profiles: config.getAll(), engines: config.getRouting().engines });
-
-    const cleanModel = model.replace(/^ollama\//, "");
-
-    for (const base of hosts) {
-      try {
-        const res = await fetch(`${base}/api/generate`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ model: cleanModel, prompt: "" }),
-          signal: AbortSignal.timeout(60000),
-        });
-        if (res.ok) {
-          const data = await res.json() as { done_reason?: string };
-          return { ok: true, host: base, doneReason: data.done_reason };
-        }
-      } catch {}
-    }
-    return { ok: false, error: "Failed to load model on available Ollama hosts" };
+    return loadModelOnHost(model, hosts, typeof baseUrl === "string" && baseUrl ? baseUrl : undefined, fetch as never);
   });
 
   // Gauntlet packets are intentionally local and append-only. This keeps the

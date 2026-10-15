@@ -492,7 +492,7 @@ export interface MemexBridge {
     contextLength:   (model: string) => Promise<number | null>;
     getLoadedModels: () => Promise<LoadedOllamaModel[]>;
     unloadModel:     (model?: string) => Promise<{ ok: boolean; unloaded: string[] }>;
-    loadModel:       (model: string) => Promise<{ ok: boolean; host?: string; error?: string }>;
+    loadModel:       (model: string, baseUrl?: string) => Promise<{ ok: boolean; host?: string; error?: string; attempts?: Array<{ host: string; outcome: string; detail?: string }> }>;
   };
 
   gauntlet: {

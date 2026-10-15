@@ -24,6 +24,31 @@ export function modelLocation(row: { baseUrl?: string; gateway?: string }): Mode
   return { key: `host:${label}`, label, kind: label === "This machine" ? "local" : "remote" };
 }
 
+const ENGINE_NAMES: Record<string, string> = { ollama: "Ollama", "llama.cpp": "llama.cpp", llamacpp: "llama.cpp", lmstudio: "LM Studio", vllm: "vLLM" };
+const IP_LIKE = /^(\d{1,3}\.){3}\d{1,3}$|^\[?[0-9a-f:]+\]?$/i;
+
+/**
+ * The words a person uses for where a model runs: "Local Ollama" for this machine, "Turing Ollama"
+ * for another host. A host that is only an IP is named by the lane's own label when it has one
+ * (a user who called a lane "Turing"), and by the address otherwise.
+ */
+export function modelPlace(row: { baseUrl?: string; gateway?: string; engineKind?: string; engineLabel?: string }): string {
+  if (row.gateway) return row.gateway;
+  const engine = ENGINE_NAMES[(row.engineKind ?? "").toLowerCase()] ?? row.engineLabel ?? row.engineKind ?? "engine";
+  const where = hostLabel(row.baseUrl);
+  if (!where) return engine;
+  if (where === "This machine") return `Local ${engine}`;
+  if (!IP_LIKE.test(where)) {
+    const first = where.split(".")[0];
+    return `${first.charAt(0).toUpperCase()}${first.slice(1)} ${engine}`;
+  }
+  const label = row.engineLabel?.trim();
+  if (label && label.toLowerCase() !== engine.toLowerCase()) {
+    return label.toLowerCase().includes(engine.toLowerCase()) ? label : `${label} ${engine}`;
+  }
+  return `${where} ${engine}`;
+}
+
 /** Local first, then other machines alphabetically, then providers, then unknown. */
 export function compareLocations(a: ModelLocation, b: ModelLocation): number {
   const rank = (l: ModelLocation) => (l.kind === "local" ? 0 : l.key === "unknown" ? 3 : l.kind === "remote" ? 1 : 2);
