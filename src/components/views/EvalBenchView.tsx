@@ -197,7 +197,7 @@ export function EvalBenchView() {
   if (!bridge) {
     return (
       <div className="flex-1 flex items-center justify-center text-muted text-sm">
-        Eval Bench only available inside Memex Desktop.
+        Model Arena is only available inside Memex Desktop.
       </div>
     );
   }

@@ -8,11 +8,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { AgentsView } from "./AgentsView";
 import { loadCatalog } from "../../lib/catalog";
+import { useStore } from "../../lib/store";
 
 const weapon = loadCatalog().catalog!.items.weapon![0]!;
 
 beforeEach(() => { localStorage.clear(); });
-afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+afterEach(() => { cleanup(); vi.restoreAllMocks(); useStore.setState({ codeEnabled: false, featureFlags: null }); });
 
 async function createAgent(name: string) {
   fireEvent.click(await screen.findByText("Create agent"));
@@ -22,6 +23,17 @@ async function createAgent(name: string) {
 }
 
 describe("AgentsView", () => {
+  it("offers the Model Arena beside the builds, and drops it when the eval feature is revoked", async () => {
+    useStore.setState({ codeEnabled: true, featureFlags: null });
+    const view = render(<AgentsView />);
+    fireEvent.click(await screen.findByRole("tab", { name: "Model Arena" }));
+    expect(await screen.findByText("Model Arena is only available inside Memex Desktop.")).toBeTruthy();
+    view.unmount();
+    useStore.setState({ featureFlags: { eval: false } });
+    render(<AgentsView />);
+    expect(screen.queryByRole("tab", { name: "Model Arena" })).toBeNull();
+  });
+
   it("starts empty and says what to do", async () => {
     render(<AgentsView />);
     expect(await screen.findByText("No agents yet")).toBeTruthy();

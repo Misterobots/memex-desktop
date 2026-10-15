@@ -9,7 +9,6 @@ import { DesignView } from "../views/DesignView";
 import { MemoryView } from "../views/MemoryView";
 import { DevView } from "../views/DevView";
 import { SettingsView }   from "../views/SettingsView";
-import { EvalBenchView }  from "../views/EvalBenchView";
 import { UserPermissionsView } from "../views/UserPermissionsView";
 import { PullRequestsView } from "../views/PullRequestsView";
 import { SchedulesView } from "../views/SchedulesView";
@@ -78,7 +77,7 @@ function AppShellInner() {
             {activeTab === "art"       && <ArtView />}
             {activeTab === "memory"    && <MemoryView />}
             {activeTab === "dev"       && <DevView />}
-            {activeTab === "eval"      && <EvalBenchView />}
+            {activeTab === "eval"      && <AgentsView initial="arena" />}
             {activeTab === "pulls"     && <PullRequestsView />}
             {activeTab === "schedules" && <SchedulesView />}
             {activeTab === "skills"    && <SkillsView />}

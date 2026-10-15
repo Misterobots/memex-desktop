@@ -12,6 +12,8 @@ import { listDeck, removeBuild, saveBuild } from "../../lib/deck-client";
 import { itemById } from "../../lib/loadout";
 import { PioneerEmblem } from "../swarm/pioneerArt";
 import { LoadoutView, RARITY_GLOW, seatOf } from "./LoadoutView";
+import { EvalBenchView } from "./EvalBenchView";
+import { tabAllowed, useStore } from "../../lib/store";
 
 const HEX = "polygon(50% 0%, 93% 25%, 93% 75%, 50% 100%, 7% 75%, 7% 25%)";
 
@@ -23,7 +25,7 @@ function when(iso?: string): string {
   return Number.isNaN(d.getTime()) ? "unknown" : d.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
 }
 
-export function AgentsView() {
+function AgentBuilds() {
   const { catalog, error: catalogError } = useMemo(() => loadCatalog(), []);
   const [builds, setBuilds] = useState<AgentBuild[]>([]);
   const [skipped, setSkipped] = useState<Array<{ file: string; reason: string }>>([]);
@@ -217,6 +219,40 @@ export function AgentsView() {
             })}
           </ul>
         )}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Agents hub: the saved builds, and the Model Arena where models are compared
+ * head to head (the old Eval Bench). The arena is its own feature, so it follows
+ * the backend's `eval` flag and is simply absent when that is revoked.
+ */
+export function AgentsView({ initial = "builds" }: { initial?: "builds" | "arena" }) {
+  const { codeEnabled, featureFlags } = useStore();
+  const arenaAllowed = tabAllowed({ codeEnabled, featureFlags }, "eval");
+  const [section, setSection] = useState<"builds" | "arena">(initial);
+  const shown = section === "arena" && arenaAllowed ? "arena" : "builds";
+  const tab = (id: "builds" | "arena", label: string) => (
+    <button
+      key={id}
+      role="tab"
+      aria-selected={shown === id}
+      onClick={() => setSection(id)}
+      className={`rounded-md px-2.5 py-1 text-xs transition-colors ${shown === id ? "bg-surface2 text-text" : "text-muted hover:bg-surface2 hover:text-text"}`}
+    >{label}</button>
+  );
+  return (
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+      {arenaAllowed && (
+        <div role="tablist" aria-label="Agents" className="flex h-10 flex-shrink-0 items-center gap-1 border-b border-border/60 bg-surface px-4">
+          {tab("builds", "Builds")}
+          {tab("arena", "Model Arena")}
+        </div>
+      )}
+      <div className="flex min-h-0 min-w-0 flex-1 [&>*]:min-h-0 [&>*]:min-w-0 [&>*]:flex-1">
+        {shown === "arena" ? <EvalBenchView /> : <AgentBuilds />}
       </div>
     </div>
   );
