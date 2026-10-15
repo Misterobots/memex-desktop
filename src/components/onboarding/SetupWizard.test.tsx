@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { SetupWizard } from "./SetupWizard";
+import { useStore } from "../../lib/store";
 import { ROUTING_ROWS, validateRouting } from "../../../electron/routing-config";
 import type {
   CapabilityReport, EngineDiscovery, EngineModel, LocalLlmInspection, RoutingConfig, RoutingResult, RunStyle,
@@ -100,6 +101,7 @@ function mount(options: {
       onChange: () => () => {},
     },
     identity: { get: async () => "tester", set: vi.fn(async (u: string) => u) },
+    workspace: { addRoot: vi.fn(async () => {}), setPolicy: vi.fn(async () => {}) },
     routing: {
       get: async () => { routingGets += 1; return { routing: stored ?? NO_TABLE, errors: [] }; },
       set: (next: unknown) => Promise.resolve(routeSet(next as RoutingConfig)),
@@ -1057,5 +1059,48 @@ describe("SetupWizard — nothing out of reach", () => {
     expect(await screen.findByRole("heading", { name: "Assign models to roles" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Continue" })).toBeTruthy();
     expect(document.querySelector("div.fixed.inset-0")!.contains(screen.getByRole("button", { name: "Continue" }))).toBe(true);
+  });
+});
+
+describe("SetupWizard Code step", () => {
+  beforeEach(() => { localStorage.clear(); useStore.setState({ codeEnabled: false }); });
+  afterEach(() => { cleanup(); useStore.setState({ codeEnabled: false }); });
+
+  /** Answers step 0, then continues through the steps up to "Do you want to enable Code?". */
+  async function reachCodeStep(user: ReturnType<typeof userEvent.setup>) {
+    render(<SetupWizard onComplete={vi.fn()} />);
+    await user.click(await styleButton(/Multi-model/));
+    await user.selectOptions(screen.getByRole("combobox"), "qwen3:14b");
+    await user.click(confirm());
+    await screen.findByRole("heading", { name: "Assign models to roles" });
+    await user.click(screen.getByRole("button", { name: "Continue" }));
+    await screen.findByRole("heading", { name: "Test connection" });
+    await user.click(screen.getByRole("button", { name: "Continue" }));
+    await screen.findByRole("heading", { name: "Set workspace root" });
+    await user.click(screen.getByRole("button", { name: "Skip" }));
+    await screen.findByRole("heading", { name: "Permission mode" });
+    await user.click(screen.getByRole("button", { name: "Continue" }));
+    await screen.findByRole("heading", { name: "Do you want to enable Code?" });
+  }
+
+  it("asks before the identity step, and defaults to Chat only", async () => {
+    mount();
+    const user = userEvent.setup();
+    await reachCodeStep(user);
+    expect((screen.getByRole("button", { name: /Chat only/ })).getAttribute("aria-pressed")).toBe("true");
+    await user.click(screen.getByRole("button", { name: "Continue" }));
+    await user.click(await screen.findByRole("button", { name: "Finish setup" }));
+    await waitFor(() => expect(useStore.getState().codeEnabled).toBe(false));
+  });
+
+  it("turns Code on only when the user chooses Chat and Code", async () => {
+    mount();
+    const user = userEvent.setup();
+    await reachCodeStep(user);
+    await user.click(screen.getByRole("button", { name: /Chat and Code/ }));
+    expect(useStore.getState().codeEnabled).toBe(false); // nothing changes until setup is finished
+    await user.click(screen.getByRole("button", { name: "Continue" }));
+    await user.click(await screen.findByRole("button", { name: "Finish setup" }));
+    await waitFor(() => expect(useStore.getState().codeEnabled).toBe(true));
   });
 });

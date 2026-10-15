@@ -120,7 +120,7 @@ export function IdentitySection() {
 }
 
 /** Per-user permissions. Only an administrator (as the backend decides) ever sees this. */
-function AdminSection() {
+export function AdminSection() {
   const [isAdmin, setIsAdmin] = useState(false);
   useEffect(() => {
     let alive = true;
