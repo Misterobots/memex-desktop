@@ -36,7 +36,7 @@ export function CommandPalette() {
     { id: "open-memory", label: "Open Memory", action: () => { setActiveTab("memory"); close(); } },
     { id: "open-schedules", label: "Open Scheduled work", action: () => { setActiveTab("schedules"); close(); } },
     { id: "open-skills", label: "Open Skills & plugins", action: () => { setActiveTab("skills"); close(); } },
-    { id: "open-pulls", label: "Open Pull requests", action: () => { setActiveTab("pulls"); close(); } },
+    { id: "open-review", label: "Open Review", action: () => { setActiveTab("review"); close(); } },
     { id: "open-settings", label: "Open Settings", action: () => { setActiveTab("settings"); close(); } },
     { id: "new-session", label: "New Chat thread", action: () => { createSession("chat"); setActiveTab("chat"); close(); } },
     { id: "toggle-sidebar", label: "Toggle sidebar",  action: () => { toggleSidebarForLayout(); close(); } },
@@ -46,7 +46,7 @@ export function CommandPalette() {
   const COMMAND_TAB: Record<string, AppTab> = {
     "open-chat": "chat", "open-code": "dev", "open-studio": "studio",
     "open-routines": "goals", "open-loadout": "loadout", "open-memory": "memory",
-    "open-schedules": "schedules", "open-skills": "skills", "open-pulls": "pulls",
+    "open-schedules": "schedules", "open-skills": "skills", "open-review": "review",
   };
   const available = COMMANDS.filter((c) => !COMMAND_TAB[c.id] || tabAllowed({ codeEnabled, featureFlags }, COMMAND_TAB[c.id]));
   const filtered = query

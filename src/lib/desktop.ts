@@ -391,6 +391,8 @@ export interface MemexBridge {
       isRepo: boolean; branch: string | null; ahead: number | null; behind: number | null; changed: number;
       lastCommit: { subject: string; when: string } | null;
     }>;
+    changes: (repoPath: string) => Promise<Array<{ path: string; status: "modified" | "added" | "deleted" | "renamed" | "untracked" | "conflict" | "other" }>>;
+    fileDiff: (repoPath: string, relativePath: string, untracked?: boolean) => Promise<{ diff: string; truncated: boolean }>;
   };
 
   worktrees: {

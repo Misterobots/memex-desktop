@@ -10,18 +10,18 @@ import type {
 
 const SHELL_TABS: Record<AppShellMode, AppTab[]> = {
   chat: ["chat", "goals", "studio"],
-  code: ["dev", "skills", "goals", "eval", "pulls", "studio"],
+  code: ["dev", "skills", "goals", "eval", "review", "studio"],
 };
 
 /** Tabs that exist only in Code. While Code is turned off they are unreachable. */
-export const CODE_ONLY_TABS: AppTab[] = ["dev", "skills", "eval", "pulls", "loadout"];
+export const CODE_ONLY_TABS: AppTab[] = ["dev", "skills", "eval", "pulls", "loadout", "review"];
 export const isCodeTab = (tab: AppTab) => CODE_ONLY_TABS.includes(tab);
 
 /** The per-user backend feature that gates a tab. Tabs not listed are never gated. */
 const FEATURE_FOR_TAB: Partial<Record<AppTab, FeatureKey>> = {
   chat: "chat", research: "research", goals: "routines", schedules: "routines",
   design: "design", sites: "design", art: "art", memory: "memory",
-  dev: "code", skills: "code", loadout: "code", pulls: "code", eval: "eval",
+  dev: "code", skills: "code", loadout: "code", pulls: "code", review: "code", eval: "eval",
 };
 export type FeatureFlags = Partial<Record<FeatureKey, boolean>> | null;
 
@@ -417,7 +417,8 @@ export const useStore = create<AppState>()(
       setActiveTab: (requested) => set((state) => {
         // While Code is off, every route into it (palette, file drop, menus) lands in Chat.
         // Research is a mode of the chat composer now, not a place of its own.
-        let wanted: AppTab = requested === "research" ? "chat" : requested;
+        // Pull requests are a section of Review now.
+        let wanted: AppTab = requested === "research" ? "chat" : requested === "pulls" ? "review" : requested;
         // Design, Sites and Art are one Studio now; the old names open it on the matching kind.
         const legacyKind: StudioKind | undefined = requested === "design" ? "prototype" : requested === "sites" ? "site" : requested === "art" ? "image" : undefined;
         if (legacyKind) wanted = tabAllowed(state, requested) ? "studio" : "chat";

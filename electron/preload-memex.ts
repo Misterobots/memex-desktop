@@ -230,6 +230,8 @@ contextBridge.exposeInMainWorld("memex", {
 
   git: {
     summary: (repoPath: string) => ipcRenderer.invoke("git:summary", repoPath),
+    changes: (repoPath: string) => ipcRenderer.invoke("git:changes", repoPath),
+    fileDiff: (repoPath: string, relativePath: string, untracked?: boolean) => ipcRenderer.invoke("git:file-diff", repoPath, relativePath, untracked),
   },
   worktrees: {
     list:  (repoPath?: string) => ipcRenderer.invoke("worktree:list", repoPath),

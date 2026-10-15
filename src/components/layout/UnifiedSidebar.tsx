@@ -2,7 +2,6 @@ import { useEffect, useState } from "react";
 import { useStore, sessionMatches, isCodeTab, codeAvailable, tabAllowed } from "../../lib/store";
 import { desktop } from "../../lib/desktop";
 import { SessionList } from "../sidebar/SessionList";
-import { CodeUtilityMenu } from "../dev/CodeUtilityMenu";
 import { CreateProjectModal } from "./CreateProjectModal";
 import { ProjectCard } from "./ProjectCard";
 import type { AppTab, ExperienceId } from "../../types/memex";
@@ -23,11 +22,12 @@ const svg = (children: JSX.Element) => (
  */
 type NavItem = { tab: AppTab; label: string; icon: JSX.Element; modes: Array<"chat" | "code"> };
 const WORKSPACE_NAV: NavItem[] = [
-  { tab: "studio", modes: ["chat", "code"], label: "Studio", icon: svg(<><rect x="2" y="2.5" width="12" height="11" rx="1.5" /><path d="M5 6h6M5 8.5h4M5 11h2" /><path d="M12.5 1.5v3M11 3h3" /></>) },
-  { tab: "goals", modes: ["chat", "code"], label: "Routines", icon: svg(<><circle cx="8" cy="8" r="6" /><circle cx="8" cy="8" r="3" /><circle cx="8" cy="8" r="0.5" fill="currentColor" /></>) },
   // The deck of saved agent builds. The route id stays "loadout": that is the grid's
   // established tab, and renaming it would touch persisted state and every caller.
   { tab: "loadout", modes: ["code"], label: "Agents", icon: svg(<><circle cx="8" cy="5" r="2.5" /><path d="M3 14c.4-3 2-4.5 5-4.5s4.6 1.5 5 4.5" /></>) },
+  { tab: "studio", modes: ["chat", "code"], label: "Studio", icon: svg(<><rect x="2" y="2.5" width="12" height="11" rx="1.5" /><path d="M5 6h6M5 8.5h4M5 11h2" /><path d="M12.5 1.5v3M11 3h3" /></>) },
+  { tab: "review", modes: ["code"], label: "Review", icon: svg(<><path d="M2 8s2.2-4.5 6-4.5S14 8 14 8s-2.2 4.5-6 4.5S2 8 2 8z" /><circle cx="8" cy="8" r="1.8" /></>) },
+  { tab: "goals", modes: ["chat", "code"], label: "Routines", icon: svg(<><circle cx="8" cy="8" r="6" /><circle cx="8" cy="8" r="3" /><circle cx="8" cy="8" r="0.5" fill="currentColor" /></>) },
   { tab: "skills", modes: ["code"], label: "Skills", icon: svg(<><path d="M3 2.5h7.5a2 2 0 012 2V13l-3-1.5L6.5 13V4.5a2 2 0 00-2-2z" /><path d="M10 6h3M11.5 4.5v3" /></>) },
   { tab: "memory", modes: ["chat", "code"], label: "Memory", icon: svg(<><ellipse cx="8" cy="4" rx="5.5" ry="2" /><path d="M2.5 4v8c0 1.1 2.46 2 5.5 2s5.5-.9 5.5-2V4" /><path d="M2.5 8c0 1.1 2.46 2 5.5 2s5.5-.9 5.5-2" /></>) },
 ];
@@ -254,7 +254,6 @@ export function UnifiedSidebar() {
             Code
           </button>
         </div> : <h2 className="flex-1 px-1 text-sm font-semibold text-text">Memex</h2>}
-        {inCode && <CodeUtilityMenu onNavigate={(tab) => { setCwd(null); setActiveTab(tab); if (narrow) setOverlayOpen(false); }} />}
       </div>
 
       {inCode && <ProjectCard path={cwd || null} />}
@@ -275,7 +274,7 @@ export function UnifiedSidebar() {
         </button>}
 
         {navItems.map((item) => {
-          const active = activeTab === item.tab && (inCode || !cwd);
+          const active = (activeTab === item.tab || (item.tab === "goals" && activeTab === "schedules")) && (inCode || !cwd);
           return (
             <button
               key={item.tab}

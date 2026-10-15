@@ -22,7 +22,10 @@ describe("UnifiedSidebar", () => {
     enableCode();
     const markup = html();
     for (const hidden of ["New chat", "Research", "Art &amp; Print"]) expect(markup).not.toContain(hidden);
-    for (const shown of ["Studio", "Routines", "Agents", "Skills", "Memory"]) expect(markup).toContain(shown);
+    for (const shown of ["Studio", "Routines", "Agents", "Review", "Skills", "Memory"]) expect(markup).toContain(shown);
+    expect(markup).not.toContain(">More<");
+    expect(markup).not.toContain("Pull requests");
+    expect(markup).toContain("No project open");
   });
 
   it("hides workspaces the backend has revoked for this user", () => {

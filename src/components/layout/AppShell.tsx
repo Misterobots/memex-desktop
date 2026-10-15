@@ -5,11 +5,11 @@ import { UnifiedSidebar } from "./UnifiedSidebar";
 import { ChatView } from "../views/ChatView";
 import { GoalsView } from "../views/GoalsView";
 import { StudioView } from "../views/StudioView";
+import { ReviewView } from "../views/ReviewView";
 import { MemoryView } from "../views/MemoryView";
 import { DevView } from "../views/DevView";
 import { SettingsView }   from "../views/SettingsView";
 import { UserPermissionsView } from "../views/UserPermissionsView";
-import { PullRequestsView } from "../views/PullRequestsView";
 import { SchedulesView } from "../views/SchedulesView";
 import { SkillsView } from "../views/SkillsView";
 import { AgentsView } from "../views/AgentsView";
@@ -75,7 +75,7 @@ function AppShellInner() {
             {activeTab === "memory"    && <MemoryView />}
             {activeTab === "dev"       && <DevView />}
             {activeTab === "eval"      && <AgentsView initial="arena" />}
-            {activeTab === "pulls"     && <PullRequestsView />}
+            {activeTab === "review"    && <ReviewView />}
             {activeTab === "schedules" && <SchedulesView />}
             {activeTab === "skills"    && <SkillsView />}
             {activeTab === "loadout"   && <AgentsView />}
