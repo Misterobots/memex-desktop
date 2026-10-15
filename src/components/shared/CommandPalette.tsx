@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from "react";
-import { useStore } from "../../lib/store";
+import { tabAllowed, useStore } from "../../lib/store";
+import type { AppTab } from "../../types/memex";
 import { toggleSidebarForLayout } from "../../lib/sidebar";
 
 interface Command {
@@ -14,7 +15,7 @@ export function CommandPalette() {
   const [activeIndex, setActiveIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
   const returnFocusRef = useRef<HTMLElement | null>(null);
-  const { setCommandPalette, setActiveTab, createSession, codeEnabled } = useStore();
+  const { setCommandPalette, setActiveTab, createSession, codeEnabled, featureFlags } = useStore();
 
   useEffect(() => {
     returnFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -44,9 +45,13 @@ export function CommandPalette() {
     { id: "toggle-sidebar", label: "Toggle sidebar",  action: () => { toggleSidebarForLayout(); close(); } },
   ];
 
-  // Code's own destinations do not exist while Code is off.
-  const CODE_COMMANDS = new Set(["open-code", "open-loadout", "open-skills", "open-pulls"]);
-  const available = codeEnabled ? COMMANDS : COMMANDS.filter((c) => !CODE_COMMANDS.has(c.id));
+  // Destinations the user has no access to (Code switched off, or revoked by the backend) are not offered.
+  const COMMAND_TAB: Record<string, AppTab> = {
+    "open-chat": "chat", "open-code": "dev", "open-research": "research", "open-design": "design", "open-art": "art",
+    "open-routines": "goals", "open-loadout": "loadout", "open-memory": "memory", "open-sites": "sites",
+    "open-schedules": "schedules", "open-skills": "skills", "open-pulls": "pulls",
+  };
+  const available = COMMANDS.filter((c) => !COMMAND_TAB[c.id] || tabAllowed({ codeEnabled, featureFlags }, COMMAND_TAB[c.id]));
   const filtered = query
     ? available.filter((c) => c.label.toLowerCase().includes(query.toLowerCase()))
     : available;

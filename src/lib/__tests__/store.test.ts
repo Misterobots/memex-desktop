@@ -37,6 +37,7 @@ describe("experience-owned sessions", () => {
       activeTab: "chat",
       shellMode: "chat",
       codeEnabled: false,
+      featureFlags: null,
       designSurface: "product",
       cwd: "",
       uiScale: 1,
@@ -131,6 +132,34 @@ describe("experience-owned sessions", () => {
     expect(useStore.getState().activeTab).toBe("chat");
     useStore.getState().setShellMode("code");
     expect(useStore.getState().shellMode).toBe("chat");
+  });
+
+  it("a revoked backend feature makes its tab unreachable and moves the user off it", () => {
+    useStore.setState({ codeEnabled: true });
+    useStore.getState().setActiveTab("research");
+    useStore.getState().setFeatureFlags({ research: false });
+    expect(useStore.getState().activeTab).toBe("chat");
+    useStore.getState().setActiveTab("research");
+    expect(useStore.getState().activeTab).toBe("chat");
+    useStore.getState().setActiveTab("memory");
+    expect(useStore.getState().activeTab).toBe("memory");
+  });
+
+  it("the backend can switch Code off even when the user turned it on, without erasing their choice", () => {
+    useStore.setState({ codeEnabled: true });
+    useStore.getState().setActiveTab("dev");
+    useStore.getState().setFeatureFlags({ code: false });
+    expect(useStore.getState()).toMatchObject({ codeEnabled: true, activeTab: "chat", shellMode: "chat" });
+    useStore.getState().setFeatureFlags({ code: true });
+    useStore.getState().setActiveTab("dev");
+    expect(useStore.getState().activeTab).toBe("dev");
+  });
+
+  it("unreadable permissions (null) restrict nothing", () => {
+    useStore.setState({ codeEnabled: true });
+    useStore.getState().setFeatureFlags(null);
+    useStore.getState().setActiveTab("art");
+    expect(useStore.getState().activeTab).toBe("art");
   });
 
   it("turning Code off leaves a code tab and drops the project", () => {

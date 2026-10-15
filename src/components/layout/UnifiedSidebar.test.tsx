@@ -7,7 +7,7 @@ import { useStore } from "../../lib/store";
 
 const enableCode = () => useStore.setState({ codeEnabled: true, shellMode: "code", activeTab: "dev" });
 const html = () => render(<UnifiedSidebar />).container.innerHTML;
-afterEach(() => { cleanup(); useStore.setState({ codeEnabled: false, shellMode: "chat", activeTab: "chat" }); });
+afterEach(() => { cleanup(); useStore.setState({ featureFlags: null, codeEnabled: false, shellMode: "chat", activeTab: "chat" }); });
 
 describe("UnifiedSidebar", () => {
   it("shows a chat-only user nothing from Code", () => {
@@ -23,6 +23,21 @@ describe("UnifiedSidebar", () => {
     const markup = html();
     for (const hidden of ["New chat", "Research", "Art &amp; Print", "Memory"]) expect(markup).not.toContain(hidden);
     for (const shown of ["Design", "Routines", "Agents", "Skills"]) expect(markup).toContain(shown);
+  });
+
+  it("hides workspaces the backend has revoked for this user", () => {
+    useStore.setState({ featureFlags: { research: false, art: false } });
+    const markup = html();
+    for (const hidden of ["Research", "Art &amp; Print"]) expect(markup).not.toContain(hidden);
+    for (const shown of ["Design", "Routines", "Memory"]) expect(markup).toContain(shown);
+  });
+
+  it("shows no Code even if the user enabled it, once the backend revokes it", () => {
+    enableCode();
+    useStore.setState({ featureFlags: { code: false } });
+    const markup = html();
+    expect(markup).not.toContain("Projects");
+    expect(markup).not.toContain("Agents");
   });
 
   it("renders Projects section with create project button", () => {

@@ -20,11 +20,20 @@ import { SitesView } from "../views/SitesView";
 import { DiffReviewModal } from "../shared/DiffReviewModal";
 import { ExportPanel }     from "../shared/ExportPanel";
 import { DiffReviewContext, useDiffReviewStore } from "../../hooks/useDiffReview";
+import { IDENTITY_CHANGED_EVENT, refreshFeatureFlags } from "../../lib/user-permissions";
 
 function AppShellInner() {
   const { activeTab, uiScale, uiDensity } = useStore();
   const diffReview = useDiffReviewStore();
   const [exportOpen, setExportOpen] = useState(false);
+
+  // What this user may use comes from the backend; re-read it whenever the identity changes.
+  useEffect(() => {
+    void refreshFeatureFlags();
+    const reload = () => void refreshFeatureFlags();
+    window.addEventListener(IDENTITY_CHANGED_EVENT, reload);
+    return () => window.removeEventListener(IDENTITY_CHANGED_EVENT, reload);
+  }, []);
 
   // Ctrl+Shift+E → open export dialog
   useEffect(() => {

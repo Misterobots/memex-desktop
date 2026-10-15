@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useStore, sessionMatches, isCodeTab } from "../../lib/store";
+import { useStore, sessionMatches, isCodeTab, codeAvailable, tabAllowed } from "../../lib/store";
 import { desktop } from "../../lib/desktop";
 import { SessionList } from "../sidebar/SessionList";
 import { CodeUtilityMenu } from "../dev/CodeUtilityMenu";
@@ -45,7 +45,7 @@ export interface UserProject {
 }
 
 export function UnifiedSidebar() {
-  const { sidebarOpen, codeEnabled, shellMode, setShellMode, cwd, setCwd, activeTab, setActiveTab, createSession, sessions, activeSession, setActiveSession, deleteSession } = useStore();
+  const { sidebarOpen, codeEnabled: codeOn, featureFlags, shellMode, setShellMode, cwd, setCwd, activeTab, setActiveTab, createSession, sessions, activeSession, setActiveSession, deleteSession } = useStore();
   // Recents is how a user gets back to a conversation, so it starts open and
   // remembers the choice instead of hiding history behind a footer toggle.
   const [recentsOpen, setRecentsOpen] = useState(() => {
@@ -207,9 +207,10 @@ export function UnifiedSidebar() {
 
   // Chat and Code are separate shells: each shows only its own sessions and tools. Design
   // and Routines are shared, so there the saved shell decides. With Code off there is only Chat.
+  const codeEnabled = codeAvailable({ codeEnabled: codeOn, featureFlags });
   const inCode = codeEnabled && (isCodeTab(activeTab) || (shellMode === "code" && (activeTab === "design" || activeTab === "goals" || activeTab === "schedules")));
   const pinnedSessions = sessions.filter(s => s.pinned && (s.experience === "code") === inCode);
-  const navItems = WORKSPACE_NAV.filter((item) => item.modes.includes(inCode ? "code" : "chat"));
+  const navItems = WORKSPACE_NAV.filter((item) => item.modes.includes(inCode ? "code" : "chat") && tabAllowed({ codeEnabled: codeOn, featureFlags }, item.tab));
   // Run a navigation, then get out of the way when the sidebar is an overlay.
   const go = (fn: () => void) => () => { fn(); if (narrow) setOverlayOpen(false); };
   const openSession = (s: (typeof sessions)[number]) => {

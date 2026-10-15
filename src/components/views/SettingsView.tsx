@@ -11,6 +11,8 @@ import { UnrealEngineSetup } from "../setup/UnrealEngineSetup";
 import { RuntimeNodes } from "../settings/RuntimeNodes";
 import { ModelProviders } from "../settings/ModelProviders";
 import { AddModel } from "../settings/AddModel";
+import { UserPermissionsView } from "./UserPermissionsView";
+import { IDENTITY_CHANGED_EVENT, getMyPermissions } from "../../lib/user-permissions";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -70,13 +72,80 @@ function Toggle({ checked, onChange }: { checked: boolean; onChange: (v: boolean
   );
 }
 
+export function IdentitySection() {
+  const bridge = desktop();
+  const [uid, setUid] = useState("");
+  const [saved, setSaved] = useState("");
+  const [notice, setNotice] = useState("");
+  useEffect(() => {
+    let alive = true;
+    bridge?.identity?.get().then((value: string) => { if (alive) { setUid(value); setSaved(value); } }).catch(() => {});
+    return () => { alive = false; };
+  }, [bridge]);
+  if (!bridge?.identity) return null;
+  const save = async () => {
+    const next = uid.trim() || "desktop";
+    try {
+      await bridge.identity.set(next);
+      setUid(next); setSaved(next);
+      window.dispatchEvent(new Event(IDENTITY_CHANGED_EVENT));
+      setNotice("Identity saved.");
+    } catch { setNotice("Could not save the identity."); }
+  };
+  return (
+    <Section title="Identity">
+      <Row label="Your identity">
+        <div className="flex gap-2">
+          <input
+            aria-label="Your identity"
+            value={uid}
+            onChange={(e) => { setUid(e.target.value); setNotice(""); }}
+            placeholder="alice@example.com or leave blank"
+            className="w-64 px-3 py-1.5 rounded-lg bg-surface2 border border-border/60 text-sm text-text focus:outline-none focus:ring-1 focus:ring-accent/60"
+          />
+          <button
+            onClick={save}
+            disabled={uid.trim() === saved.trim()}
+            className="px-3 py-1.5 rounded-lg bg-surface2 border border-border/60 text-sm hover:bg-surface2/80 disabled:opacity-40"
+          >Save</button>
+        </div>
+      </Row>
+      {notice && <p role="status" className="text-xs text-accent -mt-1">{notice}</p>}
+      <p className="text-xs text-muted -mt-1">
+        Sent to the Memex backend as your user name, which decides what you may use. It is a label, not a password:
+        sign-in and admin rights come from your organisation's login, if it has one.
+      </p>
+    </Section>
+  );
+}
+
+/** Per-user permissions. Only an administrator (as the backend decides) ever sees this. */
+function AdminSection() {
+  const [isAdmin, setIsAdmin] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    const check = () => getMyPermissions().then((p) => { if (alive) setIsAdmin(Boolean(p.is_admin)); }).catch(() => { if (alive) setIsAdmin(false); });
+    void check();
+    window.addEventListener(IDENTITY_CHANGED_EVENT, check);
+    return () => { alive = false; window.removeEventListener(IDENTITY_CHANGED_EVENT, check); };
+  }, []);
+  if (!isAdmin) return null;
+  return (
+    <Section title="User permissions (administrator)">
+      <UserPermissionsView />
+    </Section>
+  );
+}
+
 function CodeModeSection() {
-  const { codeEnabled, setCodeEnabled } = useStore();
+  const { codeEnabled, setCodeEnabled, featureFlags } = useStore();
+  const revoked = featureFlags?.code === false;
   return (
     <Section title="Memex Code">
       <Row label="Enable Code">
-        <Toggle checked={codeEnabled} onChange={setCodeEnabled} />
+        <Toggle checked={codeEnabled && !revoked} onChange={(value) => { if (!revoked) setCodeEnabled(value); }} />
       </Row>
+      {revoked && <p role="status" className="text-xs text-muted -mt-1">Code has been turned off for your account by an administrator.</p>}
       <p className="text-xs text-muted -mt-1">
         Adds a Code mode for working in project folders, with its own projects, agents, skills and pull requests.
         Leave it off if you only want to chat; Chat stays the same either way.
@@ -448,6 +517,7 @@ export function SettingsView() {
     <div className="flex-1 overflow-y-auto">
     <div className="mx-auto w-full max-w-2xl px-4 py-6 sm:px-6 space-y-5">
 
+      <IdentitySection />
       <CodeModeSection />
       <AppearanceLayoutSection />
 
@@ -724,6 +794,8 @@ export function SettingsView() {
       <Section title="MCP Bridge">
         <McpBridge />
       </Section>
+
+      <AdminSection />
 
       <Section title="decomp.wtf agents">
         <DecompConnect />

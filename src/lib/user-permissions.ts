@@ -45,3 +45,13 @@ export const resetUserPermissions = (owner: string) =>
 
 export const getPermissionCatalog = () =>
   json<{ models: PermissionModel[]; features: Record<FeatureKey, string> }>("/api/v1/admin/permission-catalog");
+
+/** Reload what the backend allows this user and apply it to the UI. Unreadable means unrestricted. */
+export async function refreshFeatureFlags(): Promise<void> {
+  const { useStore } = await import("./store");
+  try { useStore.getState().setFeatureFlags((await getMyPermissions()).features); }
+  catch { useStore.getState().setFeatureFlags(null); }
+}
+
+/** Fired after the desktop identity changes so permissions are re-read for the new user. */
+export const IDENTITY_CHANGED_EVENT = "memex:identity-changed";

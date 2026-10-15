@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { archiveRemoteSession, pushSession } from "./conv-sync";
+import type { FeatureKey } from "./user-permissions";
 import type {
   ChatMessage, Session, ConnectionStatus, MemexMode, MessageEvent, AppTab, TokenUsage,
   ExperienceId, ChatDisplayMode, AppShellMode, WorkspaceRunPreferences,
@@ -14,6 +15,25 @@ const SHELL_TABS: Record<AppShellMode, AppTab[]> = {
 /** Tabs that exist only in Code. While Code is turned off they are unreachable. */
 export const CODE_ONLY_TABS: AppTab[] = ["dev", "skills", "eval", "pulls", "loadout"];
 export const isCodeTab = (tab: AppTab) => CODE_ONLY_TABS.includes(tab);
+
+/** The per-user backend feature that gates a tab. Tabs not listed are never gated. */
+const FEATURE_FOR_TAB: Partial<Record<AppTab, FeatureKey>> = {
+  chat: "chat", research: "research", goals: "routines", schedules: "routines",
+  design: "design", sites: "design", art: "art", memory: "memory",
+  dev: "code", skills: "code", loadout: "code", pulls: "code", eval: "eval",
+};
+export type FeatureFlags = Partial<Record<FeatureKey, boolean>> | null;
+
+/** Code is available only if the user turned it on and the backend has not switched it off for them. */
+export const codeAvailable = (s: { codeEnabled: boolean; featureFlags: FeatureFlags }) =>
+  s.codeEnabled && s.featureFlags?.code !== false;
+
+/** Whether a tab is reachable at all: Code must be available, and its feature must not be revoked. */
+export const tabAllowed = (s: { codeEnabled: boolean; featureFlags: FeatureFlags }, tab: AppTab) => {
+  if (isCodeTab(tab) && !codeAvailable(s)) return false;
+  const feature = FEATURE_FOR_TAB[tab];
+  return !feature || s.featureFlags?.[feature] !== false;
+};
 
 export const experienceForTab =(tab: AppTab): ExperienceId | null => {
   if (tab === "goals") return "goals";
@@ -57,6 +77,9 @@ interface AppState {
    * chosen during setup and changeable in Settings. */
   codeEnabled: boolean;
   setCodeEnabled: (enabled: boolean) => void;
+  /** What the backend lets this user do (null until known or if unreadable). Not persisted. */
+  featureFlags: FeatureFlags;
+  setFeatureFlags: (flags: FeatureFlags) => void;
   designSurface: "product" | "sites";
   mode: MemexMode;
   cwd: string | null;
@@ -163,6 +186,7 @@ export const useStore = create<AppState>()(
       activeTab: "chat",
       shellMode: "chat",
       codeEnabled: false,
+      featureFlags: null,
       designSurface: "product",
       mode: "chat",
       cwd: "",
@@ -362,7 +386,7 @@ export const useStore = create<AppState>()(
 
       setActiveTab: (requested) => set((state) => {
         // While Code is off, every route into it (palette, file drop, menus) lands in Chat.
-        const activeTab = !state.codeEnabled && isCodeTab(requested) ? "chat" : requested;
+        const activeTab = tabAllowed(state, requested) ? requested : "chat";
         return {
           // Design and Routines belong to both shells, so they keep whichever is current;
           // every other tab says which shell the user is in.
@@ -375,6 +399,13 @@ export const useStore = create<AppState>()(
           designSurface: activeTab === "sites" ? "sites" : activeTab === "design" ? "product" : state.designSurface,
         };
       }),
+      setFeatureFlags: (featureFlags) => set((state) => {
+        const next = { ...state, featureFlags };
+        // A revoked feature must not leave the user parked on its screen.
+        return tabAllowed(next, state.activeTab) || state.activeTab === "settings"
+          ? { featureFlags }
+          : { featureFlags, activeTab: "chat" as const, shellMode: "chat" as const };
+      }),
       setCodeEnabled: (codeEnabled) => set((state) => codeEnabled ? { codeEnabled } : {
         codeEnabled,
         shellMode: "chat",
@@ -382,7 +413,7 @@ export const useStore = create<AppState>()(
         activeTab: isCodeTab(state.activeTab) ? "chat" : state.activeTab,
       }),
       setShellMode: (shellMode) => set((state) => ({
-        shellMode: shellMode === "code" && !state.codeEnabled ? "chat" : shellMode,
+        shellMode: shellMode === "code" && !codeAvailable(state) ? "chat" : shellMode,
         // Design (and its Sites subspace) plus Routines are shared. Keep those
         // contexts visible across the switch. Settings is a persistent utility
         // route opened from the account menu, so do not turn a shell switch into

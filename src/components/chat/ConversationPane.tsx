@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { sessionScopeKey, useStore } from "../../lib/store";
+import { sessionScopeKey, tabAllowed, useStore } from "../../lib/store";
 import { isDesktop } from "../../lib/desktop";
 import { MessageBubble } from "./MessageBubble";
 import type { AppTab, ChatDisplayMode, ExperienceId } from "../../types/memex";
@@ -13,7 +13,7 @@ const SUGGESTIONS: Array<{ tab: AppTab; label: string; description: string; desk
 ];
 
 function WelcomeScreen() {
-  const { setActiveTab, codeEnabled } = useStore();
+  const { setActiveTab, codeEnabled, featureFlags } = useStore();
   const desktop = isDesktop();
   return (
     <div className="flex-1 flex flex-col items-center justify-center px-6 select-none">
@@ -24,7 +24,7 @@ function WelcomeScreen() {
           Powered by the active Memex routing profile
         </p>
         <div className="grid grid-cols-1 min-[440px]:grid-cols-2 gap-2.5 max-w-md mx-auto">
-          {SUGGESTIONS.filter((s) => codeEnabled || !s.code).map((s) => {
+          {SUGGESTIONS.filter((s) => tabAllowed({ codeEnabled, featureFlags }, s.tab)).map((s) => {
             const unavailable = Boolean(s.desktopOnly && !desktop);
             return (
             <button
