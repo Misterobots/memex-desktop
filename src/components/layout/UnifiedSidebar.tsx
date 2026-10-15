@@ -4,6 +4,7 @@ import { desktop } from "../../lib/desktop";
 import { SessionList } from "../sidebar/SessionList";
 import { CodeUtilityMenu } from "../dev/CodeUtilityMenu";
 import { CreateProjectModal } from "./CreateProjectModal";
+import { ProjectCard } from "./ProjectCard";
 import type { AppTab, ExperienceId } from "../../types/memex";
 import { NARROW_PX, SIDEBAR_OVERLAY_EVENT } from "../../lib/sidebar";
 import { studioKind, studioKindForExperience } from "../../lib/studio";
@@ -255,6 +256,8 @@ export function UnifiedSidebar() {
         </div> : <h2 className="flex-1 px-1 text-sm font-semibold text-text">Memex</h2>}
         {inCode && <CodeUtilityMenu onNavigate={(tab) => { setCwd(null); setActiveTab(tab); if (narrow) setOverlayOpen(false); }} />}
       </div>
+
+      {inCode && <ProjectCard path={cwd || null} />}
 
       {/* Workspaces. Each of these was previously reachable only from the empty-chat
           welcome cards, so once a conversation existed there was no way back to them. */}

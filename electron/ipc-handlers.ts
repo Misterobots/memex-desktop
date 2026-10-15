@@ -33,6 +33,7 @@ import type { BrowserPane }       from "./browser-pane";
 import { setupDecomp } from "./decomp-setup";
 import { connectDecompAgents, startDecomp, DECOMP_INSTALL_PAGE } from "./decomp";
 import { getCurrentUid, setCurrentUid } from "./identity";
+import { gitSummary } from "./git-summary";
 import { updateNativeHostManifest }     from "./browser-bridge";
 import type { RunStore }               from "./run-store";
 import type { EvalStore }              from "./eval-store";
@@ -539,6 +540,13 @@ export function registerAllIpc(ctx: IpcContext): void {
   // Aliased on its own — "workspace:clearSession" (preload/desktop.ts's name)
   // differs from the store's actual clearSessionApprovals() method name.
   autoWireStore("workspace", firewall, { clearSession: "clearSessionApprovals" });
+
+  // ── Read-only git summary for the project card ───────────────────────────
+  ipcMain.handle("git:summary", async (_e, repoPath: string) => {
+    if (typeof repoPath !== "string" || !repoPath) throw new Error("A project folder is required");
+    if (!await firewall.checkRead(repoPath, getMain())) throw new Error("Permission denied");
+    return gitSummary(repoPath);
+  });
 
   // ── Git worktree lifecycle ───────────────────────────────────────────────
   ipcMain.handle("worktree:list", (_e, repoPath?: string) => worktrees.list(repoPath));

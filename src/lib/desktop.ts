@@ -386,6 +386,13 @@ export interface MemexBridge {
     clearSession: () => Promise<void>;
   };
 
+  git: {
+    summary: (repoPath: string) => Promise<{
+      isRepo: boolean; branch: string | null; ahead: number | null; behind: number | null; changed: number;
+      lastCommit: { subject: string; when: string } | null;
+    }>;
+  };
+
   worktrees: {
     list:  (repoPath?: string) => Promise<WorktreeRecord[]>;
     enter: (repoPath: string, baseRef?: string, label?: string) => Promise<WorktreeRecord>;

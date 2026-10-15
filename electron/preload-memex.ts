@@ -228,6 +228,9 @@ contextBridge.exposeInMainWorld("memex", {
   // Workspace capability firewall
   workspace: bridgeNamespace("workspace", { getPolicy: "getPolicy", setPolicy: "setPolicy", addRoot: "addRoot", clearSession: "clearSession" }),
 
+  git: {
+    summary: (repoPath: string) => ipcRenderer.invoke("git:summary", repoPath),
+  },
   worktrees: {
     list:  (repoPath?: string) => ipcRenderer.invoke("worktree:list", repoPath),
     enter: (repoPath: string, baseRef?: string, label?: string) => ipcRenderer.invoke("worktree:enter", repoPath, baseRef, label),
