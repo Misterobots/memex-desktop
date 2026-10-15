@@ -1,8 +1,8 @@
 # Memex Code: comprehensive desktop experience plan
 
-Date: 2026-09-12
-Status: Approved and in progress. Partial implementation is committed in `3f7fdbf`; subsequent dock/layout, recovery, accessibility, and hierarchy commits produced local installer 0.1.88. Full milestone and installed acceptance remain incomplete.
-Baseline: source commit `ce1574e`; the current local installer artifact is version `0.1.88`.
+Date: 2026-09-12 (plan origin); current checkpoint: 2026-10-15.
+Status: Approved and in progress. Current inspected source is `dd0c606` on `ccr-a4a24fed-5k553t`; full milestone and installed acceptance remain incomplete.
+Baseline: the original audit baseline was source commit `ce1574e`. The current checkout is version `0.1.138`; `release/Memex Desktop Setup 0.1.138.exe` exists (SHA-256 `0F589055A81D1EB86720EA1C1F6F06C0CF2C3010E7794D4866A4CE7B5B971CB0`). This records a local artifact, not proof of its bundled source identity or installed acceptance.
 
 Revision 2: expanded from the initial layout/QoL audit into the complete Code-mode experience backlog. The Q01–Q16 findings remain the evidence register, not the limit of scope. The workstreams and master delivery order below govern the comprehensive plan. All proposed additions require implementation approval; their inclusion is not a claim that they are missing or broken in every existing route.
 
@@ -588,13 +588,24 @@ Follow `AGENTS.md`. This ledger supersedes earlier conversational claims that nu
 
 | Milestone | Implementation | Acceptance verification | Evidence / next required action |
 | --- | --- | --- | --- |
-| M0 | Baseline and plan recorded; approved | Partial baseline only | Existing source inventory and limited installed review above; missing native capability checks remain explicit |
+| M0 | Historical baseline recorded; checkpoint reconciled 2026-10-15 | Partial | See the current checkpoint below. Native capability inventory and current installed-app review remain open. |
 | M1 | Partial | Pending | `3f7fdbf`; reported 129 automated tests do not close lifecycle, recovery, draft and work-loss journeys; reproduce each required journey |
 | M2 | Partial | Failed / incomplete | `3f7fdbf`, `f76d3e3`; user reports unacceptable dock/stream layout after packaging; verify reserved layout space against reference and full geometry matrix |
 | M3 | Partial | Pending | History/filter/agent/stream changes exist; verify identity, hierarchy, chronology, drilldown and six-agent fixtures; do not infer missing backend events solely from screenshots |
 | M4 | Partial | Pending | Editor/terminal foundations exist; qualify work-product journey, native save, review and process preservation |
 | M5 | Partial | Pending | Command-palette keyboard semantics and task-board recovery are covered in source tests; complete accessibility, recovery, scaling and cross-surface qualification remains |
-| M6 | Local installer 0.1.88 generated | Pending | Packaging is recorded; full installed acceptance and release qualification have not passed |
+| M6 | Local installer 0.1.138 artifact present | Pending | Artifact hash recorded above; bundled source identity, installed acceptance, full ledger review, and release qualification remain open |
+
+### M0 current checkpoint (2026-10-15)
+
+- Inspected source: commit `dd0c606287ff249f61c94b8980eb7cc32597e87e` (`Code: Review pane with AI-assisted change review, menu reorder; remove More menu; version 0.1.138`) on branch `ccr-a4a24fed-5k553t`. The earlier model-location/import commit `4f23c6c` is an ancestor of this source.
+- Working tree was clean at inspection. The earlier uncommitted narration/provider changes are no longer dirty in this checkout; their historical evidence remains at the Code narration section below and does not establish installed behavior.
+- Model location and add/import behavior: implementation is present through `4f23c6c`; typecheck and the full 793-test suite were reported passing at that commit. Real Ollama pull/import and installed Electron interaction were not performed. A later installer file exists, but its bundle contents have not been probed in this checkpoint.
+- Package evidence: `release/Memex Desktop Setup 0.1.138.exe`, 230,482,897 bytes, SHA-256 `0F589055A81D1EB86720EA1C1F6F06C0CF2C3010E7794D4866A4CE7B5B971CB0`. Its presence and filename are verified; installer execution, installed version, and feature behavior are not.
+- Plan condition: the historic 0.1.88 / 0.1.133 handoff text below is retained as historical evidence; it is superseded for present status by this checkpoint. M0 is still partial because the current capability/surface inventory and installed-app baseline have not been completed against the master acceptance matrix.
+- Installed baseline: `C:\Users\panca\AppData\Local\Programs\Memex Desktop\Memex Desktop.exe`; `resources/app.asar` declares version `0.1.134`. SHA-256: executable `CDF59A6B5B631BEF27420DAE9DA06066A18ADE4ABEFE22178E3CF5E13E2AF2E7`; app.asar `722BF0A4593C1DB73FF4818CFFD649811659EA85BDFB24C1098064BB036AC76E`. No Memex process was running during inspection. This installed build predates `4f23c6c`, so it cannot qualify the model-location/import feature.
+- Current evidence boundary: `0.1.138` installer file is present, but its app.asar/executable identity has not been verified against `dd0c606`; no current UI screenshot or interaction review was performed. Do not treat the 0.1.134 installed build as evidence for features added afterward.
+- Next M0 action: open the current 0.1.138 package in an isolated install/profile, verify the app.asar and executable versions, then complete the surface/capability inventory against the existing interaction and display matrix. Mark each prior visual/runtime evidence item current, stale, or not performed. Until then M0 remains partial.
 
 For each item being worked, append or link an evidence record with:
 
@@ -609,7 +620,7 @@ For each item being worked, append or link an evidence record with:
 
 Do not mark a milestone accepted until its exit gate and all mandatory item checks pass. User-approved deferrals must be explicit. Preserve historical evidence but mark it stale when affected code changes.
 
-Current handoff: source work now includes the AgentDock geometry/persistence slice, task-board recovery state, keyboard-complete command palette, and parent-aware conversation worker hierarchy. The Code-mode UI plan is unfinished. Next action is installed-app verification of `0.1.88` at the supported window/layout matrix, including dock/composer non-overlap and task-board retry behavior, then continue the remaining M1–M6 criteria. Native UI access is unavailable in this session because no targetable Memex Desktop window is exposed; source/tests/package evidence must not be reported as installed visual acceptance. No additional installer should be described as resolving an issue without that verification.
+Current handoff (reconciled 2026-10-15): the source and local installer inventory have moved beyond the older 0.1.88/0.1.133 checkpoints; see “M0 current checkpoint” above. The Code-mode UI plan remains unfinished. M0's next action is to identify the actual installed executable and complete the current surface/capability inventory. Then continue M1–M6 against their existing acceptance gates. Native UI access was not established in this checkpoint, so source/tests/package evidence must not be reported as installed visual acceptance. No installer should be described as resolving an issue without that verification.
 
 ## X01. decomp.wtf integration (user-requested, 2026-10-15)
 
@@ -649,4 +660,47 @@ Expected: in the Decomp pane, when the `decomp-wtf` WSL distro is missing on Win
 Acceptance: nothing runs before confirmation; progress visible; success auto-starts the pane; restart-required and errors are shown, not hidden; no concurrent runs. 
 Status: implemented. Verified: tsc clean; vitest 33 files / 165 tests (path mapping, LF, UTF-16/8 decoding, image selection, confirmation gate, restart message, auto-start); `vite build`. **Not performed:** any execution on Windows/WSL (elevation, import, linux-base.sh/install.sh, fallback path, drive-letter temp path), macOS/Linux setup, independent review. Risk to check first on real hardware: wsl.exe quoting/`--cd` with the temp path, and `decomp stop` before first install when the user does not exist yet (result ignored by design). Scripts are fetched unpinned from decomp.wtf, same trust as its installer.
 
-X01 packaging evidence (2026-10-15) — **WITHDRAWN, do not use**: this one-off cloud build kept version 0.1.88 (a different binary under the existing version, hash differs from the 0.1.88 recorded above), was built under wine with node-pty not rebuilt, and was delivered split into parts. Not the project's normal packaging path. That artifact was also built from a stale base (`main`, 0.1.88), missing the 154 commits on `fix/pioneers` (0.1.119). The branch now merges `origin/fix/pioneers`; the decomp.wtf integration is version 0.1.120 on top of it. No installer has been built from the merged source. What was built: Windows x64 NSIS installer built on Linux (electron-builder 24.13.3, Electron 31.7.7, wine 9 for rcedit/NSIS, `--config.npmRebuild=false`, node-pty win32-x64 prebuild used). Source commit 9cc7cb4. Artifact `release/Memex Desktop Setup 0.1.88.exe`, sha256 739c884ec20537bb2fa0ab6e353d6fe96c67dd824288fff2883f406f2728b4f4, 83,778,943 bytes. Verified only that the packed `dist-electron/main.js` and `preload-memex.js` contain the decomp IPC (`decomp:setup`). Unsigned; version string unchanged from 0.1.88 (not bumped). Installer was not executed, installed or launched (no Windows here): installed acceptance **not performed**.
+X01 packaging evidence (2026-10-15) — **WITHDRAWN, do not use**: this one-off cloud build kept version 0.1.88 (a different binary under the existing version, hash differs from the 0.1.88 recorded above), was built under wine with node-pty not rebuilt, and was delivered split into parts. Not the project's normal packaging path. That artifact was also built from a stale base (`main`, 0.1.88), missing the 154 commits on `fix/pioneers` (0.1.119). The branch now merges `origin/fix/pioneers`; the decomp.wtf integration is version 0.1.120 on top of it. *(Superseded 2026-10-15: installers 0.1.135–0.1.138 have since been built from the merged source; see "X01 build evidence" and X02 below. The branch's first merge commit `3c643ff` had a single parent and did not record `fix/pioneers` as merged; this was corrected in `285a0a1`.)* What was built: Windows x64 NSIS installer built on Linux (electron-builder 24.13.3, Electron 31.7.7, wine 9 for rcedit/NSIS, `--config.npmRebuild=false`, node-pty win32-x64 prebuild used). Source commit 9cc7cb4. Artifact `release/Memex Desktop Setup 0.1.88.exe`, sha256 739c884ec20537bb2fa0ab6e353d6fe96c67dd824288fff2883f406f2728b4f4, 83,778,943 bytes. Verified only that the packed `dist-electron/main.js` and `preload-memex.js` contain the decomp IPC (`decomp:setup`). Unsigned; version string unchanged from 0.1.88 (not bumped). Installer was not executed, installed or launched (no Windows here): installed acceptance **not performed**.
+
+### X01 build evidence (2026-10-15, supersedes the "Packaged: not performed" cells above for build existence only)
+
+The decomp.wtf integration is now part of every installer built on branch `ccr-a4a24fed-5k553t` from `285a0a1` onward, on top of local `fix/pioneers` 0.1.133 (merged in `285a0a1`; `origin/fix/pioneers` was recorded as merged with `-s ours`, since the earlier tree already contained it). Built on Windows with `npm run package` (node-pty rebuilt natively, Electron 31.7.7, electron-builder 24.13.3), after `npm ci`, `tsc --noEmit` and `vitest run`.
+
+| Version | Source | Tests at build | File | SHA-256 |
+| --- | --- | --- | --- | --- |
+| 0.1.135 | `285a0a1` | typecheck clean, 84 files / 820 tests | `release/Memex Desktop Setup 0.1.135.exe`, 230,473,832 bytes | `2329cf0c4243489cdbec71a7521e28d95dbb850249d7739412637a8b704a852d` |
+| 0.1.136 | `39a77b0` | typecheck clean, full suite passing | `release/Memex Desktop Setup 0.1.136.exe`, 230,474,718 bytes | `f447e6fbdf04dcf98b6ba89e1d00a95dac42d560e71185fe5e9a53b6f3c9e946` |
+| 0.1.137 | `e33de1b` | typecheck clean, 85 files / 832 tests | `release/Memex Desktop Setup 0.1.137.exe`, 230,476,059 bytes | `648ce9f7f1d105c71f72177ed6ee18b5c51984ba6eea305e151020cddeb0bb47` |
+| 0.1.138 | `dd0c606` | typecheck clean, 89 files / 861 tests | `release/Memex Desktop Setup 0.1.138.exe`, 230,482,897 bytes | `0f589055a81d1eb86720ea1c1f6f06c0cf2c3010e7794d4866a4ce7b5b971cb0` |
+
+The earlier 84 MB `0.1.120` installer, built from the unmerged branch, is **stale** (it lacked the local `fix/pioneers` work from 0.1.120 to 0.1.133) and must not be used. None of these installers has been executed, installed or launched; bundle identity (app.asar and executable version) is unverified. X01 installed acceptance (Dev, Decomp pane; Settings, Connect agents; X01f WSL setup on real hardware) is still **not performed**.
+
+## X02. Chat/Code separation, Studio and Review (user-requested, 2026-10-15)
+
+Objective: a basic user who only wants to chat is not shown Code; Chat and Code are separate shells with their own menus; Design and Art are one Studio; Research is a chat mode; Code gets a project card and an AI-assisted Review pane. User decisions recorded: Code is off by default and chosen in setup ("Do you want to enable Code?") and in Settings; Studio (Design) and Routines appear in both shells; Research becomes a chat mode; Eval is the Model Arena and lives under Agents; Admin lives in Settings for administrators only; Design and Art unify into one Studio; the Code menu is project card, Agents, Studio, Review, Routines (Scheduled inside), Skills, Memory.
+
+Menus as built: **Chat** = New chat, Studio, Routines, Memory, then Pinned and Recents (chat sessions only). **Code** = project card, Agents, Studio, Review, Routines, Skills, Memory, then Pinned and Projects with their threads. The Chat/Code toggle appears only when Code is enabled. The old "More" menu is removed; Scheduled is a tab inside Routines; Pull requests are a tab inside Review.
+
+| ID | Expected behavior | Implemented | Verified (automated, mocked) | Packaged | Installed acceptance |
+| --- | --- | --- | --- | --- | --- |
+| X02a | Code is off for new installs; a setup step asks; Settings has an Enable Code switch; installs that already used Code keep it; turning it off from a Code screen returns to Chat; every route into Code (palette, file drop, menus, welcome card) lands in Chat while off. | yes (`39a77b0`) | store, sidebar and palette tests; migration rule v10. The new setup-wizard step has **no test**. | in 0.1.136+ | not performed |
+| X02b | Chat and Code sidebars show only their own tools, pinned items and recents; Code hides New chat and chat-only workspaces. | yes | `UnifiedSidebar.test.tsx`: a chat-only user sees no Code; Code hides chat-only items | in 0.1.136+ | not performed |
+| X02c | Backend per-user feature flags (`/api/v1/permissions`) hide revoked workspaces everywhere and move a user off a revoked screen; Code needs both the user's switch and the backend's; unreadable permissions restrict nothing. | yes (`e33de1b`) | store and sidebar tests | in 0.1.137+ | not performed; never run against a backend that actually restricts a user |
+| X02d | Settings shows and edits the desktop identity (a label, not a login) and re-reads permissions after a change; an administrator section appears only when the backend reports admin. | yes | identity tests; the **admin section is untested** | in 0.1.137+ | not performed |
+| X02e | Research is a composer mode, not a tab; existing research threads migrate into Chat history; research mode is hidden if the backend revokes it. | yes (`087a86d`) | store tests including the migration function | in 0.1.138 | not performed |
+| X02f | Eval Bench is the Model Arena, a tab under Agents (Code only, follows the `eval` flag). The arena modes in `MODEL_ARENA_PLAN.md` remain **unimplemented**; only the rename and placement changed. | yes (`1f0a71b`) | `AgentsView.test.tsx` | in 0.1.138 | not performed |
+| X02g | Studio replaces Design, Sites and Art & Print: Create (Prototype, Site, Deck, Image, 3D concept; the kind picks the conversation bucket and backend mode), Open Design (upstream UI in the sandboxed native pane at an editable http(s) address, default `http://127.0.0.1:7456`; never installed or started by Memex), and 3D & CAD and Print (desktop only). Old tab names and saved state migrate into Studio kinds. | yes (`f8cced3`) | `studio-view.test.tsx`, store tests (kinds, flags, migration function) | in 0.1.138 | not performed; Open Design never run against a real install |
+| X02h | Code shows a three-line project card (name and branch; ahead/behind and changed count; last commit) from a read-only git summary, refreshed every 30 s and on window focus. | yes (`ba73eac`) | parser and card tests with fake git output | in 0.1.138 | not performed; not run on a real repository |
+| X02i | Review: the open project's uncommitted changes with per-file diffs, plus "Review all changes with AI" and "Review this file". The review is a plain chat turn (mode chat, no tools), says it saw only diffs, and names files that did not fit. Pull requests are a second tab. | yes (`dd0c606`) | prompt, path-safety and view tests with a mocked stream | in 0.1.138 | not performed; **review quality never evaluated against a real model** |
+
+Checks run on `dd0c606`: `tsc --noEmit` clean; `vitest run` 89 files / 861 tests pass. Not performed: any run of the packaged or installed app, a real backend with per-user restrictions, a real git repository through the IPC, Open Design, a real model review, a setup-wizard step test, independent review, and the display matrix above.
+
+Known gaps and cautions:
+- Studio "Deck" is a prompt-led kind that shares the Prototype bucket and relies on wording to select the backend's deck skill. Prototype/Deck and Image/3D share histories by design.
+- The backend `design.py` still generates HTML with Ollama using Open Design's skill prompts. Open Design's own generation, design systems, plugins and exports are reachable only through the embedded Open Design tab.
+- Review sends at most about 60,000 characters of diff (30 files); anything beyond is reported as partial.
+- Dead code remains: `TabBar.tsx` (the live sidebar is `UnifiedSidebar`) and an unreachable `admin` route in `AppShell`.
+- Feature flags are enforced in the UI only. Server-side enforcement is the backend's (`_enforce_chat_features`) and is not changed here.
+- Identity is a trusted header, not authentication; admin rights come only from the Authentik group assertion.
+
+Next action: install 0.1.138 in an isolated profile, verify the bundle version, then walk X01 and X02 on the real app: new-profile setup (answer No, then Yes to Code), Chat and Code menus, Studio kinds, Open Design with and without a running instance, the project card and Review on a real repository, and an identity change against a backend with a restricted user.
