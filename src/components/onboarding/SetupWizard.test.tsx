@@ -1011,20 +1011,28 @@ describe("SetupWizard — nothing out of reach", () => {
 
     const layer = document.querySelector("div.fixed.inset-0") as HTMLElement;
     expect(layer.className).toContain("overflow-y-auto");   // the backstop
-    expect(layer.className).toContain("items-start");       // so a tall card starts at the top
-    expect(layer.className).not.toContain("items-center");  // centring overflow is what hid the bottom
 
+    const centering = layer.querySelector("div.min-h-full") as HTMLElement;
+    expect(centering.className).toContain("items-center");  // short desktop steps centre in their viewport
+    expect(centering.className).toContain("min-h-full");    // tall steps grow the wrapper instead of clipping
     const card = layer.querySelector("div.no-drag") as HTMLElement;
-    expect(card.className).toContain("my-auto");            // …and it still centres when there is room
-    // CSS resolves min-height before max-height, so the old 520px floor beat the card's
-    // own viewport ceiling and it grew past the thing meant to bound it. Neither a floor
-    // nor a ceiling belongs on the card now — the outer scroller is what stops the trap.
-    expect(card.className).not.toMatch(/min-h-/);
-    expect(card.className).not.toMatch(/max-h-/);
+    expect(card.className).toContain("max-w-3xl");          // desktop setup is not a phone-width strip
+    expect(card.className).not.toContain("max-w-md");
+    expect(card.className).not.toContain("my-auto");
 
     // The invariant, stated as ancestry rather than arithmetic: the control the user has
     // to press is inside the layer that can scroll to it.
     expect(layer.contains(confirm())).toBe(true);
+  });
+
+  it("states that bundled EmbeddingGemma 2 is Memex Memory infrastructure, not an Ollama model", async () => {
+    mount({ scanned: TWO_LANES(), catalogue: { ollama: ["qwen3:14b", "nomic-embed-text:latest"] } });
+    render(<SetupWizard onComplete={vi.fn()} />);
+    await assign("multi");
+    const notice = await screen.findByTestId("native-embedder");
+    expect(notice.textContent).toContain("EmbeddingGemma 2 text");
+    expect(notice.textContent).toContain("768 dimensions");
+    expect(notice.textContent).toContain("not pulled through Ollama");
   });
 
   it("has the Confirm control in the DOM at every content length, and unlocks it only on the answer", async () => {

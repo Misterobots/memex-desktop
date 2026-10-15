@@ -31,6 +31,18 @@ describe("Pioneer activity survives the trip to the roster", () => {
     expect(event?.type).toBe("agent_event");
     expect(event?.data).toMatchObject({ worker_id: "w-3", event_type: "thinking" });
   });
+
+  it("keeps a nested DevHarness activity payload attributable and readable", () => {
+    // `_run_subagent` records attribution in StreamChunk.data. The Python
+    // serializer lifts those fields before this normalizer sees the delta.
+    const event = normalizeSSEDelta({
+      type: "agent_event", content: "I will inspect the stream adapter.",
+      data: { worker_id: "w-7", pioneer_name: "Knuth", event_type: "thinking" },
+      worker_id: "w-7", pioneer_name: "Knuth", event_type: "thinking",
+    });
+    expect(event?.content).toBe("I will inspect the stream adapter.");
+    expect(event?.data).toMatchObject({ worker_id: "w-7", pioneer_name: "Knuth", event_type: "thinking" });
+  });
 });
 
 describe("Collective terminology and legacy wire compatibility", () => {
@@ -65,6 +77,25 @@ describe("Collective terminology and legacy wire compatibility", () => {
     const body = JSON.parse(fetchMock.mock.calls[0][1].body);
     expect(body).toMatchObject({ model: "swarm", swarm_mode: true, research_mode: true, memory_enabled: true, session_id: "legacy-session" });
     expect(JSON.stringify(body)).not.toContain("collective");
+  });
+
+  it("serializes a Collective debate as an explicit continuation contract", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response("data: [DONE]\n\n"));
+    vi.stubGlobal("fetch", fetchMock);
+    await new Promise<void>((resolve, reject) => streamChat({
+      messages: [{ role: "user", content: "Debate it out" }],
+      model: "qwen3:14b", mode: "swarm", modeFlags: MODE_FLAGS.swarm,
+      collectiveDebate: { parentCoordinationId: "coord-12345678", focus: "prioritize cost" },
+      onEvent: vi.fn(), onDone: resolve, onError: reject,
+    }));
+    const body = JSON.parse(fetchMock.mock.calls[0][1].body);
+    expect(body).toMatchObject({
+      debate_mode: true,
+      parent_coordination_id: "coord-12345678",
+      debate_focus: "prioritize cost",
+      swarm_mode: true,
+      research_mode: true,
+    });
   });
 
   it("refuses a turn with no resolved model rather than substituting a placeholder", async () => {

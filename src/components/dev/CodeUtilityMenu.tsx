@@ -1,14 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 
 type Props = {
-  onNavigate: (tab: "pulls" | "schedules" | "sites" | "skills") => void;
+  onNavigate: (tab: "pulls" | "schedules") => void;
 };
 
 const actions = [
   { id: "pulls", label: "Pull requests", detail: "Review tasks and open a PR" },
   { id: "schedules", label: "Scheduled", detail: "Manage recurring work" },
-  { id: "sites", label: "Sites & design", detail: "Design an app or site" },
-  { id: "plugins", label: "Skills & plugins", detail: "Manage available extensions" },
 ] as const;
 
 export function CodeUtilityMenu({ onNavigate }: Props) {
@@ -24,17 +22,21 @@ export function CodeUtilityMenu({ onNavigate }: Props) {
 
   const select = (id: typeof actions[number]["id"]) => {
     setOpen(false);
-    if (id === "pulls") onNavigate("pulls");
-    else if (id === "schedules") onNavigate("schedules");
-    else if (id === "sites") onNavigate("sites");
-    else onNavigate("skills");
+    onNavigate(id);
   };
+
+  // The sidebar's overflow-x-hidden clips an absolute panel, and the button sits
+  // near the window's left edge — so the panel is fixed-positioned and clamped
+  // into the viewport instead. It stays a DOM child of the ref, so the
+  // outside-mousedown close guard still sees menu clicks as inside.
+  const rect = open && ref.current ? ref.current.getBoundingClientRect() : null;
+  const left = rect ? Math.max(8, Math.min(rect.left, window.innerWidth - 264)) : 0;
 
   return <div ref={ref} className="relative">
     <button onClick={() => setOpen((value) => !value)} className={`px-2.5 py-1 text-xs rounded-md transition-colors ${open ? "bg-surface2 text-text" : "text-faint hover:text-text"}`}>
       More
     </button>
-    {open && <div className="absolute right-0 top-full mt-2 w-64 p-1.5 rounded-xl border border-border/60 bg-canvas shadow-2xl z-40">
+    {rect && <div className="fixed z-50 w-64 p-1.5 rounded-xl border border-border/60 bg-canvas shadow-2xl" style={{ top: rect.bottom + 8, left }}>
       {actions.map((action) => <button key={action.id} onClick={() => select(action.id)} className="w-full text-left px-3 py-2.5 rounded-lg hover:bg-surface2 transition-colors">
         <span className="block text-sm text-text">{action.label}</span>
         <span className="block mt-0.5 text-[11px] text-muted">{action.detail}</span>

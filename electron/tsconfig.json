@@ -9,6 +9,7 @@
   },
   "include": [
     "main.ts",
+    "user-data-override.ts",
     "lsp-manager.ts",
     "browser-bridge.ts",
     "preload.ts",

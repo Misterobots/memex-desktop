@@ -66,9 +66,17 @@ function useLocalEngines(
   // so a fixture that ignores the lookup would hide a missing lane; delegating keeps
   // the two channels answering the same question.
   window.memex!.engines = {
-    list: async () => descriptors, models, modelsFor: async ({ id }) => models(id), capabilities,
+    list: async () => descriptors, models, modelsFor: async ({ id }) => models(id), capabilities, ...NO_ADD,
   };
 }
+
+/** The add/import channels, which these tests do not exercise. */
+const NO_ADD = {
+  pull: async () => ({ ok: true }),
+  pickModelFile: async () => null,
+  importModel: async () => ({ ok: true }),
+  onProgress: () => () => {},
+};
 
 /** The D2 table this install routes by, as the main process would hand it over. */
 function useRouting(routing: RoutingConfig) {
@@ -249,6 +257,7 @@ describe("ModelPickerPopover", () => {
       models: async () => rows,
       modelsFor: async () => rows,
       capabilities: async () => SILENT,
+      ...NO_ADD,
     };
 
     const user = userEvent.setup();

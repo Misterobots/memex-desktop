@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { pioneersFromEvents } from "./PioneersView";
+import { controlActivitiesFromEvents, pioneersFromEvents } from "./PioneersView";
 import type { MessageEvent } from "../../types/memex";
 
 const event = (type: string, data: Record<string, unknown>, content = "") : MessageEvent => ({
@@ -73,6 +73,17 @@ describe("Pioneers Theatre event adapter", () => {
       { type: "agent_event", agent_name: "System", content: "[Coordinator] Running implementation" },
     ]);
     expect(workers.map((worker) => worker.pioneer_name)).toEqual(["Shannon"]);
+  });
+
+  it("keeps Coordinator and System activity inspectable without inventing Pioneer rows", () => {
+    const events: MessageEvent[] = [
+      { type: "agent_event", agent_name: "Coordinator", content: "Assigned Knuth to inspect the stream.", receivedAt: 1 },
+      { type: "status", content: "Model queue acquired.", receivedAt: 2, data: { type: "status" } },
+      { type: "agent_event", agent_name: "Ada", content: "Worker text", receivedAt: 3 },
+    ];
+    expect(controlActivitiesFromEvents(events, "coordinator").map((item) => item.text)).toEqual(["Assigned Knuth to inspect the stream."]);
+    expect(controlActivitiesFromEvents(events, "system").map((item) => item.text)).toEqual(["Model queue acquired."]);
+    expect(pioneersFromEvents(events)).toEqual([]);
   });
 
   it("renders placeholder in embedded mode when no workers exist", async () => {

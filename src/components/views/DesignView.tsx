@@ -11,10 +11,12 @@ import { SitesView } from "./SitesView";
  */
 export function DesignView() {
   const { activeSession, designSurface, setDesignSurface } = useStore();
-  if (designSurface === "sites") return <SitesView />;
+  // Hooks first: returning SitesView before this useState changed the hook count
+  // whenever the Product/Sites toggle flipped, which React treats as a crash.
   const [prefillText, setPrefillText] = useState("");
   const session = activeSession("product_design");
   const empty = !session || session.messages.length === 0;
+  if (designSurface === "sites") return <SitesView />;
 
   return (
     <div className="flex flex-1 min-h-0 flex-col">

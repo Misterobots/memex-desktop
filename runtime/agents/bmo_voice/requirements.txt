@@ -1,0 +1,10 @@
+# Pi-side BMO driver dependencies (bmo_driver.py, pi_client.py, pygame_face.py,
+# hardware_test.py). TTS/STT run remotely in services/voice_engine — the RVC/Kokoro
+# server deps that used to live here were retired with server.py.
+numpy
+openwakeword
+pygame
+python-dotenv
+requests
+sounddevice
+soundfile

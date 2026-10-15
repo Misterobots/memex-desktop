@@ -135,12 +135,13 @@ function isHttpUrl(value: string): boolean {
 export async function readRuntimeTopology(
   agentRuntimeUrl: string,
   fetchFn: FetchLike = fetch,
+  headers?: Record<string, string>,
 ): Promise<RuntimeTopology> {
   const base = (agentRuntimeUrl || "").trim().replace(/\/+$/, "");
   const fail = (reason: string): RuntimeTopology => ({ nodes: [], reason, checkedAt: new Date().toISOString() });
   if (!isHttpUrl(base)) return fail("The active profile has no usable runtime address.");
   try {
-    const response = await fetchFn(`${base}/api/v1/health/nodes`, { signal: AbortSignal.timeout(4000) });
+    const response = await fetchFn(`${base}/api/v1/health/nodes`, { headers, signal: AbortSignal.timeout(4000) });
     if (!response.ok) return fail(`The runtime answered ${response.status} for its node report.`);
     const nodes = parseRuntimeNodes(await response.json());
     if (nodes.length === 0) return fail("The runtime reported no model hosts.");

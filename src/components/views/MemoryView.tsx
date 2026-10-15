@@ -27,11 +27,55 @@ interface MemStats {
   breakdown: Array<{ type: string; domain: string; count: number }>;
 }
 
+/** Present only when the in-process Memex Memory service is the active endpoint. */
+interface MemoryHealth {
+  status?: string;
+  service?: string;
+  embedder?: {
+    model?: string;
+    revision?: string;
+    dim?: number;
+    prefix_scheme?: string;
+  };
+}
+
+function NativeEmbedderCard({ health }: { health: MemoryHealth | null }) {
+  const embedder = health?.embedder;
+  // Older/external MemPalace endpoints deliberately do not have to imitate the
+  // native service's identity shape. Only claim the bundled model when the
+  // running endpoint positively identifies it.
+  if (!embedder?.model || !/embeddinggemma/i.test(embedder.model)) return null;
+
+  const revision = embedder.revision ? embedder.revision.slice(0, 8) : null;
+  return (
+    <section
+      className="border-b border-border/40 bg-accent/5 px-3 py-2.5"
+      data-testid="native-embedder-status"
+      aria-label="Memex Memory native embedder"
+    >
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-[10px] font-semibold uppercase tracking-wide text-accent">Memex Memory</span>
+        <span className="rounded-full bg-accent/15 px-1.5 py-0.5 text-[9px] font-medium text-accent">Active</span>
+      </div>
+      <div className="mt-1 text-xs font-medium text-text/90">EmbeddingGemma 2 text</div>
+      <div className="mt-0.5 text-[10px] text-muted">
+        Bundled native embedder{embedder.dim ? ` · ${embedder.dim} dimensions` : ""}
+        {revision ? ` · revision ${revision}` : ""}
+      </div>
+      <p className="mt-1 text-[10px] leading-relaxed text-muted">
+        Used for memory search and storage. It is not pulled through Ollama and is not assignable to Pioneer roles.
+      </p>
+    </section>
+  );
+}
+
 // ---------------------------------------------------------------------------
 // MemPalace fetch helper — same-origin "/mp" proxy on web, profile URL on desktop
 // ---------------------------------------------------------------------------
 async function mpFetch(path: string, init?: RequestInit) {
   const base = getMempalace();
+  // An unset address would otherwise become a request to this app's own origin.
+  if (!base) throw new Error("No memory service is configured. Run guided setup or add its address in Settings.");
   return apiFetch(`${base}${path}`, { headers: { "Content-Type": "application/json" }, ...init });
 }
 
@@ -45,6 +89,7 @@ export function MemoryView() {
   const [status,   setStatus]   = useState<"idle" | "loading" | "error">("idle");
   const [msg,      setMsg]      = useState<string | null>(null);
   const [stats,    setStats]    = useState<MemStats | null>(null);
+  const [health,   setHealth]   = useState<MemoryHealth | null>(null);
   const [searched, setSearched] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -81,7 +126,17 @@ export function MemoryView() {
     } catch { /* stats are best-effort */ }
   }, []);
 
-  useEffect(() => { loadStats(); }, [loadStats]);
+  // The native service adds embedder identity to its normal health response.
+  // This stays a best-effort read so an older/external MemPalace remains fully
+  // usable and does not turn opening Memory into a blocking health check.
+  const loadHealth = useCallback(async () => {
+    try {
+      const res = await mpFetch("/health", { signal: AbortSignal.timeout(6000) });
+      if (res.ok) setHealth(await res.json());
+    } catch { /* Native identity is optional presentation, not a requirement. */ }
+  }, []);
+
+  useEffect(() => { void loadStats(); void loadHealth(); }, [loadHealth, loadStats]);
 
   const deleteMemory = async (id: string) => {
     try {
@@ -129,6 +184,8 @@ export function MemoryView() {
             >Search</button>
           </div>
         </div>
+
+        <NativeEmbedderCard health={health} />
 
         {stats && (
           <div className="px-3 py-2 border-b border-border/40 text-[10px] text-muted">

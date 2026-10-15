@@ -193,8 +193,31 @@ function Detail({ worker, onClose }: { worker: PioneerWorker; onClose: () => voi
   return <div className="flex h-full min-w-0 flex-col border-l border-border/60 bg-surface"><div className="flex items-center justify-between border-b border-border/60 px-3 py-2"><span className="text-[10px] font-bold uppercase tracking-widest" style={{ color: accent }}>{worker.role}</span><button onClick={onClose} className="text-faint hover:text-text" aria-label="Close pioneer details">×</button></div><div className="overflow-y-auto"><div className="flex flex-col items-center border-b border-border/60 px-3 py-4" style={{ background: `${accent}0d` }}><Portrait worker={worker} large /><div className="mt-2 text-center text-sm font-black text-text">{worker.pioneer_full_name ?? worker.pioneer_name}</div><div className="mt-1 text-[9px] uppercase tracking-widest text-faint">{worker.state}</div>{worker.pioneer_motto && <div className="mt-2 text-center text-[10px] italic text-muted">“{worker.pioneer_motto}”</div>}</div><div className="border-b border-border/60 px-3 py-3"><div className="mb-1 text-[9px] font-black uppercase tracking-widest text-faint">Task</div><div className="text-[11px] leading-5 text-text">{worker.task}</div></div><div className="px-3 py-3"><div className="mb-2 text-[9px] font-black uppercase tracking-widest text-faint">Activity</div>{worker.activities.length ? <ol className="space-y-2">{worker.activities.slice(-20).map((activity) => <li key={activity.id} className="border-l-2 pl-2 text-[10px] leading-4 text-muted" style={{ borderColor: `${accent}70` }}><span className="mr-1 text-[8px] uppercase tracking-widest" style={{ color: accent }}>{activity.kind}</span>{activity.text}</li>)}</ol> : <div className="text-[10px] text-faint">Waiting for the first update…</div>}</div>{worker.output && <div className="border-t border-border/60 px-3 py-3"><div className="mb-1 text-[9px] font-black uppercase tracking-widest text-faint">Findings</div><div className="whitespace-pre-wrap text-[10px] leading-4 text-muted">{worker.output}</div></div>}</div></div>;
 }
 
-function OrgCard({ label, detail, accent, live }: { label: string; detail: string; accent: string; live?: boolean }) {
-  return <div className="min-w-0 flex-1 rounded-lg border border-border/60 bg-surface2 px-2 py-2"><div className="flex items-center gap-2"><span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border text-[10px] font-black" style={{ borderColor: `${accent}90`, color: accent, background: `${accent}18` }}>{label.slice(0, 1)}</span><div className="min-w-0"><div className="flex items-center gap-1.5"><span className="truncate text-[10px] font-bold text-text">{label}</span>{live && <span className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full" style={{ background: accent }} />}</div><div className="truncate text-[8px] text-muted">{detail}</div></div></div></div>;
+function OrgCard({ label, detail, accent, live, selected, onClick }: { label: string; detail: string; accent: string; live?: boolean; selected?: boolean; onClick?: () => void }) {
+  return <button type="button" onClick={onClick} aria-pressed={selected} className={`min-w-0 flex-1 rounded-lg border border-border/60 bg-surface2 px-2 py-2 text-left ${onClick ? "hover:border-accent/50 focus:outline-none focus:ring-1 focus:ring-accent/60" : ""} ${selected ? "border-accent/60 bg-accent/10" : ""}`}><span className="flex items-center gap-2"><span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border text-[10px] font-black" style={{ borderColor: `${accent}90`, color: accent, background: `${accent}18` }}>{label.slice(0, 1)}</span><span className="min-w-0"><span className="flex items-center gap-1.5"><span className="truncate text-[10px] font-bold text-text">{label}</span>{live && <span className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full" style={{ background: accent }} />}</span><span className="block truncate text-[8px] text-muted">{detail}</span></span></span></button>;
+}
+
+const CONTROL_IDS = { coordinator: "__coordinator", system: "__system" } as const;
+
+export function controlActivitiesFromEvents(events: MessageEvent[], control: keyof typeof CONTROL_IDS): PioneerActivity[] {
+  const isCoordinator = control === "coordinator";
+  return events.flatMap((event, index) => {
+    const actor = String(event.agent_name ?? event.pioneer_name ?? event.data?.agent_name ?? event.data?.pioneer_name ?? "");
+    const belongs = isCoordinator
+      ? /coordinator/i.test(actor)
+      : /system/i.test(actor) || (!actor && rawType(event) === "status");
+    if (!belongs || !event.content?.trim()) return [];
+    return [{
+      id: `${event.receivedAt ?? index}-${control}-${index}`,
+      text: event.content.trim().slice(0, 240),
+      kind: activityKind(rawType(event), str(event.data?.event_type)),
+      at: event.receivedAt ?? 0,
+    }];
+  });
+}
+
+function ControlDetail({ label, accent, activities, onClose }: { label: string; accent: string; activities: PioneerActivity[]; onClose: () => void }) {
+  return <div className="flex h-full min-w-0 flex-col border-l border-border/60 bg-surface"><div className="flex items-center justify-between border-b border-border/60 px-3 py-2"><span className="text-[10px] font-bold uppercase tracking-widest" style={{ color: accent }}>{label}</span><button onClick={onClose} className="text-faint hover:text-text" aria-label={`Close ${label} details`}>×</button></div><div className="overflow-y-auto px-3 py-3"><p className="mb-3 text-[10px] leading-4 text-muted">Control-plane activity for this run. It is separate from Pioneer work.</p>{activities.length ? <ol className="space-y-2">{activities.slice(-40).map((activity) => <li key={activity.id} className="border-l-2 pl-2 text-[10px] leading-4 text-muted" style={{ borderColor: `${accent}70` }}><span className="mr-1 text-[8px] uppercase tracking-widest" style={{ color: accent }}>{activity.kind}</span>{activity.text}</li>)}</ol> : <p className="text-[10px] text-faint">No recorded activity yet.</p>}</div></div>;
 }
 
 function WorkerTree({ workers, selected, onSelect, parentId, depth = 0 }: {
@@ -239,7 +262,7 @@ function AgentDock({
     <button type="button" aria-label="Resize Agent Dock width" title="Drag to resize Agent Dock width" onPointerDown={onWidthResizeStart} className="absolute -left-1 top-3 z-20 h-[calc(100%-1.5rem)] w-2 touch-none cursor-ew-resize rounded hover:bg-accent/20 focus:outline-none focus:bg-accent/20" />
     <button type="button" aria-label="Resize Agent Dock height" title="Drag to resize Agent Dock height" onPointerDown={onHeightResizeStart} className="absolute left-3 -top-1 z-20 h-2 w-[calc(100%-1.5rem)] touch-none cursor-ns-resize rounded hover:bg-accent/20 focus:outline-none focus:bg-accent/20" />
     <div className="mb-2 flex items-center gap-2"><span className={`h-2 w-2 rounded-full ${active ? "animate-pulse bg-accent" : "bg-emerald-400"}`} /><span className="text-xs font-bold uppercase tracking-widest text-text">AgentDock</span><span className="text-[10px] text-faint">Org view · {activeCount} active{totalCount !== activeCount ? ` · ${totalCount} total` : ""}</span><div className="ml-auto flex items-center gap-2"><button type="button" onClick={onFullPanel} className="rounded border border-accent/40 px-2 py-1 text-[9px] font-bold uppercase tracking-widest text-accent hover:bg-accent/10">Full panel</button><button type="button" onClick={onHide} className="text-faint hover:text-text" aria-label="Hide Pioneers">×</button></div></div>
-    <div className="grid grid-cols-2 gap-2"><OrgCard label="Coordinator" detail={coordinatorDetail} accent="#a78bfa" live={active} /><OrgCard label="System" detail={systemDetail} accent="#94a3b8" live={active} /></div>
+    <div className="grid grid-cols-2 gap-2"><OrgCard label="Coordinator" detail={coordinatorDetail} accent="#a78bfa" live={active} onClick={() => onSelect(CONTROL_IDS.coordinator)} /><OrgCard label="System" detail={systemDetail} accent="#94a3b8" live={active} onClick={() => onSelect(CONTROL_IDS.system)} /></div>
     <div className="my-2 h-px bg-border/60" /><div className="mb-1 px-1 text-[9px] font-black uppercase tracking-[0.2em] text-faint">Spawned agents</div>
     {spawnedAgents.length ? <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">{spawnedAgents.map((worker) => <button key={worker.worker_id} onClick={() => onSelect(worker.worker_id)} className="flex min-w-0 items-center gap-2 rounded-lg border border-border/60 bg-surface2 px-2 py-2 text-left hover:border-accent/50"><Portrait worker={worker} /><span className="min-w-0 flex-1"><span className="block truncate text-[10px] font-bold text-text">{worker.pioneer_name}</span><span className="mt-1 block truncate text-[9px] text-muted">{worker.activities.at(-1)?.text ?? worker.task}</span></span></button>)}</div> : <div className="py-2 text-[10px] text-faint">No agents are actively running.</div>}
     {subAgents.length > 0 && <><div className="mb-1 mt-2 border-t border-border/60 px-1 pt-2 text-[9px] font-black uppercase tracking-[0.2em] text-faint">Sub-agents</div><div className="grid grid-cols-1 gap-2 pl-3 sm:grid-cols-3">{subAgents.map((worker) => <button key={worker.worker_id} onClick={() => onSelect(worker.worker_id)} className="flex min-w-0 items-center gap-2 rounded-lg border border-border/60 bg-surface2 px-2 py-2 text-left hover:border-accent/50"><Portrait worker={worker} /><span className="min-w-0 flex-1"><span className="block truncate text-[10px] font-bold text-text">{worker.pioneer_name}</span><span className="mt-1 block truncate text-[9px] text-muted">{worker.activities.at(-1)?.text ?? worker.task}</span></span></button>)}</div></>}
@@ -258,6 +281,8 @@ export function PioneersView({
   embedded?: boolean;
 }) {
   const workers = useMemo(() => pioneersFromEvents(events), [events]);
+  const coordinatorActivities = useMemo(() => controlActivitiesFromEvents(events, "coordinator"), [events]);
+  const systemActivities = useMemo(() => controlActivitiesFromEvents(events, "system"), [events]);
   const [panelOpen, setPanelOpen] = useState(() => {
     try { return localStorage.getItem(`memex.layout.pioneersPanel:${workspaceKey}`) !== "0"; } catch { return true; }
   });
@@ -370,7 +395,7 @@ export function PioneersView({
     };
   }, [workspaceKey, events.length]);
 
-  if (!workers.length) {
+  if (!workers.length && !coordinatorActivities.length && !systemActivities.length) {
     if (embedded) {
       return (
         <div className="flex flex-1 flex-col items-center justify-center p-8 text-center text-xs text-muted">
@@ -384,6 +409,7 @@ export function PioneersView({
 
   const arrival = workers[arrivalIndex] ?? null;
   const selectedWorker = selected ? workers.find((worker) => worker.worker_id === selected) : null;
+  const selectedControl = selected === CONTROL_IDS.coordinator ? "coordinator" : selected === CONTROL_IDS.system ? "system" : null;
   const phase = workers.map((worker) => Number(worker.phase) || 1).sort((a, b) => b - a)[0]?.toString() ?? "1";
   const activeCount = workers.filter((worker) => worker.state === "running").length;
   const visible = embedded || panelOpen;
@@ -467,10 +493,10 @@ export function PioneersView({
         </div>
       )}
       <div id="pioneers-tree" className="relative flex min-h-0 flex-1 overflow-hidden">
-        <div className={`min-w-0 overflow-y-auto ${selectedWorker ? "w-[52%]" : "w-full"}`}>
+        <div className={`min-w-0 overflow-y-auto ${(selectedWorker || selectedControl) ? "w-[52%]" : "w-full"}`}>
           <div className="grid grid-cols-2 gap-2 border-b border-border/60 p-2.5">
-            <OrgCard label="Coordinator" detail={coordinatorDetail} accent="#a78bfa" live={active} />
-            <OrgCard label="System" detail={systemDetail} accent="#94a3b8" live={active} />
+            <OrgCard label="Coordinator" detail={coordinatorDetail} accent="#a78bfa" live={active} selected={selectedControl === "coordinator"} onClick={() => setSelected(selected === CONTROL_IDS.coordinator ? null : CONTROL_IDS.coordinator)} />
+            <OrgCard label="System" detail={systemDetail} accent="#94a3b8" live={active} selected={selectedControl === "system"} onClick={() => setSelected(selected === CONTROL_IDS.system ? null : CONTROL_IDS.system)} />
           </div>
           <div className="border-b border-border/60 px-3 py-1.5 text-[9px] font-black uppercase tracking-[0.25em] text-faint">
             Rost · Pioneer hierarchy
@@ -493,6 +519,11 @@ export function PioneersView({
         {selectedWorker && (
           <div className="w-[48%] min-w-0 overflow-y-auto">
             <Detail worker={selectedWorker} onClose={() => setSelected(null)} />
+          </div>
+        )}
+        {selectedControl && (
+          <div className="w-[48%] min-w-0 overflow-y-auto">
+            <ControlDetail label={selectedControl === "coordinator" ? "Coordinator" : "System"} accent={selectedControl === "coordinator" ? "#a78bfa" : "#94a3b8"} activities={selectedControl === "coordinator" ? coordinatorActivities : systemActivities} onClose={() => setSelected(null)} />
           </div>
         )}
       </div>

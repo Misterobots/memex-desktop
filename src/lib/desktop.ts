@@ -4,6 +4,7 @@
  * Gracefully no-ops when not running in Electron.
  */
 import type { RunRecord, RunEvent, EvalCase, EvalResult, ConnectionStatus } from "../types/memex";
+import type { AgentBuild } from "./deck-format";
 // The D2 routing types are re-exported rather than mirrored here, because the
 // renderer resolves routes with the main process's own `resolveRoute` from
 // electron/routing-config.ts. Two copies of the shape would mean two copies of the
@@ -150,18 +151,36 @@ export interface EngineModel {
   engineId: string;
   engineKind: EngineDescriptor["kind"];
   engineLabel: string;
+  /** The engine's address — which machine holds this model. */
+  baseUrl?: string;
   model: string;
   sizeBytes?: number;
   resident?: boolean;
 }
 
+export interface ModelTransferProgress {
+  jobId: string;
+  status: string;
+  completed?: number;
+  total?: number;
+}
+
+export interface PickedModelFile {
+  token: string;
+  fileName: string;
+  kind: "gguf" | "modelfile";
+  suggestedName: string;
+}
+
 export interface LocalLlmInspection {
   systemRamGb: number;
-  gpus: Array<{ name: string; vramGb: number }>;
+  gpus: Array<{ name: string; vramGb: number; id?: string; index?: number; selectionSupported?: boolean }>;
   ollama: { url: string; reachable: boolean; models: string[] };
   openWebUi: { url: string; reachable: boolean };
   comfyUi: { url: string; reachable: boolean };
   harness: { url: string; reachable: boolean };
+  /** Present when memory was found on this machine; absent means "not probed or not there". */
+  mempalace?: { url: string; reachable: boolean };
   recommendations: Array<{ model: string; label: string; reason: string }>;
   /** Installed / running / address / evidence per engine kind (electron/engine-discovery.ts). */
   engines: EngineDiscovery[];
@@ -187,8 +206,10 @@ export interface GauntletHandoff {
 
 // Fallback constants used when not running inside Electron (e.g. browser dev).
 // In Electron, the active RuntimeProfile's URLs are used instead via config.getUrls().
-export const AGENT_RUNTIME_DEFAULT = "http://192.168.2.101:8008";
-export const MEMPALACE_DEFAULT     = "http://192.168.2.102:8200";
+// This machine only; no address of anyone's network is assumed. Memory has no
+// default: it is discovered or entered, and empty means "not configured".
+export const AGENT_RUNTIME_DEFAULT = "http://[::1]:8008";
+export const MEMPALACE_DEFAULT     = "";
 
 /** @deprecated import from the runtime-urls store instead */
 export const AGENT_RUNTIME = AGENT_RUNTIME_DEFAULT;
@@ -245,8 +266,17 @@ export interface MemexBridge {
     ) => () => void;
   };
 
+  /** The main process authorizes a managed harness WebSocket without leaking its secret. */
+  harness: {
+    status: () => Promise<{ state: string; error?: string; baseUrl?: string | null }>;
+    setManaged: (enabled: boolean) => Promise<{ state: string; error?: string; baseUrl?: string | null }>;
+    authorizeWebSocket: (url: string) => Promise<string | null>;
+    onStatus: (cb: (status: { state: string; error?: string; baseUrl?: string | null }) => void) => () => void;
+  };
+
   fs: {
     readFile:     (path: string)                  => Promise<string>;
+    readFileBase64: (path: string)                => Promise<string>;
     stat:         (path: string)                  => Promise<{ mtimeMs: number; size: number }>;
     previewWrite: (path: string)                  => Promise<string>;
     writeFile:    (path: string, content: string) => Promise<void>;
@@ -408,6 +438,13 @@ export interface MemexBridge {
      * silent must read as unverifiable in the UI, not as a pass. Answers are cached in
      * main per `engineId:model`, so this is cheap enough to call once per visible row. */
     capabilities: (lane: { id: string; model: string }) => Promise<CapabilityReport>;
+    /** Download a tag onto an Ollama lane. Progress arrives through `onProgress`. */
+    pull: (req: { id: string; model: string; jobId: string }) => Promise<{ ok: boolean; error?: string }>;
+    /** Ask the user for a .gguf or Modelfile. The path stays in main; only a token returns. */
+    pickModelFile: () => Promise<PickedModelFile | null>;
+    /** Create a model on an Ollama lane from a picked file. */
+    importModel: (req: { id: string; token: string; name: string; jobId: string }) => Promise<{ ok: boolean; error?: string; unsupported?: string[] }>;
+    onProgress: (listener: (progress: ModelTransferProgress) => void) => () => void;
   };
 
   /** D2 — the routing table `config.json` carries, plus what is wrong with it.
@@ -456,6 +493,32 @@ export interface MemexBridge {
     patch: (id: string, patch: Partial<GauntletHandoff>) => Promise<GauntletHandoff | null>;
     accept: (id: string, owner: string) => Promise<GauntletHandoff | null>;
     resume: (id: string, clarification: string) => Promise<GauntletHandoff | null>;
+  };
+
+  /** Real skills from a GitHub repository: list what it holds, download chosen folders
+   * at a pinned commit, install behind one permission question per skill folder. */
+  skillRepo: {
+    list: (repo: string) => Promise<
+      | { ok: true; repo: string; sha: string; skills: Array<{ dir: string; name: string; fileCount: number }>; truncated: boolean }
+      | { ok: false; reason: string }>;
+    fetch: (repo: string, sha: string, dir: string) => Promise<
+      | { ok: true; repo: string; sha: string; dir: string; files: Array<{ path: string; content: string }>; skipped: string[] }
+      | { ok: false; reason: string }>;
+    install: (payload: { slug: string; files: Array<{ path: string; content: string }>; source: { repo: string; sha: string; dir: string } }) =>
+      Promise<{ ok: true; written: string[]; replaced: boolean } | { ok: false; reason: string }>;
+  };
+
+  /** Saved agent builds, one file each (electron/deck-store.ts). */
+  deck: {
+    list: () => Promise<{ builds: AgentBuild[]; skipped: Array<{ file: string; reason: string }> }>;
+    save: (build: AgentBuild) => Promise<AgentBuild>;
+    remove: (id: string) => Promise<boolean>;
+  };
+
+  /** Guided-setup network scan: the first host answering each service on this
+   * machine or the private subnets it is attached to. Only runs when asked. */
+  discovery: {
+    scanLan: () => Promise<{ harness: string | null; ollama: string | null; mempalace: string | null }>;
   };
 
   localLlm: {

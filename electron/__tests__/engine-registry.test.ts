@@ -94,15 +94,15 @@ describe("Ollama discovery (GET /api/tags)", () => {
 
     expect(calls).toEqual(["http://[::1]:11434/api/tags"]);
     expect(models).toEqual([
-      { engineId: "ollama", engineKind: "ollama", engineLabel: "Ollama", model: "qwen3:14b", sizeBytes: 9000000000 },
-      { engineId: "ollama", engineKind: "ollama", engineLabel: "Ollama", model: "nomic-embed-text:latest", sizeBytes: 278000000 },
+      { engineId: "ollama", engineKind: "ollama", engineLabel: "Ollama", baseUrl: "http://[::1]:11434", model: "qwen3:14b", sizeBytes: 9000000000 },
+      { engineId: "ollama", engineKind: "ollama", engineLabel: "Ollama", baseUrl: "http://[::1]:11434", model: "nomic-embed-text:latest", sizeBytes: 278000000 },
     ]);
   });
 
   it("omits the size rather than inventing one when the daemon reports none", async () => {
     const { fetchFn } = fakeFetch({ "/api/tags": { body: { models: [{ name: "qwen3:8b" }] } } });
     expect(await discoverOllamaModels(ollama, fetchFn)).toEqual([
-      { engineId: "ollama", engineKind: "ollama", engineLabel: "Ollama", model: "qwen3:8b" },
+      { engineId: "ollama", engineKind: "ollama", engineLabel: "Ollama", baseUrl: "http://[::1]:11434", model: "qwen3:8b" },
     ]);
   });
 
@@ -133,7 +133,7 @@ describe("llama.cpp discovery (GET /health, /props, /v1/models)", () => {
     const models = await discoverLlamaCppModels(llama, fetchFn);
 
     expect(models).toEqual([
-      { engineId: "llama.cpp", engineKind: "llama.cpp", engineLabel: "llama.cpp", model: LLAMA_ALIAS, resident: true },
+      { engineId: "llama.cpp", engineKind: "llama.cpp", engineLabel: "llama.cpp", baseUrl: "http://127.0.0.1:8011", model: LLAMA_ALIAS, resident: true },
     ]);
     expect(calls).toContain("http://127.0.0.1:8011/health");
   });

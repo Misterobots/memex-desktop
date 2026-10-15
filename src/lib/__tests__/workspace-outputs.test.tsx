@@ -143,6 +143,15 @@ describe("workspace output delivery", () => {
     partial.events.push({ type: "status", content: "Ended", data: { type: "stream_complete" } });
     expect(renderToStaticMarkup(<MessageBubble message={partial} />)).not.toContain("connection may have been interrupted");
   });
+  it("keeps user-message actions named and keyboard-revealed", () => {
+    const markup = renderToStaticMarkup(<MessageBubble message={{
+      id: "user-message", role: "user", content: "Keep this request", mode: "chat", timestamp: 0, events: [],
+    }} />);
+    expect(markup).toContain('aria-label="Copy message"');
+    expect(markup).toContain('aria-label="Edit message"');
+    expect(markup).toContain('aria-label="Resubmit message"');
+    expect(markup).toContain("group-focus-within:opacity-100");
+  });
   it("makes file-only references explicit instead of inventing a link", () => {
     const file = normalizeSSEDelta({ type: "artifact", content: { name: "model.stl", path: "/runtime/model.stl" } })!;
     const markup = renderToStaticMarkup(<MessageBubble message={{ ...message, content: "", events: [file] }} />);

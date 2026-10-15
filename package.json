@@ -1,6 +1,6 @@
 {
   "name": "memex-desktop",
-  "version": "0.1.120",
+  "version": "0.1.135",
   "description": "Memex Desktop — local-first AI development harness",
   "author": "Misterobots",
   "main": "dist-electron/main.js",
@@ -58,6 +58,10 @@
       "dist/**/*",
       "dist-electron/**/*",
       "quick.html"
+    ],
+    "extraResources": [
+      { "from": "runtime/agents", "to": "harness/agents", "filter": ["**/*", "!**/__pycache__/**", "!**/*.pyc"] },
+      { "from": "runtime/native", "to": "harness/native", "filter": ["**/*", "!**/__pycache__/**", "!**/*.pyc"] }
     ],
     "fileAssociations": [
       {

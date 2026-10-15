@@ -138,7 +138,7 @@ export function skillSlug(repo: string): string {
   return repo.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
 }
 
-function matchEngineModel(repo: string, models: EngineModel[]): EngineModel | null {
+export function matchEngineModel(repo: string, models: EngineModel[]): EngineModel | null {
   const needle = repo.toLowerCase();
   return models.find(m => {
     const v = m.model.toLowerCase();

@@ -6,6 +6,8 @@ interface Props {
   root: string;
   depth?: number;
   onFileClick?: (path: string) => void;
+  /** Adds one file to the Code composer; opening and attaching stay distinct. */
+  onAttachFile?: (path: string) => void;
 }
 
 function joinPath(...parts: string[]): string {
@@ -106,6 +108,7 @@ interface FileNodeProps {
   expandedPaths: Set<string>;
   toggleExpand: (path: string) => void;
   onFileClick?: (path: string) => void;
+  onAttachFile: (path: string) => void;
   creating: { parentPath: string; type: "file" | "folder" } | null;
   startCreate: (parentPath: string, type: "file" | "folder") => void;
   commitCreate: (parentPath: string, type: "file" | "folder", name: string) => void;
@@ -127,6 +130,7 @@ function FileNode({
   expandedPaths,
   toggleExpand,
   onFileClick,
+  onAttachFile,
   creating,
   startCreate,
   commitCreate,
@@ -300,6 +304,23 @@ function FileNode({
               </>
             )}
 
+            {!entry.isDir && (
+              <button
+                type="button"
+                title="Attach as text context"
+                aria-label={`Attach ${entry.name} as text context`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onAttachFile(entry.path);
+                }}
+                className="p-0.5 hover:text-accent rounded transition-colors"
+              >
+                <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8">
+                  <path d="M6 8.5l3.5-3.5a2 2 0 112.8 2.8l-4.7 4.7a3 3 0 11-4.2-4.2L8 3.7" />
+                </svg>
+              </button>
+            )}
+
             <button
               type="button"
               title="Rename"
@@ -368,6 +389,7 @@ function FileNode({
           expandedPaths={expandedPaths}
           toggleExpand={toggleExpand}
           onFileClick={onFileClick}
+          onAttachFile={onAttachFile}
           creating={creating}
           startCreate={startCreate}
           commitCreate={commitCreate}
@@ -387,7 +409,7 @@ function FileNode({
   );
 }
 
-export function FileTree({ root, onFileClick }: Props) {
+export function FileTree({ root, onFileClick, onAttachFile }: Props) {
   const [entries, setEntries] = useState<DirEntry[]>([]);
   const [expandedPaths, setExpandedPaths] = useState<Set<string>>(new Set());
   const [creating, setCreating] = useState<{ parentPath: string; type: "file" | "folder" } | null>(null);
@@ -396,6 +418,10 @@ export function FileTree({ root, onFileClick }: Props) {
   const [dragOverPath, setDragOverPath] = useState<string | null>(null);
   const [importMenuOpen, setImportMenuOpen] = useState(false);
   const importMenuRef = useRef<HTMLDivElement>(null);
+  const attachFile = useCallback((path: string) => {
+    if (onAttachFile) onAttachFile(path);
+    else window.dispatchEvent(new CustomEvent("chat:attach-file", { detail: path }));
+  }, [onAttachFile]);
 
   const refreshTree = useCallback(() => {
     setTreeVersion((v) => v + 1);
@@ -757,6 +783,7 @@ export function FileTree({ root, onFileClick }: Props) {
               expandedPaths={expandedPaths}
               toggleExpand={toggleExpand}
               onFileClick={onFileClick}
+          onAttachFile={attachFile}
               creating={creating}
               startCreate={startCreate}
               commitCreate={commitCreate}

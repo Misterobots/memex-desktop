@@ -5,7 +5,7 @@
  */
 import { getAgentRuntime } from "./runtime-urls";
 import { apiFetch } from "./api-fetch";
-import type { Task, TaskWorker } from "../types/memex";
+import type { EventType, MessageEvent, Task, TaskWorker } from "../types/memex";
 
 export type TaskUpdate = Partial<Pick<Task, "title" | "scope" | "branch">> & { prompt?: string };
 export interface TaskMutationResult { ok: boolean; status: number; error?: string; }
@@ -118,6 +118,45 @@ export interface TaskEvent {
   seq: number;
   ts: string;
   payload: Record<string, unknown>;
+}
+
+/**
+ * Convert durable task events into the renderer's regular activity contract.
+ * This keeps a Task opened mid-run truthful: it replays exactly the events the
+ * coordinator persisted, instead of synthesising worker progress from status.
+ */
+export function taskEventsToMessageEvents(events: TaskEvent[]): MessageEvent[] {
+  const typeMap: Record<string, EventType> = {
+    tool_start: "tool_call_start",
+    tool_result: "tool_call_result",
+    content: "message",
+    error: "log",
+  };
+  const known = new Set<EventType>([
+    "artifact", "message", "status", "thought", "response", "log",
+    "agent_event", "clarification_card", "tool_call_start", "tool_call_result",
+  ]);
+  return [...events]
+    .sort((left, right) => left.seq - right.seq)
+    .map((event) => {
+      const payload = event.payload && typeof event.payload === "object" ? event.payload : {};
+      const rawType = event.type || "status";
+      const type = typeMap[rawType] ?? (known.has(rawType as EventType) ? rawType as EventType : "log");
+      const toolName = typeof payload.tool_name === "string" ? payload.tool_name : "Command";
+      const content = typeof payload.content === "string" ? payload.content
+        : rawType === "tool_start" ? `${toolName} started.`
+        : rawType === "tool_result" ? `${toolName} completed.`
+        : "";
+      const receivedAt = Number.isFinite(Date.parse(event.ts)) ? Date.parse(event.ts) : undefined;
+      return {
+        type,
+        content,
+        agent_name: typeof payload.agent_name === "string" ? payload.agent_name : undefined,
+        pioneer_name: typeof payload.pioneer_name === "string" ? payload.pioneer_name : undefined,
+        data: { type: rawType, ...payload },
+        receivedAt,
+      };
+    });
 }
 
 export async function getTaskEvents(id: string, afterSeq = -1): Promise<TaskEvent[]> {

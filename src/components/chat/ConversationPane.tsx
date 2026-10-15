@@ -23,7 +23,7 @@ function WelcomeScreen() {
         <p className="text-muted text-sm mb-8">
           Powered by the active Memex routing profile
         </p>
-        <div className="grid grid-cols-2 gap-2.5 max-w-md mx-auto">
+        <div className="grid grid-cols-1 min-[440px]:grid-cols-2 gap-2.5 max-w-md mx-auto">
           {SUGGESTIONS.map((s) => {
             const unavailable = Boolean(s.desktopOnly && !desktop);
             return (
@@ -31,7 +31,7 @@ function WelcomeScreen() {
               key={s.tab}
               disabled={unavailable}
               onClick={() => !unavailable && setActiveTab(s.tab)}
-              className="flex flex-col items-start gap-1 px-4 py-3 rounded-xl border border-border/60 bg-surface hover:bg-surface2 hover:border-accent/40 transition-colors text-left disabled:cursor-not-allowed disabled:opacity-55"
+              className="flex flex-col items-start gap-1 px-4 py-3 rounded-xl border min-[440px]:last:odd:col-span-2 border-border/60 bg-surface hover:bg-surface2 hover:border-accent/40 transition-colors text-left disabled:cursor-not-allowed disabled:opacity-55"
             >
               <span className="text-text text-sm font-medium">{s.label}</span>
               <span className="text-faint text-xs">{unavailable ? "Available in Memex Desktop" : s.description}</span>

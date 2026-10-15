@@ -43,6 +43,8 @@ export interface EngineModel {
   engineId: string;
   engineKind: EngineKind;
   engineLabel: string;
+  /** The engine's address, as the routing table holds it. */
+  baseUrl: string;
   /** The name the engine accepts on the wire, which is also what the user sees:
    * an Ollama tag (`qwen3:14b`) or a llama.cpp `--alias` (`qwen3-coder:30b`). */
   model: string;
@@ -220,6 +222,8 @@ function row(engine: EngineDescriptor, model: string, sizeBytes?: number): Engin
     engineId: engine.id,
     engineKind: engine.kind,
     engineLabel: engine.label ?? engine.id,
+    // Where the engine runs, so the picker can say which machine holds the model.
+    baseUrl: engine.baseUrl,
     model,
     ...(sizeBytes === undefined ? {} : { sizeBytes }),
   };

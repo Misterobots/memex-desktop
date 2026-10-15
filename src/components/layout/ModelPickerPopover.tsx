@@ -4,6 +4,8 @@ import { desktop, type CapabilityReport, type EngineModel, type RuntimeProfile, 
 import { getAgentRuntime } from "../../lib/runtime-urls";
 import { useStore } from "../../lib/store";
 import { getMyPermissions } from "../../lib/user-permissions";
+import { compareLocations, hostLabel, modelLocation } from "../../lib/model-location";
+import { AddModel } from "../settings/AddModel";
 // Shared with the main process rather than mirrored: the picker must not hold its
 // own idea of how a slot resolves. See the header of electron/routing-config.ts.
 import { resolveRoute, DEFAULT_SLOT, type ResolvedRoute } from "../../../electron/routing-config";
@@ -17,13 +19,6 @@ import { capabilityCacheKey, evaluateFeature, FEATURE_REQUIREMENTS, isUnverifiab
 function shortName(model: string): string {
   // "qwen3-coder:30b" → "qwen3-coder 30b"
   return model.replace(":", " ");
-}
-
-function hostLabel(host?: string): string {
-  if (!host) return "";
-  if (host.includes("103")) return "Turing";
-  if (host.includes("101") || host.includes("127.0.0.1") || host.includes("localhost")) return "Lovelace";
-  return host.replace(/^https?:\/\//, "").split(":")[0];
 }
 
 function matchesModel(a: string, b: string): boolean {
@@ -46,6 +41,8 @@ type CatalogModel = {
    * hold the same tag, so the name alone does not identify the entry. */
   engineId?: string;
   engineLabel?: string;
+  /** The engine's address — which machine holds this model. */
+  baseUrl?: string;
   /** D7 — the provider this row is reached through, when it is not a local lane at
    * all. Carried separately from `engineLabel` because a gateway row has no lane to
    * preload, no VRAM, and no `/api/show` to answer a capability question. */
@@ -352,6 +349,7 @@ export function ModelPickerPopover() {
           id: row.model,
           engineId: row.engineId,
           engineLabel: row.engineLabel,
+          baseUrl: row.baseUrl,
         }));
         // D7 — what the runtime offers through a connected provider key. Asked for
         // alongside the lanes, not instead of them: a gateway row has no engine to
@@ -534,8 +532,12 @@ export function ModelPickerPopover() {
   }, [open]);
 
   const filtered = models.filter((m) =>
-    !query || `${m.label ?? ""} ${m.id} ${m.engineLabel ?? ""} ${m.gateway ?? ""}`.toLowerCase().includes(query.toLowerCase())
+    !query || `${m.label ?? ""} ${m.id} ${m.engineLabel ?? ""} ${m.gateway ?? ""} ${modelLocation(m).label}`.toLowerCase().includes(query.toLowerCase())
   );
+  // Grouped by where the model lives. Array.sort is stable, so the engines' own order
+  // survives inside each group.
+  const ordered = [...filtered].sort((a, b) => compareLocations(modelLocation(a), modelLocation(b)));
+  const [addOpen, setAddOpen] = useState(false);
 
   const chooseModel = async (model: string, engineId?: string, gateway?: string) => {
     setSelectedModel(model);
@@ -890,7 +892,9 @@ export function ModelPickerPopover() {
                   : "No models available"}
               </p>
             )}
-            {filtered.map((m) => {
+            {ordered.map((m, index) => {
+              const location = modelLocation(m);
+              const showHeader = index === 0 || modelLocation(ordered[index - 1]).key !== location.key;
               const isLoaded = loadedModels.some((lm) => matchesModel(lm.name, m.id));
               // The picker writes `routing.default` — the slot every feature falls back
               // to — so the claim it can check a row against is `chat`'s. Rows with no
@@ -908,13 +912,22 @@ export function ModelPickerPopover() {
                 : "";
               const contradicted = verdict?.disagreement ?? "";
               return (
+                <div key={`${m.engineId ?? ""}:${m.gateway ?? ""}:${m.id}`}>
+                {showHeader && (
+                  <div
+                    data-location={location.key}
+                    className="px-3 pt-2 pb-1 flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wide text-muted bg-surface/40 border-y border-border/30"
+                  >
+                    <span aria-hidden>{location.kind === "local" ? "▣" : location.kind === "remote" ? "⇄" : "☁"}</span>
+                    <span className="truncate">{location.label}</span>
+                  </div>
+                )}
                 <button
-                  key={`${m.engineId ?? ""}:${m.gateway ?? ""}:${m.id}`}
                   disabled={m.available === false}
                   onClick={() => { void chooseModel(m.id, m.engineId, m.gateway); }}
                   title={m.gateway
                     ? `${m.id} — served by your ${m.gateway} key, not by an engine lane`
-                    : m.engineLabel ? `${m.id} — on ${m.engineLabel}` : m.id}
+                    : m.engineLabel ? `${m.id} — on ${m.engineLabel}${m.baseUrl ? ` (${m.baseUrl})` : ""}` : m.id}
                   className={`w-full text-left flex items-center justify-between gap-2 px-3 py-2 transition-colors disabled:opacity-45 disabled:cursor-not-allowed
                     ${m.id === selectedModel ? "bg-accent/10 text-text" : "text-text/80 hover:bg-surface2/60"}`}
                 >
@@ -992,8 +1005,22 @@ export function ModelPickerPopover() {
                     )}
                   </div>
                 </button>
+                </div>
               );
             })}
+          </div>
+
+          <div className="border-t border-border/40 p-2">
+            <button
+              onClick={() => setAddOpen((o) => !o)}
+              aria-expanded={addOpen}
+              className="w-full text-left px-1 py-1 text-xs text-accent hover:text-accent/80"
+            >{addOpen ? "− Add / import model" : "+ Add / import model"}</button>
+            {addOpen && (
+              <div className="pt-2 px-1">
+                <AddModel compact onDone={() => { void load(); }} />
+              </div>
+            )}
           </div>
 
         </div>

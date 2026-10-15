@@ -164,4 +164,20 @@ describe("FileTree", () => {
       );
     });
   });
+
+  it("keeps opening a workspace file separate from attaching it as text context", async () => {
+    vi.mocked(ipc.readDir).mockResolvedValueOnce([
+      { name: "brief.md", path: "/workspace/brief.md", isDir: false },
+    ]);
+    const open = vi.fn();
+    const attach = vi.fn();
+    render(<FileTree root="/workspace" onFileClick={open} onAttachFile={attach} />);
+    await waitFor(() => expect(screen.getByText("brief.md")).toBeDefined());
+
+    fireEvent.click(screen.getByTitle("Attach as text context"));
+    expect(attach).toHaveBeenCalledWith("/workspace/brief.md");
+    expect(open).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText("brief.md"));
+    expect(open).toHaveBeenCalledWith("/workspace/brief.md");
+  });
 });

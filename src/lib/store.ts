@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
+import { archiveRemoteSession, pushSession } from "./conv-sync";
 import type {
   ChatMessage, Session, ConnectionStatus, MemexMode, MessageEvent, AppTab, TokenUsage,
   ExperienceId, ChatDisplayMode, AppShellMode, WorkspaceRunPreferences,
@@ -93,6 +94,8 @@ interface AppState {
   setMessageUsage: (sessionId: string, msgId: string, usage: TokenUsage) => void;
   replaceMessages: (sessionId: string, messages: ChatMessage[]) => void;
   setSessionDisplayMode: (sessionId: string, displayMode: ChatDisplayMode) => void;
+  setSessionPinned: (sessionId: string, pinned: boolean) => void;
+  renameSession: (sessionId: string, title: string) => void;
 
   // Actions — UI
   setActiveTab: (tab: AppTab) => void;
@@ -221,7 +224,12 @@ export const useStore = create<AppState>()(
         };
       }),
 
-      deleteSession: (id) =>
+      deleteSession: (id) => {
+        // Archive lives here rather than at each call site: the sidebar's two
+        // Archive buttons removed the session locally and never told the backend,
+        // so the next startup pull re-added it. A rule held at three call sites
+        // had already been broken at two.
+        void archiveRemoteSession(id);
         set((s) => {
           const sessions = s.sessions.filter((x) => x.id !== id);
           const activeSessionIds = { ...s.activeSessionIds };
@@ -229,7 +237,8 @@ export const useStore = create<AppState>()(
             if (activeId === id) delete activeSessionIds[scope];
           }
           return { sessions, activeSessionIds };
-        }),
+        });
+      },
 
       addMessage: (sessionId, msg) =>
         set((s) => ({
@@ -319,6 +328,28 @@ export const useStore = create<AppState>()(
       setSessionDisplayMode: (sessionId, displayMode) => set((s) => ({
         sessions: s.sessions.map((sess) => sess.id === sessionId ? { ...sess, displayMode, updatedAt: Date.now() } : sess),
       })),
+
+      setSessionPinned: (sessionId, pinned) => {
+        let changed: Session | undefined;
+        set((s) => ({ sessions: s.sessions.map((session) => {
+          if (session.id !== sessionId) return session;
+          changed = { ...session, pinned, updatedAt: Date.now() };
+          return changed;
+        }) }));
+        if (changed) pushSession(changed);
+      },
+
+      renameSession: (sessionId, title) => {
+        const normalized = title.trim().slice(0, 120);
+        if (!normalized) return;
+        let changed: Session | undefined;
+        set((s) => ({ sessions: s.sessions.map((session) => {
+          if (session.id !== sessionId || session.title === normalized) return session;
+          changed = { ...session, title: normalized, updatedAt: Date.now() };
+          return changed;
+        }) }));
+        if (changed) pushSession(changed);
+      },
 
       setActiveTab: (activeTab) => set((state) => ({
         // Preserve old deep links/commands to Sites, but keep them inside the

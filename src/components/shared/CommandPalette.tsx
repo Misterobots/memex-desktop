@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from "react";
 import { useStore } from "../../lib/store";
+import { toggleSidebarForLayout } from "../../lib/sidebar";
 
 interface Command {
   id: string;
@@ -13,7 +14,7 @@ export function CommandPalette() {
   const [activeIndex, setActiveIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
   const returnFocusRef = useRef<HTMLElement | null>(null);
-  const { setCommandPalette, setActiveTab, createSession, toggleSidebar } = useStore();
+  const { setCommandPalette, setActiveTab, createSession } = useStore();
 
   useEffect(() => {
     returnFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -32,9 +33,15 @@ export function CommandPalette() {
     { id: "open-design", label: "Open Design", action: () => { setActiveTab("design"); close(); } },
     { id: "open-art", label: "Open Art & Print", action: () => { setActiveTab("art"); close(); } },
     { id: "open-routines", label: "Open Routines", action: () => { setActiveTab("goals"); close(); } },
-    { id: "open-loadout", label: "Open Loadout", action: () => { setActiveTab("loadout"); close(); } },
+    { id: "open-loadout", label: "Open Agents", action: () => { setActiveTab("loadout"); close(); } },
+    { id: "open-memory", label: "Open Memory", action: () => { setActiveTab("memory"); close(); } },
+    { id: "open-sites", label: "Open Sites", action: () => { setActiveTab("sites"); close(); } },
+    { id: "open-schedules", label: "Open Scheduled work", action: () => { setActiveTab("schedules"); close(); } },
+    { id: "open-skills", label: "Open Skills & plugins", action: () => { setActiveTab("skills"); close(); } },
+    { id: "open-pulls", label: "Open Pull requests", action: () => { setActiveTab("pulls"); close(); } },
+    { id: "open-settings", label: "Open Settings", action: () => { setActiveTab("settings"); close(); } },
     { id: "new-session", label: "New Chat thread", action: () => { createSession("chat"); setActiveTab("chat"); close(); } },
-    { id: "toggle-sidebar", label: "Toggle sidebar",  action: () => { toggleSidebar(); close(); } },
+    { id: "toggle-sidebar", label: "Toggle sidebar",  action: () => { toggleSidebarForLayout(); close(); } },
   ];
 
   const filtered = query

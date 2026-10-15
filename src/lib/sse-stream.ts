@@ -1,6 +1,7 @@
 import { getAgentRuntime } from "./runtime-urls";
 import { desktop }         from "./desktop";
 import type { EventType, MemexMode, TokenUsage, ClarificationCard, RunEventType } from "../types/memex";
+import type { AttachmentPayload } from "./composer-attachments";
 
 export interface SSEEvent {
   type: EventType;
@@ -47,6 +48,8 @@ export interface StreamOptions {
   gauntletBar?: string;
   /** Desktop-owned continuation contract; the runtime may use it but does not own it. */
   gauntletHandoff?: { id: string; role: string; phase: string; goal: string; qualityBar: string; effort: Record<string, string>; clarifications?: string[] };
+  /** Explicit re-entry into a completed Collective perspective matrix. */
+  collectiveDebate?: { parentCoordinationId: string; focus?: string };
   /** Ollama model id to route to (e.g. "qwen3-coder:30b"). A turn with none
    * resolved is refused by `streamChat`, never sent with a placeholder (plan D3c). */
   model?: string;
@@ -59,6 +62,8 @@ export interface StreamOptions {
   skill?: string;
   /** Enable owner-scoped MemPalace recall and background extraction. */
   memoryEnabled?: boolean;
+  /** Bounded text context selected in the desktop composer. */
+  attachments?: AttachmentPayload[];
   sessionId?: string;
   /** Workspace identity sent with dev approval decisions. */
   workspaceKey?: string;
@@ -83,7 +88,7 @@ export function normalizeSSEDelta(delta: Record<string, unknown>): SSEEvent | nu
   const rawType = typeof delta.type === "string" ? delta.type : "message";
   const typeMap: Record<string, EventType> = {
     design_artifact: "artifact", media_attachment: "artifact", artifact: "artifact",
-    content: "message", error: "log", tool_start: "tool_call_start",
+    content: "message", error: "log", tool_start: "tool_call_start", tool_call: "tool_call_start",
     tool_approval_needed: "status", tool_result: "tool_call_result",
     file_change: "agent_event", todo: "status", approval_requested: "status",
     approval_granted: "status", approval_denied: "status", continuation: "status",
@@ -217,6 +222,12 @@ For file operations and shell commands, use paths relative to "/workspace" or st
     ...(opts.style ? { style: opts.style } : {}),
     ...(opts.gauntletBar ? { gauntlet_bar: opts.gauntletBar } : {}),
     ...(opts.gauntletHandoff ? { gauntlet_handoff: opts.gauntletHandoff } : {}),
+    ...(opts.collectiveDebate ? {
+      debate_mode: true,
+      parent_coordination_id: opts.collectiveDebate.parentCoordinationId,
+      ...(opts.collectiveDebate.focus ? { debate_focus: opts.collectiveDebate.focus } : {}),
+    } : {}),
+    ...(opts.attachments?.length ? { attachments: opts.attachments } : {}),
     ...opts.modeFlags,
   });
 

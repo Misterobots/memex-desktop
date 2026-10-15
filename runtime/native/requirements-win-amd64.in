@@ -1,0 +1,21 @@
+# Release-input inventory for the Windows x64 native harness payload.
+# The release process must turn this into requirements-win-amd64.lock with
+# hashes for every resolved wheel; the desktop provisioner refuses a payload
+# until manifest.json is complete and those hashes are present.
+fastapi==0.142.4
+uvicorn==0.54.0
+pydantic==2.13.5
+requests==2.34.2
+httpx==0.28.1
+prometheus_client==0.26.0
+PyJWT==2.15.1
+nvidia-ml-py==13.615.71
+phidata==2.7.10
+ollama==0.6.3
+mempalace==3.10.0
+chromadb==1.5.9
+onnxruntime==1.30.0
+tokenizers==0.23.2
+huggingface_hub==1.33.0
+numpy==2.4.6
+networkx==3.6.1

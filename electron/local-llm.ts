@@ -1,12 +1,21 @@
 import { totalmem } from "os";
 import { execFile } from "child_process";
 import { promisify } from "util";
+import { MEMPALACE_PORT, loopbackCandidates, probeFirst } from "./service-probe";
 import { discoverEngines, type DiscoveryDeps, type EngineDiscovery } from "./engine-discovery";
 
 const execFileAsync = promisify(execFile);
 
 export interface LocalServiceStatus { url: string; reachable: boolean; }
-export interface LocalGpu { name: string; vramGb: number; }
+export interface LocalGpu {
+  name: string;
+  vramGb: number;
+  /** Stable identity for saved targeting. Ordinal indexes are display-only. */
+  id?: string;
+  index?: number;
+  /** False/absent means the inventory source cannot safely target this device. */
+  selectionSupported?: boolean;
+}
 export interface LocalModelRecommendation { model: string; label: string; reason: string; }
 export interface LocalLlmInspection {
   systemRamGb: number;
@@ -15,6 +24,8 @@ export interface LocalLlmInspection {
   openWebUi: LocalServiceStatus;
   comfyUi: LocalServiceStatus;
   harness: LocalServiceStatus;
+  /** Memory service found on this machine, if any. Absent when nothing answered. */
+  mempalace?: LocalServiceStatus;
   recommendations: LocalModelRecommendation[];
   /** Installed / running / address / evidence per engine kind (engine-discovery.ts).
    * Additive to the status lines above: the wizard reads this for its engine panel and
@@ -74,16 +85,44 @@ const WMI_ADAPTER_RAM_SATURATED = 4_294_967_295;
 
 export type GpuRunner = (command: string, args: string[]) => Promise<string>;
 
-/** `nvidia-smi --query-gpu=name,memory.total --format=csv,noheader,nounits` → "NVIDIA GeForce RTX 5060 Ti, 16311" */
+function parseCsvRow(line: string): string[] {
+  const fields: string[] = [];
+  let field = "";
+  let quoted = false;
+  for (let i = 0; i < line.length; i += 1) {
+    const char = line[i];
+    if (char === '"') {
+      if (quoted && line[i + 1] === '"') { field += '"'; i += 1; }
+      else quoted = !quoted;
+    } else if (char === "," && !quoted) {
+      fields.push(field.trim());
+      field = "";
+    } else field += char;
+  }
+  fields.push(field.trim());
+  return fields;
+}
+
+/** `nvidia-smi --query-gpu=index,uuid,name,memory.total --format=csv,noheader,nounits`. */
 export function parseNvidiaSmiCsv(stdout: string): LocalGpu[] {
   const gpus: LocalGpu[] = [];
   for (const line of stdout.split(/\r?\n/)) {
-    const comma = line.lastIndexOf(",");
-    if (comma < 0) continue;
-    const name = line.slice(0, comma).trim();
-    const mib = Number(line.slice(comma + 1).replace(/[^0-9.]/g, ""));
+    if (!line.trim()) continue;
+    const fields = parseCsvRow(line);
+    // Retain parsing of the former two-column shape for older fixtures/probe output;
+    // without an index and UUID it is informative only, never targetable.
+    const legacy = fields.length === 2;
+    const index = legacy ? undefined : Number(fields[0]);
+    const uuid = legacy ? "" : fields[1];
+    const name = legacy ? fields[0] : fields[2];
+    const mib = Number((legacy ? fields[1] : fields[3])?.replace(/[^0-9.]/g, ""));
     if (!name || !Number.isFinite(mib) || mib <= 0) continue;
-    gpus.push({ name, vramGb: Math.round((mib / 1024) * 10) / 10 });
+    gpus.push({
+      name,
+      vramGb: Math.round((mib / 1024) * 10) / 10,
+      ...(Number.isInteger(index) && index! >= 0 ? { index } : {}),
+      ...(uuid && uuid !== "N/A" ? { id: `nvidia:${uuid}`, selectionSupported: true } : {}),
+    });
   }
   return gpus;
 }
@@ -119,7 +158,7 @@ export function parseSystemProfilerGpus(stdout: string): LocalGpu[] {
   });
 }
 
-const NVIDIA_SMI_ARGS = ["--query-gpu=name,memory.total", "--format=csv,noheader,nounits"];
+const NVIDIA_SMI_ARGS = ["--query-gpu=index,uuid,name,memory.total", "--format=csv,noheader,nounits"];
 const WMI_COMMAND = "Get-CimInstance Win32_VideoController | Select-Object Name,AdapterRAM | ConvertTo-Json -Compress";
 
 /** Ordered probes for a platform. A tool that reports real memory outranks one that can only report a saturated ceiling. */
@@ -160,11 +199,12 @@ export async function inspectLocalLlm(
   deps: DiscoveryDeps,
   configured: { ollama?: string[]; llamaCpp?: string[] } = {},
 ): Promise<LocalLlmInspection> {
-  const [gpus, engines, openWebUiReachable, comfyUiReachable, harnessReachable] = await Promise.all([
+  const [gpus, engines, openWebUiReachable, comfyUiReachable, harnessReachable, memoryUrl] = await Promise.all([
     detectGpus(),
     discoverEngines({ ollama: { configuredUrls: configured.ollama }, llamaCpp: { configuredUrls: configured.llamaCpp } }, deps),
     reachable(LOCAL_SERVICE_DEFAULTS.openWebUi, "/api/config"),
     reachable(LOCAL_SERVICE_DEFAULTS.comfyUi, "/system_stats"), reachable(LOCAL_SERVICE_DEFAULTS.harness, "/api/v1/health/nodes"),
+    probeFirst({ candidates: loopbackCandidates(MEMPALACE_PORT), path: "/health", fetchFn: (url, init) => fetch(url, init), timeoutMs: 1_500 }),
   ]);
   const ollama = engines.find((engine) => engine.kind === "ollama");
   const systemRamGb = Math.round(totalmem() / 1024 ** 3);
@@ -176,6 +216,7 @@ export async function inspectLocalLlm(
     openWebUi: { url: LOCAL_SERVICE_DEFAULTS.openWebUi, reachable: openWebUiReachable },
     comfyUi: { url: LOCAL_SERVICE_DEFAULTS.comfyUi, reachable: comfyUiReachable },
     harness: { url: LOCAL_SERVICE_DEFAULTS.harness, reachable: harnessReachable },
+    ...(memoryUrl ? { mempalace: { url: memoryUrl, reachable: true } } : {}),
     recommendations: recommendLocalModels(gpus, systemRamGb),
   };
 }

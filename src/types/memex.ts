@@ -21,6 +21,8 @@ export interface Task {
   workers_total:     number;
   workers_completed: number;
   workers_failed:    number;
+  /** Original user prompt, when retained by the task board for precise recovery. */
+  prompt?:           string;
   scope?:            string;
   approval_state:    ApprovalState;
   preview_url?:      string;
@@ -147,6 +149,8 @@ export interface ChatMessage {
   id: string;
   role: "user" | "assistant";
   content: string;
+  /** Safe attachment metadata shown with a sent user message; no paths or file contents. */
+  attachments?: Array<{ name: string; mimeType: string; size: number }>;
   events: MessageEvent[];
   timestamp: number;
   mode: MemexMode;
