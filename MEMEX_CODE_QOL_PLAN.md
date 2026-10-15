@@ -704,3 +704,28 @@ Known gaps and cautions:
 - Identity is a trusted header, not authentication; admin rights come only from the Authentik group assertion.
 
 Next action: install 0.1.138 in an isolated profile, verify the bundle version, then walk X01 and X02 on the real app: new-profile setup (answer No, then Yes to Code), Chat and Code menus, Studio kinds, Open Design with and without a running instance, the project card and Review on a real repository, and an identity change against a backend with a restricted user.
+
+### X02 installed check, first run of 0.1.138 (2026-10-15)
+
+**Install.** With the user's agreement, and after the user closed the running 0.1.134 app, `release/Memex Desktop Setup 0.1.138.exe` was run silently (`/S`, exit code 0) over the per-user install at `C:\Users\panca\AppData\Local\Programs\Memex Desktop`. Verified: `Memex Desktop.exe` product version `0.1.138.0`, SHA-256 `D7D24674EA23BC5366F42DA484AD0CAD4872627BE229A452405C5FF89E7DDA90`; `resources/app.asar` SHA-256 `EB0488A12EDA7BC3C91B20E10D5D6A1939DEEF83212159E33B14CB5A53B307B5`, byte-identical to the asar produced by the build (`release/win-unpacked`); its `package.json` is `memex-desktop 0.1.138`; `resources/harness/agents` present. This supersedes the "0.1.138 identity unverified" caveat in the M0 checkpoint for the installer's contents.
+
+**Method and limits.** The installed app was launched with `MEMEX_USER_DATA_DIR` set to a throwaway profile, so the user's normal profile, config and stores were not read or written. It is **not** isolated from the backend: the app still reached the user's configured runtime and showed the user's existing synced conversations (for example a Prototype thread dated Oct 13), so nothing was created in the app beyond switching views. The setup wizard was completed by the user, who chose "Chat and Code". Inspection used the app's DevTools port (read-mostly: switching tabs, opening the palette, toggling the Code switch and restoring it).
+
+| Check | Result on 0.1.138 (installed) |
+| --- | --- |
+| Persisted state after setup | store version 12, `codeEnabled` true, `shellMode` code |
+| Wizard | 7 steps; the Code question appears; routing for the throwaway profile written as a single pinned model |
+| Code menu | Chat/Code toggle; project card ("No project open"); Agents, Studio, Review, Routines, Skills, Memory; Pinned; Projects. Matches the design. |
+| Chat menu | New chat, Studio, Routines, Memory; Pinned; Recents. Code items absent. |
+| Studio | tabs Create / Open Design / 3D & CAD / Print; kinds Prototype, Site, Deck, Image, 3D concept; the Prototype history lists the user's existing design thread |
+| Open Design | with an Open Design instance answering on `127.0.0.1:7456`, the tab embedded its real UI in the native pane (second web contents at that address). The "not running" state was not seen. |
+| Agents | tabs Builds / Model Arena; the arena shows its empty task list |
+| Review | no project open: "Open a project to review its changes." Pull requests tab present. |
+| Routines | Threads / Schedules |
+| Command palette | Code on: Chat, Code, Studio, Routines, Agents, Memory, Scheduled work, Skills & plugins, Review, Settings, New Chat thread, Toggle sidebar. Code off: the Code items are absent. |
+| Settings | Identity first (shows the name entered in setup), Memex Code switch, no administrator section for this user |
+| Code switch off | `codeEnabled` false, shell chat, sidebar reduced to Chat's menu with a plain "Memex" heading and no Chat/Code toggle; switched back on and restored |
+
+**Not performed:** the "No" answer to the Code question on a fresh profile (the user chose "Yes"); the project card and Review on a real repository (no project was opened); the AI review with a real model; Studio generation of any kind; the Open Design "not running" state and address editing; 3D & CAD and Print panels; an identity change and a restricted user against a real backend; Decomp (X01) end to end; the display matrix. A cosmetic duplicate was noticed: Chat mode shows "New chat" both in the menu and as the Recents button.
+
+Next action: on the same install, open a real project folder and check the project card and Review (Changes and an AI review with the selected model), then run the X01 Decomp pane.
