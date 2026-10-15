@@ -6,6 +6,7 @@ import { CodeUtilityMenu } from "../dev/CodeUtilityMenu";
 import { CreateProjectModal } from "./CreateProjectModal";
 import type { AppTab, ExperienceId } from "../../types/memex";
 import { NARROW_PX, SIDEBAR_OVERLAY_EVENT } from "../../lib/sidebar";
+import { studioKind, studioKindForExperience } from "../../lib/studio";
 
 function basename(path: string) {
   return path.split(/[\\/]/).filter(Boolean).pop() || path;
@@ -21,20 +22,19 @@ const svg = (children: JSX.Element) => (
  */
 type NavItem = { tab: AppTab; label: string; icon: JSX.Element; modes: Array<"chat" | "code"> };
 const WORKSPACE_NAV: NavItem[] = [
-  { tab: "design", modes: ["chat", "code"], label: "Design", icon: svg(<><rect x="2" y="2.5" width="12" height="11" rx="1.5" /><path d="M5 6h6M5 8.5h4M5 11h2" /></>) },
-  { tab: "art", modes: ["chat"], label: "Art & Print", icon: svg(<><rect x="2" y="2.5" width="12" height="11" rx="1.5" /><circle cx="5.5" cy="6" r="1.2" /><path d="M2.5 12l3.5-3.5 2.5 2.5 2-2 3 3" /></>) },
+  { tab: "studio", modes: ["chat", "code"], label: "Studio", icon: svg(<><rect x="2" y="2.5" width="12" height="11" rx="1.5" /><path d="M5 6h6M5 8.5h4M5 11h2" /><path d="M12.5 1.5v3M11 3h3" /></>) },
   { tab: "goals", modes: ["chat", "code"], label: "Routines", icon: svg(<><circle cx="8" cy="8" r="6" /><circle cx="8" cy="8" r="3" /><circle cx="8" cy="8" r="0.5" fill="currentColor" /></>) },
   // The deck of saved agent builds. The route id stays "loadout": that is the grid's
   // established tab, and renaming it would touch persisted state and every caller.
   { tab: "loadout", modes: ["code"], label: "Agents", icon: svg(<><circle cx="8" cy="5" r="2.5" /><path d="M3 14c.4-3 2-4.5 5-4.5s4.6 1.5 5 4.5" /></>) },
   { tab: "skills", modes: ["code"], label: "Skills", icon: svg(<><path d="M3 2.5h7.5a2 2 0 012 2V13l-3-1.5L6.5 13V4.5a2 2 0 00-2-2z" /><path d="M10 6h3M11.5 4.5v3" /></>) },
-  { tab: "memory", modes: ["chat"], label: "Memory", icon: svg(<><ellipse cx="8" cy="4" rx="5.5" ry="2" /><path d="M2.5 4v8c0 1.1 2.46 2 5.5 2s5.5-.9 5.5-2V4" /><path d="M2.5 8c0 1.1 2.46 2 5.5 2s5.5-.9 5.5-2" /></>) },
+  { tab: "memory", modes: ["chat", "code"], label: "Memory", icon: svg(<><ellipse cx="8" cy="4" rx="5.5" ry="2" /><path d="M2.5 4v8c0 1.1 2.46 2 5.5 2s5.5-.9 5.5-2V4" /><path d="M2.5 8c0 1.1 2.46 2 5.5 2s5.5-.9 5.5-2" /></>) },
 ];
 
 /** Where a session lives, so a pinned entry opens the thing it names. */
 const TAB_FOR_EXPERIENCE: Record<ExperienceId, AppTab> = {
   chat: "chat", code: "dev", research: "chat", goals: "goals",
-  product_design: "design", sites: "sites", design: "art",
+  product_design: "studio", sites: "studio", design: "studio",
 };
 
 export interface UserProject {
@@ -44,7 +44,7 @@ export interface UserProject {
 }
 
 export function UnifiedSidebar() {
-  const { sidebarOpen, codeEnabled: codeOn, featureFlags, shellMode, setShellMode, cwd, setCwd, activeTab, setActiveTab, createSession, sessions, activeSession, setActiveSession, deleteSession } = useStore();
+  const { sidebarOpen, codeEnabled: codeOn, featureFlags, shellMode, studioKind: studioKindId, setStudioKind, setShellMode, cwd, setCwd, activeTab, setActiveTab, createSession, sessions, activeSession, setActiveSession, deleteSession } = useStore();
   // Recents is how a user gets back to a conversation, so it starts open and
   // remembers the choice instead of hiding history behind a footer toggle.
   const [recentsOpen, setRecentsOpen] = useState(() => {
@@ -207,7 +207,7 @@ export function UnifiedSidebar() {
   // Chat and Code are separate shells: each shows only its own sessions and tools. Design
   // and Routines are shared, so there the saved shell decides. With Code off there is only Chat.
   const codeEnabled = codeAvailable({ codeEnabled: codeOn, featureFlags });
-  const inCode = codeEnabled && (isCodeTab(activeTab) || (shellMode === "code" && (activeTab === "design" || activeTab === "goals" || activeTab === "schedules")));
+  const inCode = codeEnabled && (isCodeTab(activeTab) || (shellMode === "code" && (activeTab === "studio" || activeTab === "goals" || activeTab === "schedules")));
   const pinnedSessions = sessions.filter(s => s.pinned && (s.experience === "code") === inCode);
   const navItems = WORKSPACE_NAV.filter((item) => item.modes.includes(inCode ? "code" : "chat") && tabAllowed({ codeEnabled: codeOn, featureFlags }, item.tab));
   // Run a navigation, then get out of the way when the sidebar is an overlay.
@@ -215,6 +215,8 @@ export function UnifiedSidebar() {
   const openSession = (s: (typeof sessions)[number]) => {
     setCwd(s.experience === "code" ? (s.workspaceKey ?? null) : null);
     setActiveSession(s.id);
+    const kind = studioKindForExperience(s.experience);
+    if (kind) setStudioKind(kind);
     setActiveTab(TAB_FOR_EXPERIENCE[s.experience] ?? "chat");
   };
   const togglePin = (id: string) => {
@@ -510,11 +512,11 @@ export function UnifiedSidebar() {
         const EXPERIENCE_MAP: Partial<Record<string, SessionExp>> = {
           chat:     { experience: "chat",           label: "Recents",       newLabel: "New chat" },
           goals:    { experience: "goals",          label: "Routines",      newLabel: "New routine" },
-          art:      { experience: "design",         label: "Art sessions",  newLabel: "New session" },
-          design:   { experience: "product_design", label: "Design threads",newLabel: "New design" },
-          sites:    { experience: "sites",          label: "Site threads",  newLabel: "New site" },
         };
-        const exp = EXPERIENCE_MAP[activeTab];
+        const studio = studioKind(studioKindId);
+        const exp: SessionExp | undefined = activeTab === "studio"
+          ? { experience: studio.experience, label: `${studio.label} threads`, newLabel: `New ${studio.label.toLowerCase()}` }
+          : EXPERIENCE_MAP[activeTab];
         const sectionLabel = exp?.label ?? "Recents";
         return (
           <div className="mt-auto px-2 pb-3">

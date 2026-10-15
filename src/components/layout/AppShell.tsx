@@ -4,8 +4,7 @@ import { StatusBar } from "./StatusBar";
 import { UnifiedSidebar } from "./UnifiedSidebar";
 import { ChatView } from "../views/ChatView";
 import { GoalsView } from "../views/GoalsView";
-import { ArtView } from "../views/ArtView";
-import { DesignView } from "../views/DesignView";
+import { StudioView } from "../views/StudioView";
 import { MemoryView } from "../views/MemoryView";
 import { DevView } from "../views/DevView";
 import { SettingsView }   from "../views/SettingsView";
@@ -14,7 +13,6 @@ import { PullRequestsView } from "../views/PullRequestsView";
 import { SchedulesView } from "../views/SchedulesView";
 import { SkillsView } from "../views/SkillsView";
 import { AgentsView } from "../views/AgentsView";
-import { SitesView } from "../views/SitesView";
 import { DiffReviewModal } from "../shared/DiffReviewModal";
 import { ExportPanel }     from "../shared/ExportPanel";
 import { DiffReviewContext, useDiffReviewStore } from "../../hooks/useDiffReview";
@@ -73,8 +71,7 @@ function AppShellInner() {
           <div className="flex min-h-0 min-w-0 flex-1 [&>*]:min-h-0 [&>*]:min-w-0 [&>*]:flex-1">
             {activeTab === "chat"      && <ChatView />}
             {activeTab === "goals"     && <GoalsView />}
-            {activeTab === "design"    && <DesignView />}
-            {activeTab === "art"       && <ArtView />}
+            {activeTab === "studio"    && <StudioView />}
             {activeTab === "memory"    && <MemoryView />}
             {activeTab === "dev"       && <DevView />}
             {activeTab === "eval"      && <AgentsView initial="arena" />}
@@ -82,7 +79,6 @@ function AppShellInner() {
             {activeTab === "schedules" && <SchedulesView />}
             {activeTab === "skills"    && <SkillsView />}
             {activeTab === "loadout"   && <AgentsView />}
-            {activeTab === "sites"     && <SitesView />}
             {activeTab === "admin"     && <UserPermissionsView />}
             {activeTab === "settings"  && <SettingsView />}
           </div>

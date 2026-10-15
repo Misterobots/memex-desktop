@@ -21,15 +21,15 @@ describe("UnifiedSidebar", () => {
   it("keeps Chat's workspaces out of Code, but shares Design and Routines", () => {
     enableCode();
     const markup = html();
-    for (const hidden of ["New chat", "Research", "Art &amp; Print", "Memory"]) expect(markup).not.toContain(hidden);
-    for (const shown of ["Design", "Routines", "Agents", "Skills"]) expect(markup).toContain(shown);
+    for (const hidden of ["New chat", "Research", "Art &amp; Print"]) expect(markup).not.toContain(hidden);
+    for (const shown of ["Studio", "Routines", "Agents", "Skills", "Memory"]) expect(markup).toContain(shown);
   });
 
   it("hides workspaces the backend has revoked for this user", () => {
-    useStore.setState({ featureFlags: { memory: false, art: false } });
+    useStore.setState({ featureFlags: { memory: false } });
     const markup = html();
-    for (const hidden of ["Memory", "Art &amp; Print"]) expect(markup).not.toContain(hidden);
-    for (const shown of ["Design", "Routines"]) expect(markup).toContain(shown);
+    for (const hidden of ["Memory"]) expect(markup).not.toContain(hidden);
+    for (const shown of ["Studio", "Routines"]) expect(markup).toContain(shown);
   });
 
   it("shows no Code even if the user enabled it, once the backend revokes it", () => {
@@ -54,7 +54,7 @@ describe("UnifiedSidebar", () => {
 
   it("links every Chat-shell workspace, so none is reachable only from the welcome cards", () => {
     const markup = renderToStaticMarkup(<UnifiedSidebar />);
-    for (const label of ["New chat", "Design", "Art &amp; Print", "Routines", "Memory"]) {
+    for (const label of ["New chat", "Studio", "Routines", "Memory"]) {
       expect(markup).toContain(label);
     }
   });

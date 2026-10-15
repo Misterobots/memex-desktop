@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { foldResearchIntoChat, useStore } from "../store";
+import { foldDesignIntoStudio, foldResearchIntoChat, useStore } from "../store";
 
 describe("experience-owned sessions", () => {
   it("applies workspace verbosity before a thread exists and isolates Code projects", () => {
@@ -38,7 +38,6 @@ describe("experience-owned sessions", () => {
       shellMode: "chat",
       codeEnabled: false,
       featureFlags: null,
-      designSurface: "product",
       cwd: "",
       uiScale: 1,
       uiDensity: "comfortable",
@@ -110,7 +109,7 @@ describe("experience-owned sessions", () => {
     useStore.setState({ codeEnabled: true });
     useStore.getState().setActiveTab("design");
     useStore.getState().setShellMode("code");
-    expect(useStore.getState()).toMatchObject({ shellMode: "code", activeTab: "design" });
+    expect(useStore.getState()).toMatchObject({ shellMode: "code", activeTab: "studio", studioKind: "prototype" });
 
     useStore.getState().setActiveTab("research");
     useStore.getState().setShellMode("code");
@@ -122,7 +121,7 @@ describe("experience-owned sessions", () => {
 
     useStore.getState().setActiveTab("sites");
     useStore.getState().setShellMode("code");
-    expect(useStore.getState()).toMatchObject({ shellMode: "code", activeTab: "design", designSurface: "sites" });
+    expect(useStore.getState()).toMatchObject({ shellMode: "code", activeTab: "studio", studioKind: "site" });
   });
 
   it("keeps Code unreachable until it is enabled, from every route", () => {
@@ -145,6 +144,34 @@ describe("experience-owned sessions", () => {
     expect(out.activeSessionIds).toEqual({ chat: "r1" });
   });
 
+  it("the old Design, Sites and Art tabs open Studio on the matching kind, and the kind picks the conversation bucket", () => {
+    useStore.getState().setActiveTab("art");
+    expect(useStore.getState()).toMatchObject({ activeTab: "studio", studioKind: "image" });
+    const id = useStore.getState().createSession();
+    expect(useStore.getState().sessions.find((x) => x.id === id)?.experience).toBe("design");
+    useStore.getState().openStudio("site");
+    expect(useStore.getState()).toMatchObject({ activeTab: "studio", studioKind: "site" });
+    const siteId = useStore.getState().createSession();
+    expect(useStore.getState().sessions.find((x) => x.id === siteId)?.experience).toBe("sites");
+  });
+
+  it("Studio stays reachable while either Design or Art is allowed, and closes when both are revoked", () => {
+    useStore.getState().setFeatureFlags({ design: false });
+    useStore.getState().setActiveTab("studio");
+    expect(useStore.getState().activeTab).toBe("studio");
+    useStore.getState().setFeatureFlags({ design: false, art: false });
+    expect(useStore.getState().activeTab).toBe("chat");
+  });
+
+  it("migrating from 11 turns the old Design, Sites and Art tabs into Studio kinds", () => {
+    expect(foldDesignIntoStudio({ activeTab: "art" })).toMatchObject({ activeTab: "studio", studioKind: "image" });
+    expect(foldDesignIntoStudio({ activeTab: "design", designSurface: "sites" })).toMatchObject({ activeTab: "studio", studioKind: "site" });
+    expect(foldDesignIntoStudio({ activeTab: "sites" })).toMatchObject({ activeTab: "studio", studioKind: "site" });
+    const plain = foldDesignIntoStudio({ activeTab: "chat", designSurface: "product" });
+    expect(plain).toMatchObject({ activeTab: "chat", studioKind: "prototype" });
+    expect("designSurface" in plain).toBe(false);
+  });
+
   it("Research is no longer a place: asking for it lands in Chat", () => {
     useStore.getState().setActiveTab("research");
     expect(useStore.getState().activeTab).toBe("chat");
@@ -152,13 +179,13 @@ describe("experience-owned sessions", () => {
 
   it("a revoked backend feature makes its tab unreachable and moves the user off it", () => {
     useStore.setState({ codeEnabled: true });
-    useStore.getState().setActiveTab("art");
-    useStore.getState().setFeatureFlags({ art: false });
-    expect(useStore.getState().activeTab).toBe("chat");
-    useStore.getState().setActiveTab("art");
+    useStore.getState().setActiveTab("memory");
+    useStore.getState().setFeatureFlags({ memory: false });
     expect(useStore.getState().activeTab).toBe("chat");
     useStore.getState().setActiveTab("memory");
-    expect(useStore.getState().activeTab).toBe("memory");
+    expect(useStore.getState().activeTab).toBe("chat");
+    useStore.getState().setActiveTab("studio");
+    expect(useStore.getState().activeTab).toBe("studio");
   });
 
   it("the backend can switch Code off even when the user turned it on, without erasing their choice", () => {
@@ -174,8 +201,8 @@ describe("experience-owned sessions", () => {
   it("unreadable permissions (null) restrict nothing", () => {
     useStore.setState({ codeEnabled: true });
     useStore.getState().setFeatureFlags(null);
-    useStore.getState().setActiveTab("art");
-    expect(useStore.getState().activeTab).toBe("art");
+    useStore.getState().setActiveTab("memory");
+    expect(useStore.getState().activeTab).toBe("memory");
   });
 
   it("turning Code off leaves a code tab and drops the project", () => {

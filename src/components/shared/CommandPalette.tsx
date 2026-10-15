@@ -30,12 +30,10 @@ export function CommandPalette() {
   const COMMANDS: Command[] = [
     { id: "open-chat", label: "Open Chat", action: () => { setActiveTab("chat"); close(); } },
     { id: "open-code", label: "Open Code", action: () => { setActiveTab("dev"); close(); } },
-    { id: "open-design", label: "Open Design", action: () => { setActiveTab("design"); close(); } },
-    { id: "open-art", label: "Open Art & Print", action: () => { setActiveTab("art"); close(); } },
+    { id: "open-studio", label: "Open Studio", action: () => { setActiveTab("studio"); close(); } },
     { id: "open-routines", label: "Open Routines", action: () => { setActiveTab("goals"); close(); } },
     { id: "open-loadout", label: "Open Agents", action: () => { setActiveTab("loadout"); close(); } },
     { id: "open-memory", label: "Open Memory", action: () => { setActiveTab("memory"); close(); } },
-    { id: "open-sites", label: "Open Sites", action: () => { setActiveTab("sites"); close(); } },
     { id: "open-schedules", label: "Open Scheduled work", action: () => { setActiveTab("schedules"); close(); } },
     { id: "open-skills", label: "Open Skills & plugins", action: () => { setActiveTab("skills"); close(); } },
     { id: "open-pulls", label: "Open Pull requests", action: () => { setActiveTab("pulls"); close(); } },
@@ -46,8 +44,8 @@ export function CommandPalette() {
 
   // Destinations the user has no access to (Code switched off, or revoked by the backend) are not offered.
   const COMMAND_TAB: Record<string, AppTab> = {
-    "open-chat": "chat", "open-code": "dev", "open-design": "design", "open-art": "art",
-    "open-routines": "goals", "open-loadout": "loadout", "open-memory": "memory", "open-sites": "sites",
+    "open-chat": "chat", "open-code": "dev", "open-studio": "studio",
+    "open-routines": "goals", "open-loadout": "loadout", "open-memory": "memory",
     "open-schedules": "schedules", "open-skills": "skills", "open-pulls": "pulls",
   };
   const available = COMMANDS.filter((c) => !COMMAND_TAB[c.id] || tabAllowed({ codeEnabled, featureFlags }, COMMAND_TAB[c.id]));

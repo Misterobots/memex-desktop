@@ -2,14 +2,15 @@ import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { archiveRemoteSession, pushSession } from "./conv-sync";
 import type { FeatureKey } from "./user-permissions";
+import { studioKind, type StudioKind } from "./studio";
 import type {
   ChatMessage, Session, ConnectionStatus, MemexMode, MessageEvent, AppTab, TokenUsage,
   ExperienceId, ChatDisplayMode, AppShellMode, WorkspaceRunPreferences,
 } from "../types/memex";
 
 const SHELL_TABS: Record<AppShellMode, AppTab[]> = {
-  chat: ["chat", "goals", "art", "design", "sites"],
-  code: ["dev", "skills", "goals", "eval", "pulls", "design", "sites"],
+  chat: ["chat", "goals", "studio"],
+  code: ["dev", "skills", "goals", "eval", "pulls", "studio"],
 };
 
 /** Tabs that exist only in Code. While Code is turned off they are unreachable. */
@@ -31,9 +32,21 @@ export const codeAvailable = (s: { codeEnabled: boolean; featureFlags: FeatureFl
 /** Whether a tab is reachable at all: Code must be available, and its feature must not be revoked. */
 export const tabAllowed = (s: { codeEnabled: boolean; featureFlags: FeatureFlags }, tab: AppTab) => {
   if (isCodeTab(tab) && !codeAvailable(s)) return false;
+  // Studio holds both Design and Art, so it stays while either is allowed.
+  if (tab === "studio") return s.featureFlags?.design !== false || s.featureFlags?.art !== false;
   const feature = FEATURE_FOR_TAB[tab];
   return !feature || s.featureFlags?.[feature] !== false;
 };
+
+/** Design, Sites and Art became Studio kinds. */
+export function foldDesignIntoStudio(persisted: any) {
+  const tab = persisted.activeTab;
+  if (tab === "design" || tab === "sites" || tab === "art") persisted.activeTab = "studio";
+  persisted.studioKind = tab === "sites" || (tab === "design" && persisted.designSurface === "sites") ? "site"
+    : tab === "art" ? "image" : "prototype";
+  delete persisted.designSurface;
+  return persisted;
+}
 
 /** Research threads join Chat's history; Research is a composer mode now, not a tab. */
 export function foldResearchIntoChat(persisted: any) {
@@ -48,8 +61,9 @@ export function foldResearchIntoChat(persisted: any) {
   return persisted;
 }
 
-export const experienceForTab =(tab: AppTab): ExperienceId | null => {
+export const experienceForTab = (tab: AppTab, kind: StudioKind = "prototype"): ExperienceId | null => {
   if (tab === "goals") return "goals";
+  if (tab === "studio") return studioKind(kind).experience;
   if (tab === "design") return "product_design";
   if (tab === "sites") return "sites";
   if (tab === "art") return "design";
@@ -93,7 +107,9 @@ interface AppState {
   /** What the backend lets this user do (null until known or if unreadable). Not persisted. */
   featureFlags: FeatureFlags;
   setFeatureFlags: (flags: FeatureFlags) => void;
-  designSurface: "product" | "sites";
+  /** What Studio is currently making. Decides the conversation bucket and backend mode. */
+  studioKind: StudioKind;
+  setStudioKind: (kind: StudioKind) => void;
   mode: MemexMode;
   cwd: string | null;
   sidebarOpen: boolean;
@@ -144,7 +160,8 @@ interface AppState {
   // Actions — UI
   setActiveTab: (tab: AppTab) => void;
   setShellMode: (mode: AppShellMode) => void;
-  setDesignSurface: (surface: "product" | "sites") => void;
+  /** Opens Studio on the given kind. */
+  openStudio: (kind?: StudioKind) => void;
   setMode: (mode: MemexMode) => void;
   setCwd: (cwd: string | null) => void;
   toggleSidebar: () => void;
@@ -200,7 +217,7 @@ export const useStore = create<AppState>()(
       shellMode: "chat",
       codeEnabled: false,
       featureFlags: null,
-      designSurface: "product",
+      studioKind: "prototype",
       mode: "chat",
       cwd: "",
       sidebarOpen: true,
@@ -226,7 +243,7 @@ export const useStore = create<AppState>()(
       profileDefaultModel: "qwen3:14b",
 
       createSession: (requestedExperience, requestedWorkspaceKey) => {
-        const experience = requestedExperience ?? experienceForTab(get().activeTab) ?? "chat";
+        const experience = requestedExperience ?? experienceForTab(get().activeTab, get().studioKind) ?? "chat";
         const workspaceKey = experience === "code" ? ((requestedWorkspaceKey ?? get().cwd) || undefined) : undefined;
         const id = `session-${experience}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
         const now = Date.now();
@@ -400,7 +417,10 @@ export const useStore = create<AppState>()(
       setActiveTab: (requested) => set((state) => {
         // While Code is off, every route into it (palette, file drop, menus) lands in Chat.
         // Research is a mode of the chat composer now, not a place of its own.
-        const wanted = requested === "research" ? "chat" : requested;
+        let wanted: AppTab = requested === "research" ? "chat" : requested;
+        // Design, Sites and Art are one Studio now; the old names open it on the matching kind.
+        const legacyKind: StudioKind | undefined = requested === "design" ? "prototype" : requested === "sites" ? "site" : requested === "art" ? "image" : undefined;
+        if (legacyKind) wanted = tabAllowed(state, requested) ? "studio" : "chat";
         const activeTab = tabAllowed(state, wanted) ? wanted : "chat";
         return {
           // Design and Routines belong to both shells, so they keep whichever is current;
@@ -408,10 +428,8 @@ export const useStore = create<AppState>()(
           shellMode: isCodeTab(activeTab) ? "code" as const
             : ["chat", "research", "art", "memory"].includes(activeTab) ? "chat" as const
             : state.shellMode,
-          // Preserve old deep links/commands to Sites, but keep them inside the
-          // single Design workspace so the focused shell never hides its route.
-          activeTab: activeTab === "sites" ? "design" : activeTab,
-          designSurface: activeTab === "sites" ? "sites" : activeTab === "design" ? "product" : state.designSurface,
+          activeTab,
+          ...(legacyKind && activeTab === "studio" ? { studioKind: legacyKind } : {}),
         };
       }),
       setFeatureFlags: (featureFlags) => set((state) => {
@@ -437,7 +455,10 @@ export const useStore = create<AppState>()(
           ? state.activeTab
           : shellMode === "code" ? "dev" : "chat",
       })),
-      setDesignSurface: (designSurface) => set({ designSurface, activeTab: "design" }),
+      setStudioKind: (studioKind) => set({ studioKind }),
+      openStudio: (kind) => set((state) => tabAllowed(state, "studio")
+        ? { activeTab: "studio" as const, studioKind: kind ?? state.studioKind }
+        : {}),
       setMode:           (mode)              => set({ mode }),
       setCwd:            (cwd)               => set({ cwd }),
       toggleSidebar:     ()                  => set((s) => ({ sidebarOpen: !s.sidebarOpen })),
@@ -479,7 +500,7 @@ export const useStore = create<AppState>()(
 
       activeSession: (requestedExperience, requestedWorkspaceKey) => {
         const state = get();
-        const experience = requestedExperience ?? experienceForTab(state.activeTab);
+        const experience = requestedExperience ?? experienceForTab(state.activeTab, state.studioKind);
         if (!experience) return null;
         const workspaceKey = experience === "code" ? ((requestedWorkspaceKey ?? state.cwd) || undefined) : undefined;
         const activeId = state.activeSessionIds[sessionScopeKey(experience, workspaceKey)];
@@ -490,7 +511,7 @@ export const useStore = create<AppState>()(
     }),
     {
       name: "memex-desktop",
-      version: 11,
+      version: 12,
       // mode is intentionally NOT persisted — it's a per-session intent, and a
       // sticky "swarm" silently turned greetings into build orchestration.
       // Each launch starts in the default "chat" mode.
@@ -503,7 +524,7 @@ export const useStore = create<AppState>()(
         activeTab: s.activeTab,
         shellMode: s.shellMode,
         codeEnabled: s.codeEnabled,
-        designSurface: s.designSurface,
+        studioKind: s.studioKind,
         cwd: s.cwd,
         sidebarOpen: s.sidebarOpen,
         uiScale: s.uiScale,
@@ -560,6 +581,7 @@ export const useStore = create<AppState>()(
           persisted.codeEnabled = usedCode;
         }
         if (persisted && version < 11) foldResearchIntoChat(persisted);
+        if (persisted && version < 12) foldDesignIntoStudio(persisted);
         return persisted;
       },
     }

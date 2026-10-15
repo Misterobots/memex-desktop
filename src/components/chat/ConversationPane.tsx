@@ -7,8 +7,7 @@ import type { AppTab, ChatDisplayMode, ExperienceId, MemexMode } from "../../typ
 const SUGGESTIONS: Array<{ tab: AppTab; label: string; description: string; desktopOnly?: boolean; code?: boolean; mode?: MemexMode }> = [
   { tab: "dev",      label: "Build code",       description: "Open the Code workspace", desktopOnly: true, code: true },
   { tab: "chat", mode: "research", label: "Research a topic", description: "Ask Memex to research it with sources" },
-  { tab: "design",   label: "Design an app", description: "Open the product Design workspace" },
-  { tab: "art",      label: "Create media", description: "Open Art, 3D, and Print" },
+  { tab: "studio",   label: "Make something", description: "Prototypes, sites, decks, images and 3D in Studio" },
   { tab: "goals",    label: "Create a routine", description: "Build a repeatable workflow" },
 ];
 
