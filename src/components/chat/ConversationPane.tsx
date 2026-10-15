@@ -2,18 +2,18 @@ import { useEffect, useRef, useState } from "react";
 import { sessionScopeKey, tabAllowed, useStore } from "../../lib/store";
 import { isDesktop } from "../../lib/desktop";
 import { MessageBubble } from "./MessageBubble";
-import type { AppTab, ChatDisplayMode, ExperienceId } from "../../types/memex";
+import type { AppTab, ChatDisplayMode, ExperienceId, MemexMode } from "../../types/memex";
 
-const SUGGESTIONS: Array<{ tab: AppTab; label: string; description: string; desktopOnly?: boolean; code?: boolean }> = [
+const SUGGESTIONS: Array<{ tab: AppTab; label: string; description: string; desktopOnly?: boolean; code?: boolean; mode?: MemexMode }> = [
   { tab: "dev",      label: "Build code",       description: "Open the Code workspace", desktopOnly: true, code: true },
-  { tab: "research", label: "Research a topic", description: "Start a Research thread" },
+  { tab: "chat", mode: "research", label: "Research a topic", description: "Ask Memex to research it with sources" },
   { tab: "design",   label: "Design an app", description: "Open the product Design workspace" },
   { tab: "art",      label: "Create media", description: "Open Art, 3D, and Print" },
   { tab: "goals",    label: "Create a routine", description: "Build a repeatable workflow" },
 ];
 
 function WelcomeScreen() {
-  const { setActiveTab, codeEnabled, featureFlags } = useStore();
+  const { setActiveTab, setMode, codeEnabled, featureFlags } = useStore();
   const desktop = isDesktop();
   return (
     <div className="flex-1 flex flex-col items-center justify-center px-6 select-none">
@@ -24,13 +24,13 @@ function WelcomeScreen() {
           Powered by the active Memex routing profile
         </p>
         <div className="grid grid-cols-1 min-[440px]:grid-cols-2 gap-2.5 max-w-md mx-auto">
-          {SUGGESTIONS.filter((s) => tabAllowed({ codeEnabled, featureFlags }, s.tab)).map((s) => {
+          {SUGGESTIONS.filter((s) => tabAllowed({ codeEnabled, featureFlags }, s.tab) && !(s.mode === "research" && featureFlags?.research === false)).map((s) => {
             const unavailable = Boolean(s.desktopOnly && !desktop);
             return (
             <button
-              key={s.tab}
+              key={s.label}
               disabled={unavailable}
-              onClick={() => !unavailable && setActiveTab(s.tab)}
+              onClick={() => { if (unavailable) return; if (s.mode) setMode(s.mode); setActiveTab(s.tab); }}
               className="flex flex-col items-start gap-1 px-4 py-3 rounded-xl border min-[440px]:last:odd:col-span-2 border-border/60 bg-surface hover:bg-surface2 hover:border-accent/40 transition-colors text-left disabled:cursor-not-allowed disabled:opacity-55"
             >
               <span className="text-text text-sm font-medium">{s.label}</span>

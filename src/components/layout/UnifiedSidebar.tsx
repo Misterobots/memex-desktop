@@ -21,7 +21,6 @@ const svg = (children: JSX.Element) => (
  */
 type NavItem = { tab: AppTab; label: string; icon: JSX.Element; modes: Array<"chat" | "code"> };
 const WORKSPACE_NAV: NavItem[] = [
-  { tab: "research", modes: ["chat"], label: "Research", icon: svg(<><circle cx="7" cy="7" r="4.5" /><path d="M10.5 10.5L14 14M5 7h4M7 5v4" /></>) },
   { tab: "design", modes: ["chat", "code"], label: "Design", icon: svg(<><rect x="2" y="2.5" width="12" height="11" rx="1.5" /><path d="M5 6h6M5 8.5h4M5 11h2" /></>) },
   { tab: "art", modes: ["chat"], label: "Art & Print", icon: svg(<><rect x="2" y="2.5" width="12" height="11" rx="1.5" /><circle cx="5.5" cy="6" r="1.2" /><path d="M2.5 12l3.5-3.5 2.5 2.5 2-2 3 3" /></>) },
   { tab: "goals", modes: ["chat", "code"], label: "Routines", icon: svg(<><circle cx="8" cy="8" r="6" /><circle cx="8" cy="8" r="3" /><circle cx="8" cy="8" r="0.5" fill="currentColor" /></>) },
@@ -34,7 +33,7 @@ const WORKSPACE_NAV: NavItem[] = [
 
 /** Where a session lives, so a pinned entry opens the thing it names. */
 const TAB_FOR_EXPERIENCE: Record<ExperienceId, AppTab> = {
-  chat: "chat", code: "dev", research: "research", goals: "goals",
+  chat: "chat", code: "dev", research: "chat", goals: "goals",
   product_design: "design", sites: "sites", design: "art",
 };
 
@@ -510,7 +509,6 @@ export function UnifiedSidebar() {
         type SessionExp = { experience: import("../../types/memex").ExperienceId; label: string; newLabel: string };
         const EXPERIENCE_MAP: Partial<Record<string, SessionExp>> = {
           chat:     { experience: "chat",           label: "Recents",       newLabel: "New chat" },
-          research: { experience: "research",       label: "Research threads", newLabel: "New research" },
           goals:    { experience: "goals",          label: "Routines",      newLabel: "New routine" },
           art:      { experience: "design",         label: "Art sessions",  newLabel: "New session" },
           design:   { experience: "product_design", label: "Design threads",newLabel: "New design" },

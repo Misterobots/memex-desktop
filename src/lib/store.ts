@@ -8,7 +8,7 @@ import type {
 } from "../types/memex";
 
 const SHELL_TABS: Record<AppShellMode, AppTab[]> = {
-  chat: ["chat", "research", "goals", "art", "design", "sites"],
+  chat: ["chat", "goals", "art", "design", "sites"],
   code: ["dev", "skills", "goals", "eval", "pulls", "design", "sites"],
 };
 
@@ -34,6 +34,19 @@ export const tabAllowed = (s: { codeEnabled: boolean; featureFlags: FeatureFlags
   const feature = FEATURE_FOR_TAB[tab];
   return !feature || s.featureFlags?.[feature] !== false;
 };
+
+/** Research threads join Chat's history; Research is a composer mode now, not a tab. */
+export function foldResearchIntoChat(persisted: any) {
+  const research = persisted.activeSessionIds?.research;
+  persisted.sessions = (persisted.sessions ?? []).map((session: Session) =>
+    session.experience === "research" ? { ...session, experience: "chat" } : session);
+  if (persisted.activeSessionIds) {
+    delete persisted.activeSessionIds.research;
+    if (research && !persisted.activeSessionIds.chat) persisted.activeSessionIds.chat = research;
+  }
+  if (persisted.activeTab === "research") persisted.activeTab = "chat";
+  return persisted;
+}
 
 export const experienceForTab =(tab: AppTab): ExperienceId | null => {
   if (tab === "goals") return "goals";
@@ -386,7 +399,9 @@ export const useStore = create<AppState>()(
 
       setActiveTab: (requested) => set((state) => {
         // While Code is off, every route into it (palette, file drop, menus) lands in Chat.
-        const activeTab = tabAllowed(state, requested) ? requested : "chat";
+        // Research is a mode of the chat composer now, not a place of its own.
+        const wanted = requested === "research" ? "chat" : requested;
+        const activeTab = tabAllowed(state, wanted) ? wanted : "chat";
         return {
           // Design and Routines belong to both shells, so they keep whichever is current;
           // every other tab says which shell the user is in.
@@ -475,7 +490,7 @@ export const useStore = create<AppState>()(
     }),
     {
       name: "memex-desktop",
-      version: 10,
+      version: 11,
       // mode is intentionally NOT persisted — it's a per-session intent, and a
       // sticky "swarm" silently turned greetings into build orchestration.
       // Each launch starts in the default "chat" mode.
@@ -544,6 +559,7 @@ export const useStore = create<AppState>()(
             || Boolean(persisted.cwd);
           persisted.codeEnabled = usedCode;
         }
+        if (persisted && version < 11) foldResearchIntoChat(persisted);
         return persisted;
       },
     }

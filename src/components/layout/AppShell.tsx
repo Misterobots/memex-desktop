@@ -4,7 +4,6 @@ import { StatusBar } from "./StatusBar";
 import { UnifiedSidebar } from "./UnifiedSidebar";
 import { ChatView } from "../views/ChatView";
 import { GoalsView } from "../views/GoalsView";
-import { ResearchView } from "../views/ResearchView";
 import { ArtView } from "../views/ArtView";
 import { DesignView } from "../views/DesignView";
 import { MemoryView } from "../views/MemoryView";
@@ -74,7 +73,6 @@ function AppShellInner() {
               flex-1 (Memory, Settings) otherwise shrinks to its content width. */}
           <div className="flex min-h-0 min-w-0 flex-1 [&>*]:min-h-0 [&>*]:min-w-0 [&>*]:flex-1">
             {activeTab === "chat"      && <ChatView />}
-            {activeTab === "research"  && <ResearchView />}
             {activeTab === "goals"     && <GoalsView />}
             {activeTab === "design"    && <DesignView />}
             {activeTab === "art"       && <ArtView />}

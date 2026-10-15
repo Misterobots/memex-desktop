@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { useStore } from "../store";
+import { foldResearchIntoChat, useStore } from "../store";
 
 describe("experience-owned sessions", () => {
   it("applies workspace verbosity before a thread exists and isolates Code projects", () => {
@@ -134,12 +134,28 @@ describe("experience-owned sessions", () => {
     expect(useStore.getState().shellMode).toBe("chat");
   });
 
+  it("migrating from 10 folds Research threads into Chat and keeps their open conversation", async () => {
+    const out: any = foldResearchIntoChat({
+      activeTab: "research",
+      sessions: [{ id: "r1", experience: "research", messages: [] }, { id: "c1", experience: "chat", messages: [] }],
+      activeSessionIds: { research: "r1" },
+    });
+    expect(out.sessions.map((x: any) => x.experience)).toEqual(["chat", "chat"]);
+    expect(out.activeTab).toBe("chat");
+    expect(out.activeSessionIds).toEqual({ chat: "r1" });
+  });
+
+  it("Research is no longer a place: asking for it lands in Chat", () => {
+    useStore.getState().setActiveTab("research");
+    expect(useStore.getState().activeTab).toBe("chat");
+  });
+
   it("a revoked backend feature makes its tab unreachable and moves the user off it", () => {
     useStore.setState({ codeEnabled: true });
-    useStore.getState().setActiveTab("research");
-    useStore.getState().setFeatureFlags({ research: false });
+    useStore.getState().setActiveTab("art");
+    useStore.getState().setFeatureFlags({ art: false });
     expect(useStore.getState().activeTab).toBe("chat");
-    useStore.getState().setActiveTab("research");
+    useStore.getState().setActiveTab("art");
     expect(useStore.getState().activeTab).toBe("chat");
     useStore.getState().setActiveTab("memory");
     expect(useStore.getState().activeTab).toBe("memory");

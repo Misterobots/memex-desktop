@@ -262,12 +262,12 @@ export function InputBar({ extraFlags = {}, lockMode, lockModeLabel, placeholder
   const modeRef = useRef<HTMLDivElement>(null);
   const plusMenuRef = useRef<HTMLDivElement>(null);
   const {
-    mode: globalMode, setMode, createSession,
+    mode: globalMode, setMode, createSession, featureFlags,
     addMessage, appendEvent, updateMessageContent, updateMessageRunId, setMessageUsage,
     setStreaming, streamingSessions, stopStreams, activeSession, selectedModel, workspaceRunPreferences, cwd
   } = useStore();
 
-  const availableModes = modeOptions ?? CHAT_MODES;
+  const availableModes = (modeOptions ?? CHAT_MODES).filter((m) => !(m === "research" && featureFlags?.research === false));
   const mode = lockMode ?? (availableModes.includes(globalMode) ? globalMode : (defaultMode ?? availableModes[0]));
   const currentSession = activeSession(experience, workspaceKey);
   const currentSessionId = currentSession?.id;

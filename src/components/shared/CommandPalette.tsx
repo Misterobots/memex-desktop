@@ -30,7 +30,6 @@ export function CommandPalette() {
   const COMMANDS: Command[] = [
     { id: "open-chat", label: "Open Chat", action: () => { setActiveTab("chat"); close(); } },
     { id: "open-code", label: "Open Code", action: () => { setActiveTab("dev"); close(); } },
-    { id: "open-research", label: "Open Research", action: () => { setActiveTab("research"); close(); } },
     { id: "open-design", label: "Open Design", action: () => { setActiveTab("design"); close(); } },
     { id: "open-art", label: "Open Art & Print", action: () => { setActiveTab("art"); close(); } },
     { id: "open-routines", label: "Open Routines", action: () => { setActiveTab("goals"); close(); } },
@@ -47,7 +46,7 @@ export function CommandPalette() {
 
   // Destinations the user has no access to (Code switched off, or revoked by the backend) are not offered.
   const COMMAND_TAB: Record<string, AppTab> = {
-    "open-chat": "chat", "open-code": "dev", "open-research": "research", "open-design": "design", "open-art": "art",
+    "open-chat": "chat", "open-code": "dev", "open-design": "design", "open-art": "art",
     "open-routines": "goals", "open-loadout": "loadout", "open-memory": "memory", "open-sites": "sites",
     "open-schedules": "schedules", "open-skills": "skills", "open-pulls": "pulls",
   };
