@@ -7,15 +7,16 @@
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { renderToStaticMarkup } from "react-dom/server";
 import { CodeUtilityMenu } from "./CodeUtilityMenu";
 import { UnifiedSidebar } from "../layout/UnifiedSidebar";
+import { useStore } from "../../lib/store";
 
-afterEach(() => cleanup());
+afterEach(() => { cleanup(); useStore.setState({ codeEnabled: false, shellMode: "chat", activeTab: "chat" }); });
 
 describe("agent builder entry points", () => {
   it("the sidebar has a visible Agents entry", () => {
-    expect(renderToStaticMarkup(<UnifiedSidebar />)).toContain("Agents");
+    useStore.setState({ codeEnabled: true, shellMode: "code", activeTab: "dev" });
+    expect(render(<UnifiedSidebar />).container.innerHTML).toContain("Agents");
   });
 
   it("the More menu no longer duplicates it", () => {

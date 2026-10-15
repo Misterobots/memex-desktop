@@ -4,8 +4,8 @@ import { isDesktop } from "../../lib/desktop";
 import { MessageBubble } from "./MessageBubble";
 import type { AppTab, ChatDisplayMode, ExperienceId } from "../../types/memex";
 
-const SUGGESTIONS: Array<{ tab: AppTab; label: string; description: string; desktopOnly?: boolean }> = [
-  { tab: "dev",      label: "Build code",       description: "Open the Code workspace", desktopOnly: true },
+const SUGGESTIONS: Array<{ tab: AppTab; label: string; description: string; desktopOnly?: boolean; code?: boolean }> = [
+  { tab: "dev",      label: "Build code",       description: "Open the Code workspace", desktopOnly: true, code: true },
   { tab: "research", label: "Research a topic", description: "Start a Research thread" },
   { tab: "design",   label: "Design an app", description: "Open the product Design workspace" },
   { tab: "art",      label: "Create media", description: "Open Art, 3D, and Print" },
@@ -13,7 +13,7 @@ const SUGGESTIONS: Array<{ tab: AppTab; label: string; description: string; desk
 ];
 
 function WelcomeScreen() {
-  const { setActiveTab } = useStore();
+  const { setActiveTab, codeEnabled } = useStore();
   const desktop = isDesktop();
   return (
     <div className="flex-1 flex flex-col items-center justify-center px-6 select-none">
@@ -24,7 +24,7 @@ function WelcomeScreen() {
           Powered by the active Memex routing profile
         </p>
         <div className="grid grid-cols-1 min-[440px]:grid-cols-2 gap-2.5 max-w-md mx-auto">
-          {SUGGESTIONS.map((s) => {
+          {SUGGESTIONS.filter((s) => codeEnabled || !s.code).map((s) => {
             const unavailable = Boolean(s.desktopOnly && !desktop);
             return (
             <button

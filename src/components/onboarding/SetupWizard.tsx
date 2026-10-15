@@ -27,6 +27,7 @@
  */
 import { useCallback, useEffect, useState } from "react";
 import { desktop } from "../../lib/desktop";
+import { useStore } from "../../lib/store";
 import type {
   CapabilityReport, EngineDiscovery, LocalLlmInspection, RoutingConfig, RoutingIssue, RunStyle, RuntimeProfile,
 } from "../../lib/desktop";
@@ -458,8 +459,8 @@ function AssignRow({
 // ---------------------------------------------------------------------------
 interface Props { onComplete: () => void }
 
-type WizardStep = 0 | 1 | 2 | 3 | 4 | 5;
-const TOTAL = 6;
+type WizardStep = 0 | 1 | 2 | 3 | 4 | 5 | 6;
+const TOTAL = 7;
 
 /** What each answer costs and buys, in the user's terms. "single" is not a lesser
  * mode — it is the shape of a box with one model in it — so the copy says which box.
@@ -507,6 +508,7 @@ function RunStyleCard({
 export function SetupWizard({ onComplete }: Props) {
   const bridge = desktop();
   const [step,     setStep]     = useState<WizardStep>(0);
+  const [enableCode, setEnableCode] = useState(false);
   const [profiles, setProfiles] = useState<RuntimeProfile[]>([]);
   const [activeId, setActiveId] = useState<string>("");
   const [mpStatus, setMpStatus] = useState<"idle" | "testing" | "ok" | "fail">("idle");
@@ -797,13 +799,15 @@ export function SetupWizard({ onComplete }: Props) {
   }, [bridge, step]);
 
   const handleFinish = useCallback(async () => {
+    // The answer is the user's own choice, so it is recorded even without the desktop bridge.
+    useStore.getState().setCodeEnabled(enableCode);
     if (!bridge) { onComplete(); return; }
     if (root.trim()) await bridge.workspace.addRoot(root.trim());
     await bridge.workspace.setPolicy({ mode });
     if (uid.trim()) await bridge.identity?.set(uid.trim());
     await bridge.config.setActive(activeId);
     onComplete();
-  }, [bridge, root, mode, uid, activeId, onComplete]);
+  }, [bridge, root, mode, uid, activeId, onComplete, enableCode]);
 
   const modelOptions = [...new Set([
     ...(localInspection?.ollama.models ?? []),
@@ -1164,9 +1168,32 @@ export function SetupWizard({ onComplete }: Props) {
           </Step>
         )}
 
-        {/* Step 5: Identity */}
+        {/* Step 5: Code or chat only */}
         {step === 5 && (
-          <Step index={5} total={TOTAL} title="Your identity" onNext={handleFinish}
+          <Step index={5} total={TOTAL} title="Do you want to enable Code?" onNext={next} onBack={back}>
+            <p className="text-sm text-muted">
+              Code adds a separate mode for building software in project folders, with projects, agents, skills and pull requests.
+              Chat, Research, Design and Routines work fully without it, and you can change this later in Settings.
+            </p>
+            <div className="space-y-2">
+              {([
+                [false, "Chat only", "A simple workspace for conversations (recommended if you are not writing software)"],
+                [true,  "Chat and Code", "Adds the Code mode and its project tools"],
+              ] as [boolean, string, string][]).map(([value, label, desc]) => (
+                <button key={label} onClick={() => setEnableCode(value)} aria-pressed={enableCode === value}
+                  className={`w-full text-left px-4 py-3 rounded-xl border transition-colors
+                    ${enableCode === value ? "border-accent/50 bg-accent/10" : "border-border/40 hover:bg-surface2/60"}`}>
+                  <div className="text-sm font-medium text-text">{label}</div>
+                  <div className="text-xs text-muted mt-0.5">{desc}</div>
+                </button>
+              ))}
+            </div>
+          </Step>
+        )}
+
+        {/* Step 6: Identity */}
+        {step === 6 && (
+          <Step index={6} total={TOTAL} title="Your identity" onNext={handleFinish}
             onBack={back} nextLabel="Finish setup">
             <p className="text-sm text-muted">
               This UID is sent as <code className="font-mono">X-authentik-uid</code> on every request,

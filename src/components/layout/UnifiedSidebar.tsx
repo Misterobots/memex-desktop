@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useStore, sessionMatches } from "../../lib/store";
+import { useStore, sessionMatches, isCodeTab } from "../../lib/store";
 import { desktop } from "../../lib/desktop";
 import { SessionList } from "../sidebar/SessionList";
 import { CodeUtilityMenu } from "../dev/CodeUtilityMenu";
@@ -19,15 +19,17 @@ const svg = (children: JSX.Element) => (
  * The workspaces of the Chat shell. Sites is a surface *inside* Design and
  * schedules are a tab *inside* Routines, so neither gets a second entry here.
  */
-const WORKSPACE_NAV: Array<{ tab: AppTab; label: string; icon: JSX.Element }> = [
-  { tab: "research", label: "Research", icon: svg(<><circle cx="7" cy="7" r="4.5" /><path d="M10.5 10.5L14 14M5 7h4M7 5v4" /></>) },
-  { tab: "design", label: "Design", icon: svg(<><rect x="2" y="2.5" width="12" height="11" rx="1.5" /><path d="M5 6h6M5 8.5h4M5 11h2" /></>) },
-  { tab: "art", label: "Art & Print", icon: svg(<><rect x="2" y="2.5" width="12" height="11" rx="1.5" /><circle cx="5.5" cy="6" r="1.2" /><path d="M2.5 12l3.5-3.5 2.5 2.5 2-2 3 3" /></>) },
-  { tab: "goals", label: "Routines", icon: svg(<><circle cx="8" cy="8" r="6" /><circle cx="8" cy="8" r="3" /><circle cx="8" cy="8" r="0.5" fill="currentColor" /></>) },
+type NavItem = { tab: AppTab; label: string; icon: JSX.Element; modes: Array<"chat" | "code"> };
+const WORKSPACE_NAV: NavItem[] = [
+  { tab: "research", modes: ["chat"], label: "Research", icon: svg(<><circle cx="7" cy="7" r="4.5" /><path d="M10.5 10.5L14 14M5 7h4M7 5v4" /></>) },
+  { tab: "design", modes: ["chat", "code"], label: "Design", icon: svg(<><rect x="2" y="2.5" width="12" height="11" rx="1.5" /><path d="M5 6h6M5 8.5h4M5 11h2" /></>) },
+  { tab: "art", modes: ["chat"], label: "Art & Print", icon: svg(<><rect x="2" y="2.5" width="12" height="11" rx="1.5" /><circle cx="5.5" cy="6" r="1.2" /><path d="M2.5 12l3.5-3.5 2.5 2.5 2-2 3 3" /></>) },
+  { tab: "goals", modes: ["chat", "code"], label: "Routines", icon: svg(<><circle cx="8" cy="8" r="6" /><circle cx="8" cy="8" r="3" /><circle cx="8" cy="8" r="0.5" fill="currentColor" /></>) },
   // The deck of saved agent builds. The route id stays "loadout": that is the grid's
   // established tab, and renaming it would touch persisted state and every caller.
-  { tab: "loadout", label: "Agents", icon: svg(<><circle cx="8" cy="5" r="2.5" /><path d="M3 14c.4-3 2-4.5 5-4.5s4.6 1.5 5 4.5" /></>) },
-  { tab: "memory", label: "Memory", icon: svg(<><ellipse cx="8" cy="4" rx="5.5" ry="2" /><path d="M2.5 4v8c0 1.1 2.46 2 5.5 2s5.5-.9 5.5-2V4" /><path d="M2.5 8c0 1.1 2.46 2 5.5 2s5.5-.9 5.5-2" /></>) },
+  { tab: "loadout", modes: ["code"], label: "Agents", icon: svg(<><circle cx="8" cy="5" r="2.5" /><path d="M3 14c.4-3 2-4.5 5-4.5s4.6 1.5 5 4.5" /></>) },
+  { tab: "skills", modes: ["code"], label: "Skills", icon: svg(<><path d="M3 2.5h7.5a2 2 0 012 2V13l-3-1.5L6.5 13V4.5a2 2 0 00-2-2z" /><path d="M10 6h3M11.5 4.5v3" /></>) },
+  { tab: "memory", modes: ["chat"], label: "Memory", icon: svg(<><ellipse cx="8" cy="4" rx="5.5" ry="2" /><path d="M2.5 4v8c0 1.1 2.46 2 5.5 2s5.5-.9 5.5-2V4" /><path d="M2.5 8c0 1.1 2.46 2 5.5 2s5.5-.9 5.5-2" /></>) },
 ];
 
 /** Where a session lives, so a pinned entry opens the thing it names. */
@@ -43,7 +45,7 @@ export interface UserProject {
 }
 
 export function UnifiedSidebar() {
-  const { sidebarOpen, cwd, setCwd, activeTab, setActiveTab, createSession, sessions, activeSession, setActiveSession, deleteSession } = useStore();
+  const { sidebarOpen, codeEnabled, shellMode, setShellMode, cwd, setCwd, activeTab, setActiveTab, createSession, sessions, activeSession, setActiveSession, deleteSession } = useStore();
   // Recents is how a user gets back to a conversation, so it starts open and
   // remembers the choice instead of hiding history behind a footer toggle.
   const [recentsOpen, setRecentsOpen] = useState(() => {
@@ -203,8 +205,11 @@ export function UnifiedSidebar() {
   if (narrow ? !overlayOpen : !sidebarOpen) return null;
 
 
-  const pinnedSessions = sessions.filter(s => s.pinned);
-  const inCode = activeTab === "dev" || activeTab === "pulls" || activeTab === "eval";
+  // Chat and Code are separate shells: each shows only its own sessions and tools. Design
+  // and Routines are shared, so there the saved shell decides. With Code off there is only Chat.
+  const inCode = codeEnabled && (isCodeTab(activeTab) || (shellMode === "code" && (activeTab === "design" || activeTab === "goals" || activeTab === "schedules")));
+  const pinnedSessions = sessions.filter(s => s.pinned && (s.experience === "code") === inCode);
+  const navItems = WORKSPACE_NAV.filter((item) => item.modes.includes(inCode ? "code" : "chat"));
   // Run a navigation, then get out of the way when the sidebar is an overlay.
   const go = (fn: () => void) => () => { fn(); if (narrow) setOverlayOpen(false); };
   const openSession = (s: (typeof sessions)[number]) => {
@@ -232,27 +237,27 @@ export function UnifiedSidebar() {
       
       {/* App Toggle and More Menu */}
       <div className="px-3 pt-3 pb-2 flex items-center gap-2">
-        <div className="flex bg-surface2 rounded-lg p-1 flex-1">
+        {codeEnabled ? <div className="flex bg-surface2 rounded-lg p-1 flex-1">
           <button
-            onClick={go(() => { setCwd(null); setActiveTab("chat"); })}
+            onClick={go(() => { setShellMode("chat"); setCwd(null); setActiveTab("chat"); })}
             className={`flex-1 text-xs font-medium py-1.5 rounded-md transition-colors ${!inCode ? "bg-surface text-text shadow-sm" : "text-faint hover:text-text"}`}
           >
             Chat
           </button>
           <button
-            onClick={go(() => { setActiveTab("dev"); })}
+            onClick={go(() => { setShellMode("code"); setActiveTab("dev"); })}
             className={`flex-1 text-xs font-medium py-1.5 rounded-md transition-colors ${inCode ? "bg-surface text-text shadow-sm" : "text-faint hover:text-text"}`}
           >
             Code
           </button>
-        </div>
-        <CodeUtilityMenu onNavigate={(tab) => { setCwd(null); setActiveTab(tab); if (narrow) setOverlayOpen(false); }} />
+        </div> : <h2 className="flex-1 px-1 text-sm font-semibold text-text">Memex</h2>}
+        {inCode && <CodeUtilityMenu onNavigate={(tab) => { setCwd(null); setActiveTab(tab); if (narrow) setOverlayOpen(false); }} />}
       </div>
 
       {/* Workspaces. Each of these was previously reachable only from the empty-chat
           welcome cards, so once a conversation existed there was no way back to them. */}
       <nav aria-label="Main navigation" className="px-2 py-2 space-y-0.5">
-        <button
+        {!inCode && <button
           onClick={go(() => { setCwd(null); setActiveTab("chat"); createSession("chat"); })}
           className="w-full flex items-center gap-2.5 rounded-md px-3 py-2 text-left text-text hover:bg-surface2 transition-colors"
         >
@@ -262,14 +267,14 @@ export function UnifiedSidebar() {
             </svg>
           </span>
           <span>New chat</span>
-        </button>
+        </button>}
 
-        {WORKSPACE_NAV.map((item) => {
-          const active = activeTab === item.tab && !cwd;
+        {navItems.map((item) => {
+          const active = activeTab === item.tab && (inCode || !cwd);
           return (
             <button
               key={item.tab}
-              onClick={go(() => { setCwd(null); setActiveTab(item.tab); })}
+              onClick={go(() => { if (!inCode) setCwd(null); setActiveTab(item.tab); })}
               aria-current={active ? "page" : undefined}
               className={`w-full flex items-center gap-2.5 rounded-md px-3 py-2 text-left transition-colors ${active ? "bg-surface2 text-text" : "text-muted hover:bg-surface2 hover:text-text"}`}
             >
@@ -294,8 +299,8 @@ export function UnifiedSidebar() {
         </div>
       </div>
 
-      {/* Projects */}
-      <div className="px-2 pb-2">
+      {/* Projects: Code only */}
+      {inCode && <div className="px-2 pb-2">
         <div className="flex items-center justify-between px-3 py-1.5">
           <h3 className="text-xs font-semibold text-faint">Projects</h3>
           <div className="flex items-center gap-1">
@@ -496,10 +501,11 @@ export function UnifiedSidebar() {
             );
           }))}
         </div>
-      </div>
+      </div>}
 
-      {/* Context-aware sessions for the active experience */}
-      {(() => {
+      {/* Context-aware sessions for the active experience. Code keeps its threads under
+          each project, so its Recents would only repeat Chat's. */}
+      {!inCode && (() => {
         type SessionExp = { experience: import("../../types/memex").ExperienceId; label: string; newLabel: string };
         const EXPERIENCE_MAP: Partial<Record<string, SessionExp>> = {
           chat:     { experience: "chat",           label: "Recents",       newLabel: "New chat" },

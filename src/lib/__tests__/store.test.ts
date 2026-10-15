@@ -36,6 +36,7 @@ describe("experience-owned sessions", () => {
       workspaceDrafts: {},
       activeTab: "chat",
       shellMode: "chat",
+      codeEnabled: false,
       designSurface: "product",
       cwd: "",
       uiScale: 1,
@@ -105,6 +106,7 @@ describe("experience-owned sessions", () => {
   });
 
   it("switches between focused shells while preserving shared Design and Routines destinations", () => {
+    useStore.setState({ codeEnabled: true });
     useStore.getState().setActiveTab("design");
     useStore.getState().setShellMode("code");
     expect(useStore.getState()).toMatchObject({ shellMode: "code", activeTab: "design" });
@@ -122,7 +124,25 @@ describe("experience-owned sessions", () => {
     expect(useStore.getState()).toMatchObject({ shellMode: "code", activeTab: "design", designSurface: "sites" });
   });
 
+  it("keeps Code unreachable until it is enabled, from every route", () => {
+    useStore.getState().setActiveTab("dev");
+    expect(useStore.getState().activeTab).toBe("chat");
+    useStore.getState().setActiveTab("loadout");
+    expect(useStore.getState().activeTab).toBe("chat");
+    useStore.getState().setShellMode("code");
+    expect(useStore.getState().shellMode).toBe("chat");
+  });
+
+  it("turning Code off leaves a code tab and drops the project", () => {
+    useStore.setState({ codeEnabled: true });
+    useStore.getState().setActiveTab("dev");
+    useStore.setState({ cwd: "C:/proj" });
+    useStore.getState().setCodeEnabled(false);
+    expect(useStore.getState()).toMatchObject({ codeEnabled: false, shellMode: "chat", activeTab: "chat", cwd: null });
+  });
+
   it("keeps Settings open across shell changes", () => {
+    useStore.setState({ codeEnabled: true });
     useStore.getState().setActiveTab("settings");
     useStore.getState().setShellMode("code");
 

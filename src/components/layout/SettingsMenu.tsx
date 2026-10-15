@@ -4,7 +4,7 @@ import { useStore } from "../../lib/store";
 
 /** Persistent header control: opens Settings and reports connection health. */
 export function SettingsMenu() {
-  const { connections, setActiveTab } = useStore();
+  const { connections, setActiveTab, codeEnabled } = useStore();
   const [open, setOpen] = useState(false);
   const [notice, setNotice] = useState("");
   const root = useRef<HTMLDivElement>(null);
@@ -52,9 +52,9 @@ export function SettingsMenu() {
           <button onClick={() => { setActiveTab("settings"); setOpen(false); }} className="w-full rounded-lg px-2 py-2 text-left text-sm text-muted hover:bg-surface hover:text-text">
             Open Settings
           </button>
-          <button onClick={() => { setActiveTab("skills"); setOpen(false); }} className="w-full rounded-lg px-2 py-2 text-left text-sm text-muted hover:bg-surface hover:text-text">
+          {codeEnabled && <button onClick={() => { setActiveTab("skills"); setOpen(false); }} className="w-full rounded-lg px-2 py-2 text-left text-sm text-muted hover:bg-surface hover:text-text">
             Skills &amp; plugins
-          </button>
+          </button>}
           <button onClick={() => void bridge?.health.check()} className="w-full rounded-lg px-2 py-2 text-left text-sm text-accent hover:bg-accent/10">Check connection</button>
         </div>
       )}

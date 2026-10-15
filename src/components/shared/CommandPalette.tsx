@@ -14,7 +14,7 @@ export function CommandPalette() {
   const [activeIndex, setActiveIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
   const returnFocusRef = useRef<HTMLElement | null>(null);
-  const { setCommandPalette, setActiveTab, createSession } = useStore();
+  const { setCommandPalette, setActiveTab, createSession, codeEnabled } = useStore();
 
   useEffect(() => {
     returnFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -44,9 +44,12 @@ export function CommandPalette() {
     { id: "toggle-sidebar", label: "Toggle sidebar",  action: () => { toggleSidebarForLayout(); close(); } },
   ];
 
+  // Code's own destinations do not exist while Code is off.
+  const CODE_COMMANDS = new Set(["open-code", "open-loadout", "open-skills", "open-pulls"]);
+  const available = codeEnabled ? COMMANDS : COMMANDS.filter((c) => !CODE_COMMANDS.has(c.id));
   const filtered = query
-    ? COMMANDS.filter((c) => c.label.toLowerCase().includes(query.toLowerCase()))
-    : COMMANDS;
+    ? available.filter((c) => c.label.toLowerCase().includes(query.toLowerCase()))
+    : available;
 
   useEffect(() => {
     setActiveIndex(0);

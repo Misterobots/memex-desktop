@@ -70,6 +70,21 @@ function Toggle({ checked, onChange }: { checked: boolean; onChange: (v: boolean
   );
 }
 
+function CodeModeSection() {
+  const { codeEnabled, setCodeEnabled } = useStore();
+  return (
+    <Section title="Memex Code">
+      <Row label="Enable Code">
+        <Toggle checked={codeEnabled} onChange={setCodeEnabled} />
+      </Row>
+      <p className="text-xs text-muted -mt-1">
+        Adds a Code mode for working in project folders, with its own projects, agents, skills and pull requests.
+        Leave it off if you only want to chat; Chat stays the same either way.
+      </p>
+    </Section>
+  );
+}
+
 function AppearanceLayoutSection() {
   const { uiScale, uiDensity, setUiScale, setUiDensity } = useStore();
   const [resetNotice, setResetNotice] = useState("");
@@ -433,6 +448,7 @@ export function SettingsView() {
     <div className="flex-1 overflow-y-auto">
     <div className="mx-auto w-full max-w-2xl px-4 py-6 sm:px-6 space-y-5">
 
+      <CodeModeSection />
       <AppearanceLayoutSection />
 
       {/* ── Routing ── */}

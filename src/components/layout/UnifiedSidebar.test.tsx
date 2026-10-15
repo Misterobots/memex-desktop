@@ -1,10 +1,33 @@
-import { describe, expect, it } from "vitest";
+// @vitest-environment jsdom
+import { afterEach, describe, expect, it } from "vitest";
+import { cleanup, render } from "@testing-library/react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { UnifiedSidebar } from "./UnifiedSidebar";
+import { useStore } from "../../lib/store";
+
+const enableCode = () => useStore.setState({ codeEnabled: true, shellMode: "code", activeTab: "dev" });
+const html = () => render(<UnifiedSidebar />).container.innerHTML;
+afterEach(() => { cleanup(); useStore.setState({ codeEnabled: false, shellMode: "chat", activeTab: "chat" }); });
 
 describe("UnifiedSidebar", () => {
-  it("renders Projects section with create project button", () => {
+  it("shows a chat-only user nothing from Code", () => {
     const markup = renderToStaticMarkup(<UnifiedSidebar />);
+    for (const hidden of ["Projects", "Create project", "Agents", "Skills", ">Code<", ">More<"]) {
+      expect(markup).not.toContain(hidden);
+    }
+    expect(markup).toContain("New chat");
+  });
+
+  it("keeps Chat's workspaces out of Code, but shares Design and Routines", () => {
+    enableCode();
+    const markup = html();
+    for (const hidden of ["New chat", "Research", "Art &amp; Print", "Memory"]) expect(markup).not.toContain(hidden);
+    for (const shown of ["Design", "Routines", "Agents", "Skills"]) expect(markup).toContain(shown);
+  });
+
+  it("renders Projects section with create project button", () => {
+    enableCode();
+    const markup = html();
     expect(markup).toContain("Projects");
     expect(markup).toContain("Create project");
   });

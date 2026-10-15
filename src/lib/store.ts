@@ -11,7 +11,11 @@ const SHELL_TABS: Record<AppShellMode, AppTab[]> = {
   code: ["dev", "skills", "goals", "eval", "pulls", "design", "sites"],
 };
 
-export const experienceForTab = (tab: AppTab): ExperienceId | null => {
+/** Tabs that exist only in Code. While Code is turned off they are unreachable. */
+export const CODE_ONLY_TABS: AppTab[] = ["dev", "skills", "eval", "pulls", "loadout"];
+export const isCodeTab = (tab: AppTab) => CODE_ONLY_TABS.includes(tab);
+
+export const experienceForTab =(tab: AppTab): ExperienceId | null => {
   if (tab === "goals") return "goals";
   if (tab === "design") return "product_design";
   if (tab === "sites") return "sites";
@@ -49,6 +53,10 @@ interface AppState {
   // UI state
   activeTab: AppTab;
   shellMode: AppShellMode;
+  /** Whether Code is offered at all. Off by default so a chat-only user never meets it;
+   * chosen during setup and changeable in Settings. */
+  codeEnabled: boolean;
+  setCodeEnabled: (enabled: boolean) => void;
   designSurface: "product" | "sites";
   mode: MemexMode;
   cwd: string | null;
@@ -154,6 +162,7 @@ export const useStore = create<AppState>()(
       }),
       activeTab: "chat",
       shellMode: "chat",
+      codeEnabled: false,
       designSurface: "product",
       mode: "chat",
       cwd: "",
@@ -351,14 +360,29 @@ export const useStore = create<AppState>()(
         if (changed) pushSession(changed);
       },
 
-      setActiveTab: (activeTab) => set((state) => ({
-        // Preserve old deep links/commands to Sites, but keep them inside the
-        // single Design workspace so the focused shell never hides its route.
-        activeTab: activeTab === "sites" ? "design" : activeTab,
-        designSurface: activeTab === "sites" ? "sites" : activeTab === "design" ? "product" : state.designSurface,
-      })),
+      setActiveTab: (requested) => set((state) => {
+        // While Code is off, every route into it (palette, file drop, menus) lands in Chat.
+        const activeTab = !state.codeEnabled && isCodeTab(requested) ? "chat" : requested;
+        return {
+          // Design and Routines belong to both shells, so they keep whichever is current;
+          // every other tab says which shell the user is in.
+          shellMode: isCodeTab(activeTab) ? "code" as const
+            : ["chat", "research", "art", "memory"].includes(activeTab) ? "chat" as const
+            : state.shellMode,
+          // Preserve old deep links/commands to Sites, but keep them inside the
+          // single Design workspace so the focused shell never hides its route.
+          activeTab: activeTab === "sites" ? "design" : activeTab,
+          designSurface: activeTab === "sites" ? "sites" : activeTab === "design" ? "product" : state.designSurface,
+        };
+      }),
+      setCodeEnabled: (codeEnabled) => set((state) => codeEnabled ? { codeEnabled } : {
+        codeEnabled,
+        shellMode: "chat",
+        cwd: null,
+        activeTab: isCodeTab(state.activeTab) ? "chat" : state.activeTab,
+      }),
       setShellMode: (shellMode) => set((state) => ({
-        shellMode,
+        shellMode: shellMode === "code" && !state.codeEnabled ? "chat" : shellMode,
         // Design (and its Sites subspace) plus Routines are shared. Keep those
         // contexts visible across the switch. Settings is a persistent utility
         // route opened from the account menu, so do not turn a shell switch into
@@ -420,7 +444,7 @@ export const useStore = create<AppState>()(
     }),
     {
       name: "memex-desktop",
-      version: 9,
+      version: 10,
       // mode is intentionally NOT persisted — it's a per-session intent, and a
       // sticky "swarm" silently turned greetings into build orchestration.
       // Each launch starts in the default "chat" mode.
@@ -432,6 +456,7 @@ export const useStore = create<AppState>()(
         workspaceDrafts: s.workspaceDrafts,
         activeTab: s.activeTab,
         shellMode: s.shellMode,
+        codeEnabled: s.codeEnabled,
         designSurface: s.designSurface,
         cwd: s.cwd,
         sidebarOpen: s.sidebarOpen,
@@ -480,6 +505,14 @@ export const useStore = create<AppState>()(
           persisted.uiDensity = persisted.uiDensity === "compact" ? "compact" : "comfortable";
         }
         if (persisted && version < 9) persisted.workspaceDrafts = persisted.workspaceDrafts ?? {};
+        if (persisted && version < 10) {
+          // Code is opt-in for new installs. An install that has already used it keeps it.
+          const usedCode = (persisted.sessions ?? []).some((session: Session) => session.experience === "code")
+            || ["dev", "skills", "eval", "pulls", "loadout"].includes(persisted.activeTab)
+            || persisted.shellMode === "code"
+            || Boolean(persisted.cwd);
+          persisted.codeEnabled = usedCode;
+        }
         return persisted;
       },
     }

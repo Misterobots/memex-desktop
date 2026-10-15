@@ -304,6 +304,7 @@ describe("desktop parity interaction contracts (mocked runtime)", () => {
   });
 
   it("supports keyboard navigation and exposes the active command", async () => {
+    useStore.setState({ codeEnabled: true });
     const user = userEvent.setup();
     render(<CommandPalette />);
     const input = screen.getByRole("textbox", { name: "Search commands" });
