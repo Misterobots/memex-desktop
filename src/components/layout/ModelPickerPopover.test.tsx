@@ -799,6 +799,25 @@ describe("ModelPickerPopover — gateway models", () => {
     window.removeEventListener("memex:notice", listen);
   });
 
+  it("names each model's place in words: Local for this machine, the runtime's name for another host", async () => {
+    const TURING: EngineDescriptor = { id: "turing", kind: "ollama", baseUrl: "http://192.168.2.103:11434", label: "Ollama" };
+    useLocalEngines(async (id) => id === "turing"
+      ? [engineRow(TURING, "gemma4:31b", { baseUrl: TURING.baseUrl })]
+      : [engineRow(OLLAMA, "qwen3:8b", { baseUrl: OLLAMA.baseUrl })], [OLLAMA, TURING]);
+    window.memex!.runtime = { nodes: async () => ({ nodes: [{ name: "Turing", host: "http://192.168.2.103:11434", healthy: true, vramMb: null, vramSource: "", loadedModels: [], availableModels: [] }], reason: null, checkedAt: "" }) } as never;
+
+    const user = userEvent.setup();
+    render(<ModelPickerPopover />);
+    await user.click(await screen.findByRole("button", { name: /qwen3 8b/i }));
+
+    await waitFor(() => expect(document.querySelector('[data-source="engine"]')?.textContent).toBeTruthy());
+    await waitFor(() => {
+      const places = [...document.querySelectorAll('[data-source="engine"]')].map((e) => e.textContent);
+      expect(places).toContain("Turing Ollama");
+      expect(places).toContain("Local Ollama");
+    });
+  });
+
   it("offers no VRAM preload for a model that does not run on a lane", async () => {
     useLocalEngines(async () => [engineRow(OLLAMA, "qwen3:14b")]);
     window.memex!.config.getActive = vi.fn().mockResolvedValue({

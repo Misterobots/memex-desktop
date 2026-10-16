@@ -4,7 +4,7 @@ import { desktop, type CapabilityReport, type EngineModel, type RuntimeProfile, 
 import { getAgentRuntime } from "../../lib/runtime-urls";
 import { useStore } from "../../lib/store";
 import { getMyPermissions } from "../../lib/user-permissions";
-import { compareLocations, hostLabel, modelLocation, modelPlace } from "../../lib/model-location";
+import { compareLocations, hostKey, hostLabel, modelLocation, modelPlace } from "../../lib/model-location";
 import { AddModel } from "../settings/AddModel";
 // Shared with the main process rather than mirrored: the picker must not hold its
 // own idea of how a slot resolves. See the header of electron/routing-config.ts.
@@ -164,6 +164,8 @@ export function ModelPickerPopover() {
   const [loadingModel, setLoadingModel] = useState(false);
   /** The outcome of the last pre-load, kept visible: a load that failed must say so. */
   const [loadNote, setLoadNote] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
+  /** The runtime's names for its model machines, by host: "192.168.2.103" is "Turing". Empty when it cannot say. */
+  const [hostnames, setHostnames] = useState<Record<string, string>>({});
   // Why a pick did not reach config.json. Without this a refusal looks like success
   // and the choice quietly reverts on the next launch.
   const [writeNotice, setWriteNotice] = useState("");
@@ -536,6 +538,20 @@ export function ModelPickerPopover() {
   // Reload catalog when popover opens
   useEffect(() => { if (open) load(); }, [open, load]);
 
+  // Name remote machines the way the runtime does. A picker that cannot reach the runtime keeps working with addresses.
+  useEffect(() => {
+    const nodes = desktop()?.runtime?.nodes;
+    if (!open || !nodes) return;
+    let alive = true;
+    nodes().then((topology) => {
+      if (!alive) return;
+      const map: Record<string, string> = {};
+      for (const node of topology.nodes) if (node.name && hostKey(node.host)) map[hostKey(node.host)] = node.name;
+      setHostnames(map);
+    }).catch(() => {});
+    return () => { alive = false; };
+  }, [open]);
+
   // Periodically check loaded models (every 10s idle, or every 3s when open)
   useEffect(() => {
     void fetchLoadedModels();
@@ -714,7 +730,7 @@ export function ModelPickerPopover() {
         )}
         <span className="font-mono max-w-[120px] truncate">{shortName(selectedModel)}</span>
         {selectedRow && (selectedRow.engineLabel || selectedRow.gateway) && (
-          <span data-place="selected" className="hidden sm:inline max-w-[110px] truncate text-[10px] text-faint">{modelPlace(selectedRow)}</span>
+          <span data-place="selected" className="hidden sm:inline max-w-[110px] truncate text-[10px] text-faint">{modelPlace(selectedRow, hostnames)}</span>
         )}
         {notOffered && (
           // Said on the trigger, where the choice was already made, rather than only
@@ -984,7 +1000,7 @@ export function ModelPickerPopover() {
                               : "bg-surface border-border/40 text-muted/90"
                           }`}
                         >
-                          {m.gateway ?? modelPlace(m)}
+                          {m.gateway ?? modelPlace(m, hostnames)}
                         </span>
                       )}
                       {m.answeredElsewhere && (

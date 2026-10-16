@@ -32,12 +32,27 @@ const IP_LIKE = /^(\d{1,3}\.){3}\d{1,3}$|^\[?[0-9a-f:]+\]?$/i;
  * for another host. A host that is only an IP is named by the lane's own label when it has one
  * (a user who called a lane "Turing"), and by the address otherwise.
  */
-export function modelPlace(row: { baseUrl?: string; gateway?: string; engineKind?: string; engineLabel?: string }): string {
+/** A host reduced to what identifies it: no scheme, port or brackets, lower case. Used to match an address to a name. */
+export function hostKey(host?: string): string {
+  if (!host) return "";
+  try { return new URL(host.includes("://") ? host : `http://${host}`).hostname.replace(/^\[|\]$/g, "").toLowerCase(); } catch { return host.toLowerCase(); }
+}
+
+/**
+ * hostnames maps a host key (see hostKey) to the name the runtime gives that machine ("Turing"). It wins over
+ * everything else for a remote host, because a person knows their machines by those names, not by addresses.
+ */
+export function modelPlace(
+  row: { baseUrl?: string; gateway?: string; engineKind?: string; engineLabel?: string },
+  hostnames: Record<string, string> = {},
+): string {
   if (row.gateway) return row.gateway;
   const engine = ENGINE_NAMES[(row.engineKind ?? "").toLowerCase()] ?? row.engineLabel ?? row.engineKind ?? "engine";
   const where = hostLabel(row.baseUrl);
   if (!where) return engine;
   if (where === "This machine") return `Local ${engine}`;
+  const known = hostnames[hostKey(row.baseUrl)];
+  if (known) return `${known} ${engine}`;
   if (!IP_LIKE.test(where)) {
     const first = where.split(".")[0];
     return `${first.charAt(0).toUpperCase()}${first.slice(1)} ${engine}`;
