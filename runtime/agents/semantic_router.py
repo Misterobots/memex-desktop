@@ -239,57 +239,25 @@ def _cache_put(text: str, result: dict) -> None:
 
 # ---------------------------------------------------------------------------
 # Embedding-based classifier (Fix 4).
-# Uses nomic-embed-text via Ollama (~10 ms on Turing).  Cosine-similarity
-# against per-intent exemplars replaces the LLM call for clear-cut cases,
-# saving 1–5 s per request.  Falls through to the LLM router when similarity
-# is below the confidence threshold.
+# Uses EmbeddingGemma 2, the same in-process embedder as Memex Memory (see router_embedding.py).
+# Cosine similarity against per-intent exemplars replaces the LLM call for clear-cut cases,
+# saving 1-5 s per request.  Falls through to the LLM router when similarity is below the
+# confidence threshold or two intents are too close.
 # ---------------------------------------------------------------------------
-_EMBED_CONFIDENCE_THRESHOLD = 0.82   # minimum cosine sim to trust embedding result
-_EMBED_MODEL = "nomic-embed-text"
-_EMBED_HOST: str | None = None       # resolved lazily
+import router_embedding as _rembed
+
+_EMBED_CONFIDENCE_THRESHOLD = _rembed.confidence_threshold()   # 0.80 unless ROUTER_EMBED_THRESHOLD says otherwise
 
 # Cached exemplar embeddings — populated on first use
 _exemplar_embeddings: dict[str, list[list[float]]] | None = None
 _exemplar_lock = __import__("threading").Lock()
+_exemplar_failed_at: float = 0.0
+_EXEMPLAR_RETRY_S = 60.0   # after a failed build, go straight to the LLM router instead of retrying on every request
 
 
-def _get_embed_host() -> str:
-    global _EMBED_HOST
-    if _EMBED_HOST is None:
-        # nomic-embed-text fits on Turing (8 GB); prefer secondary host
-        _EMBED_HOST = os.getenv(
-            "EMBED_HOST",
-            os.getenv("SECONDARY_OLLAMA_HOST", os.getenv("OLLAMA_HOST", "http://localhost:11434")),
-        )
-    return _EMBED_HOST
-
-
-def _embed(texts: list[str]) -> list[list[float]] | None:
-    """Call Ollama /api/embed and return embedding vectors, or None on error."""
-    import requests as _req
-    host = _get_embed_host()
-    try:
-        resp = _req.post(
-            f"{host}/api/embed",
-            json={"model": _EMBED_MODEL, "input": texts},
-            timeout=8,
-        )
-        if resp.status_code == 200:
-            data = resp.json()
-            # Ollama returns {"embeddings": [[...],...]} for /api/embed
-            return data.get("embeddings") or data.get("embedding")
-    except Exception as e:
-        _router_logger.debug(f"[Router] Embedding call failed: {e}")
-    return None
-
-
-def _cosine(a: list[float], b: list[float]) -> float:
-    dot = sum(x * y for x, y in zip(a, b))
-    norm_a = math.sqrt(sum(x * x for x in a))
-    norm_b = math.sqrt(sum(x * x for x in b))
-    if norm_a == 0 or norm_b == 0:
-        return 0.0
-    return dot / (norm_a * norm_b)
+def _embed(texts: list[str], timeout: float = 8.0) -> list[list[float]] | None:
+    """EmbeddingGemma 2 vectors, or None if the embedder is unavailable."""
+    return _rembed.embed(texts, timeout=timeout)
 
 
 def _build_exemplar_embeddings() -> dict[str, list[list[float]]] | None:
@@ -301,7 +269,8 @@ def _build_exemplar_embeddings() -> dict[str, list[list[float]]] | None:
             all_texts.append(ex)
             intent_map.append(intent)
 
-    vectors = _embed(all_texts)
+    # The first call may load (or fetch) the model, which takes far longer than a routing call.
+    vectors = _embed(all_texts, timeout=120.0)
     if vectors is None or len(vectors) != len(all_texts):
         return None
 
@@ -317,15 +286,19 @@ def _embedding_classify(user_input: str) -> dict | None:
     Returns a routing dict (same shape as LLM router output) or None if
     below threshold / embedding service unavailable.
     """
-    global _exemplar_embeddings
+    global _exemplar_embeddings, _exemplar_failed_at
 
     # Build exemplar cache once (thread-safe)
     with _exemplar_lock:
         if _exemplar_embeddings is None:
+            if _exemplar_failed_at and time.time() - _exemplar_failed_at < _EXEMPLAR_RETRY_S:
+                return None
             _exemplar_embeddings = _build_exemplar_embeddings()
             if _exemplar_embeddings is None:
+                _exemplar_failed_at = time.time()
                 _router_logger.debug("[Router] Embedding exemplar build failed — skipping embed tier")
                 return None
+            _exemplar_failed_at = 0.0
 
     # Embed the input
     input_vecs = _embed([user_input])
@@ -333,32 +306,10 @@ def _embedding_classify(user_input: str) -> dict | None:
         return None
     input_vec = input_vecs[0]
 
-    # Find the intent whose exemplars have the highest average similarity
-    best_intent: str | None = None
-    best_sim = 0.0
-    second_sim = 0.0
-
-    for intent, ex_vecs in _exemplar_embeddings.items():
-        sims = [_cosine(input_vec, ev) for ev in ex_vecs]
-        avg_sim = sum(sims) / len(sims)
-        if avg_sim > best_sim:
-            second_sim = best_sim
-            best_sim = avg_sim
-            best_intent = intent
-        elif avg_sim > second_sim:
-            second_sim = avg_sim
-
-    if best_intent is None or best_sim < _EMBED_CONFIDENCE_THRESHOLD:
+    best_intent, best_sim, margin = _rembed.choose(input_vec, _exemplar_embeddings, _EMBED_CONFIDENCE_THRESHOLD)
+    if best_intent is None:
         _router_logger.debug(
-            f"[Router] Embed: best={best_intent} sim={best_sim:.3f} < threshold {_EMBED_CONFIDENCE_THRESHOLD} — falling through"
-        )
-        return None
-
-    # Extra guard: if the top two intents are very close, defer to LLM
-    margin = best_sim - second_sim
-    if margin < 0.04:
-        _router_logger.debug(
-            f"[Router] Embed: margin {margin:.3f} too narrow ({best_intent} vs runner-up) — falling through"
+            f"[Router] Embed: best={best_sim:.3f} margin={margin:.3f} (needs >= {_EMBED_CONFIDENCE_THRESHOLD} and margin >= {_rembed.MIN_MARGIN}) — falling through"
         )
         return None
 

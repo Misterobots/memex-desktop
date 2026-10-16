@@ -51,7 +51,7 @@ def mount_memory(app, *, embedder=None, data_dir: Optional[Path] = None, llm: Op
     from .service import PalaceService
     from .store import Store
 
-    embedder = embedder or GemmaEmbedder(threads=int(os.environ.get("MEMEX_MEMORY_THREADS", "4")))
+    embedder = embedder or GemmaEmbedder.shared()
     palace = PalaceService(embedder, max_pending_writes=int(os.environ.get("MEMEX_MEMORY_MAX_WRITES", "64")))
     store = Store(data / "sidecar.sqlite")
     memories = MemoryService(palace, store)

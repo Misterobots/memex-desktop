@@ -37,6 +37,9 @@ MODEL_FILE = "model_q4.onnx"                 # 174 MB; int8 (313 MB) measured no
 PREFIX_SCHEME = "retrieval-asymmetric-v1"
 QUERY_PREFIX = "task: search result | query: "
 DOCUMENT_PREFIX = "title: none | text: "
+# For deciding what kind of thing a sentence is (the intent router). Measured against the retrieval prefixes and
+# the sentence-similarity prefix on the router's own exemplars: best accuracy (see runtime/tests/test_router_embedding.py).
+CLASSIFICATION_PREFIX = "task: classification | query: "
 NATIVE_DIM = 768
 MAX_TOKENS = 512                             # chunks are ~200 tokens at upstream's 800-character default
 
@@ -90,6 +93,14 @@ class _OnnxModel:
 _ACTIVE: dict = {}      # dim -> the embedder the service installed; see build_from_config
 
 
+class _Prefixed(str):
+    """A text that already carries its task prefix, so ``_embed`` must not add the retrieval one."""
+
+
+_SHARED: Optional["GemmaEmbedder"] = None
+_SHARED_LOCK = threading.Lock()
+
+
 class GemmaEmbedder(EmbeddingFunction):
     """Chroma EmbeddingFunction: ``__call__`` embeds passages, ``embed_query`` embeds questions."""
 
@@ -121,7 +132,7 @@ class GemmaEmbedder(EmbeddingFunction):
 
     def _embed(self, texts: Sequence[str], is_query: bool) -> list:
         prefix = QUERY_PREFIX if is_query else DOCUMENT_PREFIX
-        raw = self._load()([prefix + t for t in texts])
+        raw = self._load()([t if isinstance(t, _Prefixed) else prefix + t for t in texts])
         v = np.asarray(raw, dtype=np.float32)[:, : self._dim]          # Matryoshka truncation
         v = v / np.clip(np.linalg.norm(v, axis=1, keepdims=True), 1e-9, None)
         return list(v)
@@ -132,6 +143,12 @@ class GemmaEmbedder(EmbeddingFunction):
 
     def embed_query(self, input):  # noqa: A002
         return [np.asarray(v, dtype=np.float32) for v in self._sched.embed_queries(list(input))]
+
+    def embed_classification(self, texts: Sequence[str], timeout: Optional[float] = None) -> list:
+        """Vectors for comparing sentences by what they ask for, not for finding passages. Same model, same worker as
+        Memory, in the short-question lane so a routing call is never queued behind a bulk memory write."""
+        return [np.asarray(v, dtype=np.float32)
+                for v in self._sched.embed_queries([_Prefixed(CLASSIFICATION_PREFIX + t) for t in texts], timeout)]
 
     @staticmethod
     def name() -> str:
@@ -147,6 +164,16 @@ class GemmaEmbedder(EmbeddingFunction):
         dim = int(config.get("dim", NATIVE_DIM))
         active = _ACTIVE.get(dim)
         return active if active is not None else GemmaEmbedder(dim=dim)
+
+    @staticmethod
+    def shared(threads: Optional[int] = None) -> "GemmaEmbedder":
+        """The one embedder for this process. Memory and the intent router both use it, so there is one copy of
+        the model and one worker thread rather than two competing for the same CPU."""
+        global _SHARED
+        with _SHARED_LOCK:
+            if _SHARED is None:
+                _SHARED = GemmaEmbedder(threads=threads if threads is not None else int(os.environ.get("MEMEX_MEMORY_THREADS", "4")))
+            return _SHARED
 
     def make_active(self) -> None:
         _ACTIVE[self._dim] = self
