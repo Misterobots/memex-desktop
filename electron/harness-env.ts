@@ -29,13 +29,15 @@ export interface HarnessEnvOptions {
   openDesignUrl?: string;
   /** A second Ollama machine, when the user runs one. */
   secondaryOllamaUrl?: string;
+  /** Embedder the runtime's routing uses, when it is not the bundled one: "ollama:<model>". Becomes MEMEX_EMBEDDER. */
+  embedder?: string;
 }
 
 /** The variables this function can set; the harness reads exactly these (see runtime/agents/config.py). */
 export const HARNESS_ENV_KEYS = [
   "OLLAMA_HOST", "SECONDARY_OLLAMA_HOST", "MEMPALACE_API_URL", "MEMEX_HARNESS_PORT", "COMFYUI_HOST",
   "OPEN_DESIGN_URL", "MEMEX_EXTRACT_HOST", "MEMEX_EXTRACT_MODEL", "MEMEX_MEMORY_DIR", "MEMEX_MODELS_DIR",
-  "MEMEX_DATA_DIR", "TOKEN_ENCRYPTION_KEY",
+  "MEMEX_DATA_DIR", "TOKEN_ENCRYPTION_KEY", "MEMEX_EMBEDDER",
 ] as const;
 
 function cleanUrl(value: string | undefined): string | undefined {
@@ -86,5 +88,6 @@ export function buildHarnessEnv(profile: Pick<RuntimeProfile, "agentRuntime" | "
   set("MEMEX_MODELS_DIR", (opts.modelsDir ?? "").trim() || undefined);
   set("MEMEX_DATA_DIR", (opts.dataDir ?? "").trim() || undefined);
   set("TOKEN_ENCRYPTION_KEY", (opts.tokenEncryptionKey ?? "").trim() || undefined);
+  set("MEMEX_EMBEDDER", (opts.embedder ?? "").trim() || undefined);
   return env;
 }

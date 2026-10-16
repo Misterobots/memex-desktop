@@ -270,6 +270,8 @@ export interface MemexBridge {
   harness: {
     status: () => Promise<{ state: string; error?: string; baseUrl?: string | null }>;
     setManaged: (enabled: boolean) => Promise<{ state: string; error?: string; baseUrl?: string | null }>;
+    getEmbedder: () => Promise<{ provider: "gemma" | "ollama"; model?: string }>;
+    setEmbedder: (setting: { provider: "gemma" | "ollama"; model?: string }) => Promise<{ embedder: { provider: "gemma" | "ollama"; model?: string }; status: { state: string; error?: string } }>;
     authorizeWebSocket: (url: string) => Promise<string | null>;
     onStatus: (cb: (status: { state: string; error?: string; baseUrl?: string | null }) => void) => () => void;
   };

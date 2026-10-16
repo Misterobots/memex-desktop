@@ -194,6 +194,11 @@ export function registerAllIpc(ctx: IpcContext): void {
 
   ipcMain.handle("harness:status", () => harness?.status() ?? { state: "disabled" });
   ipcMain.handle("harness:setManaged", (_e, enabled: boolean) => harness?.setManaged(enabled === true) ?? { state: "disabled" });
+  ipcMain.handle("harness:getEmbedder", () => config.getEmbedder());
+  ipcMain.handle("harness:setEmbedder", async (_e, setting: unknown) => {
+    const status = await (harness?.setEmbedder(setting) ?? Promise.resolve({ state: "disabled" }));
+    return { embedder: config.getEmbedder(), status };
+  });
   ipcMain.handle("harness:authorizeWebSocket", (_e, url: string) => harness?.authorizeWebSocket(url) ?? null);
 
   ipcMain.handle("api:request", async (_e, request: ApiRequest) => {

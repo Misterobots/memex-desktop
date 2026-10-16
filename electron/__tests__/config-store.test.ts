@@ -245,6 +245,21 @@ describe("the managed harness", () => {
     expect(new ConfigStore(USER_DATA).getHarnessSettings()).toEqual({ managed: false, python: "C:/py/python.exe" });
   });
 
+  it("keeps the routing embedder only when it is not the bundled one, and only if it is usable", () => {
+    const store = new ConfigStore(USER_DATA);
+    expect(store.getEmbedder()).toEqual({ provider: "gemma" });
+    store.setHarnessSettings({ embedder: { provider: "ollama", model: " bge-m3 " } });
+    expect(read().harness.embedder).toEqual({ provider: "ollama", model: "bge-m3" });
+    expect(new ConfigStore(USER_DATA).getEmbedder()).toEqual({ provider: "ollama", model: "bge-m3" });
+    store.setHarnessSettings({ managed: true });                                   // other settings leave it alone
+    expect(store.getEmbedder()).toEqual({ provider: "ollama", model: "bge-m3" });
+    store.setHarnessSettings({ embedder: { provider: "ollama", model: "../../x" } as never });   // unusable: back to the default
+    expect("embedder" in read().harness).toBe(false);
+    expect(store.getEmbedder()).toEqual({ provider: "gemma" });
+    store.setHarnessSettings({ embedder: { provider: "gemma" } });
+    expect("embedder" in read().harness).toBe(false);
+  });
+
   it("is addressed through an in-memory override that the saved profile never sees", () => {
     write(preRoutingConfig);
     const store = new ConfigStore(USER_DATA);

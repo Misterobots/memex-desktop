@@ -9,6 +9,7 @@ import { readFileSync, writeFileSync, existsSync } from "fs";
 import { randomUUID } from "crypto";
 import { safeStorage } from "electron";
 import { LOCAL_DEFAULT_PROFILE_ID, migrateLocalOnlyProfiles } from "./profile-migration";
+import { normalizeEmbedder, type EmbedderSetting } from "./embedder-setting";
 import {
   DEFAULT_OLLAMA_BASE_URL,
   deriveRoutingFromProfile,
@@ -102,6 +103,8 @@ export interface UnrealEngineConfig {
  * default: an existing setup that points at a harness elsewhere keeps working unchanged. */
 export interface ManagedHarnessSettings {
   managed?: boolean;
+  /** Embedder for the runtime's routing (electron/embedder-setting.ts). Absent means the bundled EmbeddingGemma 2. */
+  embedder?: EmbedderSetting;
   /** Path to a Python that has the harness's packages; empty means the app's own runtime folder. */
   python?: string;
 }
@@ -314,9 +317,17 @@ export class ConfigStore {
   getHarnessSettings(): ManagedHarnessSettings { return { ...(this.config.harness ?? {}) }; }
 
   setHarnessSettings(settings: ManagedHarnessSettings): void {
-    this.config = { ...this.config, harness: { ...(this.config.harness ?? {}), ...settings } };
+    const next = { ...(this.config.harness ?? {}), ...settings };
+    // Whatever the source, only a usable embedder reaches config.json; the default is stored as absence.
+    if ("embedder" in settings) {
+      const embedder = normalizeEmbedder(settings.embedder);
+      if (embedder.provider === "gemma") delete next.embedder; else next.embedder = embedder;
+    }
+    this.config = { ...this.config, harness: next };
     this.save();
   }
+
+  getEmbedder(): EmbedderSetting { return normalizeEmbedder(this.config.harness?.embedder); }
 
   /**
    * The address of the harness this app is running itself, while it runs. It is held only in memory and layered over the

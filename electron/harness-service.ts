@@ -11,6 +11,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "fs";
 import { dirname, join } from "path";
 import type { ConfigStore } from "./config-store";
 import { loadOrCreateHarnessKey } from "./harness-key";
+import { embedderEnvValue, normalizeEmbedder } from "./embedder-setting";
 import { HarnessSupervisor, type HarnessStatus } from "./harness-supervisor";
 import { nodeDeps } from "./harness-supervisor-node";
 import { applyStatusToConfig, authorizeWebSocketUrl, environmentForHarness, resolveManagedHarness } from "./managed-harness";
@@ -65,7 +66,7 @@ export class HarnessService {
       );
       const env = environmentForHarness(this.config.getActive(), {
         dataDir: join(userData, "harness-data"), memoryDir: join(userData, "memory"), modelsDir: join(userData, "models"),
-      }, key?.key ?? null);
+      }, key?.key ?? null, embedderEnvValue(this.config.getEmbedder()));
 
       this.supervisor = new HarnessSupervisor({
         python: resolution.python, agentsDir: resolution.agentsDir, dataDir: join(userData, "harness-run"),
@@ -83,6 +84,15 @@ export class HarnessService {
     await this.supervisor?.stop();
     this.supervisor = null;
     this.onSupervisorStatus();
+  }
+
+  /** Assigns the embedder the runtime routes with, and restarts the harness so it takes effect. Memory is unaffected. */
+  async setEmbedder(setting: unknown): Promise<ServiceStatus> {
+    const wasRunning = this.isRunning();
+    this.config.setHarnessSettings({ embedder: normalizeEmbedder(setting) });
+    if (!wasRunning) return this.status();
+    await this.stop();
+    return this.startIfEnabled();
   }
 
   /** User-controlled opt-in. Stopping happens before changing the saved flag, so an external profile is never overwritten. */

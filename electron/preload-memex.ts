@@ -67,6 +67,8 @@ contextBridge.exposeInMainWorld("memex", {
   harness: {
     status: () => ipcRenderer.invoke("harness:status"),
     setManaged: (enabled: boolean) => ipcRenderer.invoke("harness:setManaged", enabled),
+    getEmbedder: () => ipcRenderer.invoke("harness:getEmbedder"),
+    setEmbedder: (setting: unknown) => ipcRenderer.invoke("harness:setEmbedder", setting),
     authorizeWebSocket: (url: string) => ipcRenderer.invoke("harness:authorizeWebSocket", url),
     onStatus: (cb: (status: unknown) => void) => {
       ipcRenderer.on("harness:changed", (_e, status) => cb(status));

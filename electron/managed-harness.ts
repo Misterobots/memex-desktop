@@ -46,10 +46,11 @@ export function environmentForHarness(
   profile: Pick<RuntimeProfile, "ollama" | "localServices">,
   dirs: { dataDir: string; memoryDir: string; modelsDir: string },
   tokenEncryptionKey: string | null,
+  embedder?: string,
 ): Record<string, string> {
   return buildHarnessEnv(
     { agentRuntime: "", mempalace: "", ollama: profile.ollama, localServices: profile.localServices },
-    { ...dirs, tokenEncryptionKey: tokenEncryptionKey ?? undefined },
+    { ...dirs, tokenEncryptionKey: tokenEncryptionKey ?? undefined, embedder },
   );
 }
 

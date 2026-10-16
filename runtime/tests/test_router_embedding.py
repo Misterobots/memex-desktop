@@ -37,12 +37,14 @@ if not _import_chromadb_cleanly():
 if _AGENTS not in sys.path:
     sys.path.append(_AGENTS)
 
+import embedding_provider as provider  # noqa: E402
 import router_embedding as rembed  # noqa: E402
 from memex_memory import embedder as emb  # noqa: E402
 
 
 # ── threshold ────────────────────────────────────────────────────────────────
 def test_confidence_threshold_defaults_and_accepts_an_override(monkeypatch):
+    monkeypatch.delenv("MEMEX_EMBEDDER", raising=False)
     monkeypatch.delenv("ROUTER_EMBED_THRESHOLD", raising=False)
     assert rembed.confidence_threshold() == 0.80
     monkeypatch.setenv("ROUTER_EMBED_THRESHOLD", "0.7")
@@ -50,6 +52,71 @@ def test_confidence_threshold_defaults_and_accepts_an_override(monkeypatch):
     for bad in ("", "abc", "0", "-1", "1.5"):
         monkeypatch.setenv("ROUTER_EMBED_THRESHOLD", bad)
         assert rembed.confidence_threshold() == 0.80
+
+
+# ── assigning a different embedder ───────────────────────────────────────────
+def test_the_embedder_setting_is_parsed_and_falls_back_to_the_bundled_one():
+    assert provider.parse(None) == provider.EmbedderSpec("gemma")
+    assert provider.parse("gemma") == provider.EmbedderSpec("gemma")
+    assert provider.parse("ollama:nomic-embed-text") == provider.EmbedderSpec("ollama", "nomic-embed-text")
+    assert provider.parse(" OLLAMA:bge-m3:latest ") == provider.EmbedderSpec("ollama", "bge-m3:latest")
+    for bad in ("", "ollama:", "ollama:bad model", "ollama:../../x", "ollama:a;b", "openai:ada", "garbage"):
+        assert provider.parse(bad) == provider.EmbedderSpec("gemma"), bad
+    assert str(provider.parse("ollama:bge-m3")) == "ollama:bge-m3" and str(provider.parse(None)) == "gemma"
+
+
+def test_another_embedder_starts_from_the_strict_floor_and_can_be_tuned(monkeypatch):
+    monkeypatch.delenv("ROUTER_EMBED_THRESHOLD", raising=False)
+    monkeypatch.setenv("MEMEX_EMBEDDER", "ollama:nomic-embed-text")
+    assert rembed.confidence_threshold() == rembed.OTHER_EMBEDDER_CONFIDENCE == 0.82
+    monkeypatch.setenv("ROUTER_EMBED_THRESHOLD", "0.55")
+    assert rembed.confidence_threshold() == 0.55
+
+
+def test_the_router_embeds_with_whichever_embedder_is_assigned(monkeypatch):
+    posts = []
+
+    class Reply:
+        def raise_for_status(self): pass
+        def json(self): return {"embeddings": [[0.0, 1.0]]}
+
+    import requests
+    monkeypatch.setattr(requests, "post", lambda url, json=None, timeout=None: posts.append((url, json, timeout)) or Reply())
+    monkeypatch.setenv("MEMEX_EMBEDDER", "ollama:nomic-embed-text")
+    monkeypatch.setenv("OLLAMA_HOST", "http://turing:11434/")
+    monkeypatch.delenv("EMBED_HOST", raising=False)
+    assert rembed.embed(["hello"], timeout=5.0) == [[0.0, 1.0]]
+    url, body, timeout = posts[0]
+    assert url == "http://turing:11434/api/embed" and timeout == 5.0
+    assert body == {"model": "nomic-embed-text", "input": ["classification: hello"]}   # the model's own task prefix
+
+    monkeypatch.setenv("MEMEX_EMBEDDER", "ollama:bge-m3")
+    rembed.embed(["hello"])
+    assert posts[1][1] == {"model": "bge-m3", "input": ["hello"]}                      # no prefix invented for other models
+
+
+def test_a_wrong_vector_count_or_a_dead_host_leaves_routing_to_the_llm(monkeypatch):
+    import requests
+    monkeypatch.setenv("MEMEX_EMBEDDER", "ollama:bge-m3")
+
+    class Short:
+        def raise_for_status(self): pass
+        def json(self): return {"embeddings": []}
+
+    monkeypatch.setattr(requests, "post", lambda *a, **k: Short())
+    assert rembed.embed(["a", "b"]) is None
+
+    def refuse(*a, **k):
+        raise requests.ConnectionError("refused")
+
+    monkeypatch.setattr(requests, "post", refuse)
+    assert rembed.embed(["a"]) is None
+
+
+def test_memory_stays_on_the_bundled_embedder_whatever_is_assigned_for_routing():
+    # A palace remembers the model that embedded it; mixing models would make its search meaningless.
+    mount = open(os.path.join(_AGENTS, "memex_memory", "mount.py"), encoding="utf8").read()
+    assert "GemmaEmbedder.shared()" in mount and "MEMEX_EMBEDDER" not in mount and "embedding_provider" not in mount
 
 
 # ── choosing an intent ───────────────────────────────────────────────────────

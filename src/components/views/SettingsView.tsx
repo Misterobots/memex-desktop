@@ -11,6 +11,7 @@ import { UnrealEngineSetup } from "../setup/UnrealEngineSetup";
 import { RuntimeNodes } from "../settings/RuntimeNodes";
 import { ModelProviders } from "../settings/ModelProviders";
 import { AddModel } from "../settings/AddModel";
+import { EmbedderChoice } from "../settings/EmbedderChoice";
 import { UserPermissionsView } from "./UserPermissionsView";
 import { IDENTITY_CHANGED_EVENT, getMyPermissions } from "../../lib/user-permissions";
 
@@ -608,6 +609,10 @@ export function SettingsView() {
           {harnessStatus.state === "unavailable" && <p role="status" className="text-xs text-yellow">{harnessStatus.error}</p>}
           {harnessStatus.state !== "disabled" && harnessStatus.state !== "ready" && harnessStatus.state !== "unavailable" && <p role="status" className="text-xs text-muted">Runtime state: {harnessStatus.state}.</p>}
         </div>
+      </Section>
+
+      <Section title="Embeddings">
+        <EmbedderChoice />
       </Section>
 
       <Section title="Model hosts">
