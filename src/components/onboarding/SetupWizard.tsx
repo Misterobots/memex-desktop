@@ -96,13 +96,13 @@ function Step({
 // ---------------------------------------------------------------------------
 // Connection status line
 // ---------------------------------------------------------------------------
-function StatusLine({ label, ok, required }: { label: string; ok: boolean; required?: boolean }) {
+function StatusLine({ label, ok, required, pending, pendingText }: { label: string; ok: boolean; required?: boolean; pending?: boolean; pendingText?: string }) {
   return (
     <div className="flex items-center gap-2 text-sm">
       <span className={`w-2 h-2 rounded-full flex-shrink-0 ${ok ? "bg-green" : required ? "bg-red" : "bg-faint"}`} />
       <span className="font-mono text-text/80">{label}</span>
-      <span className={`ml-auto text-xs ${ok ? "text-green" : required ? "text-red" : "text-muted"}`}>
-        {ok ? "connected" : required ? "not reachable" : "optional · offline"}
+      <span className={`ml-auto text-xs ${ok ? "text-green" : required && !pending ? "text-red" : "text-muted"}`}>
+        {ok ? "connected" : pending ? pendingText ?? "starting" : required ? "not reachable" : "optional · offline"}
       </span>
     </div>
   );
@@ -513,6 +513,7 @@ export function SetupWizard({ onComplete }: Props) {
   const [activeId, setActiveId] = useState<string>("");
   const [mpStatus, setMpStatus] = useState<"idle" | "testing" | "ok" | "fail">("idle");
   const [health,   setHealth]   = useState<{ agentRuntime: string; mempalace: string; ollama: string } | null>(null);
+  const [harnessStatus, setHarnessStatus] = useState<{ state: string; error?: string; baseUrl?: string | null } | null>(null);
   const [root,     setRoot]     = useState("");
   const [mode,     setMode]     = useState<"trusted" | "workspace" | "ask">("workspace");
   const [uid,      setUid]      = useState("");
@@ -645,6 +646,22 @@ export function SetupWizard({ onComplete }: Props) {
   // The scan used to be a side effect of clicking the Local LLMs card. That
   // card is gone and its panel is now the opening state, so probe on arrival.
   useEffect(() => { void inspectLocal(); }, [bridge]);
+
+  useEffect(() => {
+    if (!bridge?.harness) return;
+    let active = true;
+    let receivedEvent = false;
+    const unsubscribe = bridge.harness.onStatus((status) => {
+      receivedEvent = true;
+      setHarnessStatus(status);
+    });
+    void bridge.harness.status().then((status) => {
+      if (active && !receivedEvent) setHarnessStatus(status);
+    }).catch(() => {
+      if (active && !receivedEvent) setHarnessStatus({ state: "unavailable" });
+    });
+    return () => { active = false; unsubscribe(); };
+  }, [bridge]);
 
   const proposal = localInspection
     ? proposeRunStyle(localInspection.gpus, localInspection.engines)
@@ -968,7 +985,13 @@ export function SetupWizard({ onComplete }: Props) {
                           ))}
                         </div>
                         <div className="space-y-1 rounded-lg bg-canvas/40 p-2">
-                          <StatusLine label="Local Memex harness" ok={localInspection.harness.reachable} required />
+                          <StatusLine
+                            label="Local Memex harness"
+                            ok={harnessStatus?.state === "ready"}
+                            required
+                            pending={!harnessStatus || ["starting", "restarting", "stopping"].includes(harnessStatus.state)}
+                            pendingText={harnessStatus ? harnessStatus.state : "checking…"}
+                          />
                           <StatusLine label="Open WebUI" ok={localInspection.openWebUi.reachable} />
                           <StatusLine label="ComfyUI" ok={localInspection.comfyUi.reachable} />
                         </div>

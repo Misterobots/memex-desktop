@@ -49,7 +49,6 @@ function inspection(over: Partial<LocalLlmInspection> = {}): LocalLlmInspection 
     ollama: { url: OLLAMA_UP.baseUrl!, reachable: true, models: OLLAMA_UP.models },
     openWebUi: { url: "http://127.0.0.1:3000", reachable: false },
     comfyUi: { url: "http://127.0.0.1:8188", reachable: false },
-    harness: { url: "http://[::1]:8008", reachable: true },
     recommendations: [{ model: "qwen3.8:27b", label: "Best quality", reason: "Full 27B reasoning model for setups with 24 GB+ total VRAM." }],
     engines: [OLLAMA_UP, LLAMA_QUIET],
     ...over,
@@ -75,6 +74,7 @@ function mount(options: {
    * `runtime` on the bridge is the older-preload case, and an unread topology must
    * change nothing about what a row is allowed to say or save. */
   runtime?: { nodes: () => Promise<RuntimeTopology> };
+  harnessState?: string;
 } = {}) {
   const written: RoutingConfig[] = [];
   const activated: Array<Record<string, string>> = [];
@@ -91,6 +91,7 @@ function mount(options: {
     written.push(next);
     return { ok: true, routing: next, issues: [] };
   });
+  let harnessStatusListener: ((status: { state: string; error?: string; baseUrl?: string | null }) => void) | null = null;
 
   window.memex = {
     isDesktop: true,
@@ -124,11 +125,18 @@ function mount(options: {
       pullModel: async () => ({ ok: true }),
       openOllamaDownload: async () => {},
     },
+    harness: {
+      status: async () => ({ state: options.harnessState ?? "ready", baseUrl: "http://127.0.0.1:50217" }),
+      onStatus: (cb: typeof harnessStatusListener) => { harnessStatusListener = cb; return () => { harnessStatusListener = null; }; },
+    },
     health: { check: async () => ({ agentRuntime: "connected", mempalace: "disconnected", ollama: "connected", checkedAt: "" }) },
     ...(options.runtime ? { runtime: options.runtime } : {}),
   } as unknown as typeof window.memex;
 
-  return { written, activated, lanesAsked, storeReads: () => routingGets };
+  return {
+    written, activated, lanesAsked, storeReads: () => routingGets,
+    emitHarnessStatus: (status: { state: string; error?: string; baseUrl?: string | null }) => harnessStatusListener?.(status),
+  };
 }
 
 /** The card that sets the run style, by the title the user reads. Finding it is an

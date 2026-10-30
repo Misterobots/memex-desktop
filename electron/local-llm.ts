@@ -23,13 +23,12 @@ export interface LocalLlmInspection {
   ollama: LocalServiceStatus & { models: string[] };
   openWebUi: LocalServiceStatus;
   comfyUi: LocalServiceStatus;
-  harness: LocalServiceStatus;
   /** Memory service found on this machine, if any. Absent when nothing answered. */
   mempalace?: LocalServiceStatus;
   recommendations: LocalModelRecommendation[];
   /** Installed / running / address / evidence per engine kind (engine-discovery.ts).
    * Additive to the status lines above: the wizard reads this for its engine panel and
-   * for the run-style proposal, while `ollama`/`harness` keep their old meaning. */
+   * for the run-style proposal, while the Ollama status keeps its discovery meaning. */
   engines: EngineDiscovery[];
 }
 
@@ -40,7 +39,7 @@ export interface LocalLlmInspection {
  * memory service is now written as an empty string and reported that way. */
 export const LOCAL_SERVICE_DEFAULTS = {
   ollama: "http://[::1]:11434", openWebUi: "http://127.0.0.1:3000",
-  comfyUi: "http://127.0.0.1:8188", harness: "http://[::1]:8008",
+  comfyUi: "http://127.0.0.1:8188",
 } as const;
 
 export function recommendLocalModels(gpus: LocalGpu[], systemRamGb: number): LocalModelRecommendation[] {
@@ -215,7 +214,6 @@ export async function inspectLocalLlm(
     ollama: { url: ollama?.baseUrl ?? LOCAL_SERVICE_DEFAULTS.ollama, reachable: ollama?.running === true, models: ollama?.models ?? [] },
     openWebUi: { url: LOCAL_SERVICE_DEFAULTS.openWebUi, reachable: openWebUiReachable },
     comfyUi: { url: LOCAL_SERVICE_DEFAULTS.comfyUi, reachable: comfyUiReachable },
-    harness: { url: LOCAL_SERVICE_DEFAULTS.harness, reachable: harnessReachable },
     ...(memoryUrl ? { mempalace: { url: memoryUrl, reachable: true } } : {}),
     recommendations: recommendLocalModels(gpus, systemRamGb),
   };

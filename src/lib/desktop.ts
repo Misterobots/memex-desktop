@@ -178,7 +178,6 @@ export interface LocalLlmInspection {
   ollama: { url: string; reachable: boolean; models: string[] };
   openWebUi: { url: string; reachable: boolean };
   comfyUi: { url: string; reachable: boolean };
-  harness: { url: string; reachable: boolean };
   /** Present when memory was found on this machine; absent means "not probed or not there". */
   mempalace?: { url: string; reachable: boolean };
   recommendations: Array<{ model: string; label: string; reason: string }>;
