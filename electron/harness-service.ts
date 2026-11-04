@@ -14,7 +14,7 @@ import { loadOrCreateHarnessKey } from "./harness-key";
 import { embedderEnvValue, normalizeEmbedder } from "./embedder-setting";
 import { HarnessSupervisor, type HarnessStatus } from "./harness-supervisor";
 import { nodeDeps } from "./harness-supervisor-node";
-import { applyStatusToConfig, authorizeWebSocketUrl, environmentForHarness, resolveManagedHarness } from "./managed-harness";
+import { applyStatusToConfig, authorizeWebSocketUrl, environmentForHarness, resolveManagedHarness, shouldProvisionManagedRuntime } from "./managed-harness";
 import { provisionRuntime } from "./runtime-provisioner";
 import { nodeProvisionDeps } from "./runtime-provisioner-node";
 
@@ -42,11 +42,11 @@ export class HarnessService {
         userData, isPackaged: app.isPackaged, platform: process.platform, exists: existsSync,
       });
       if (!resolution.enabled) return this.status();
-      // A specifically configured interpreter is the user's responsibility.
-      // Only the app-owned default path may be provisioned from our offline,
-      // hash-verified release payload.
-      const hasExplicitPython = !!(process.env.MEMEX_PYTHON || this.config.getHarnessSettings().python);
-      if ("error" in resolution && !hasExplicitPython) {
+      // Refresh the app-owned runtime on every managed startup. The provisioner
+      // reuses a matching manifest and atomically replaces stale installations.
+      // A specifically configured interpreter remains the user's responsibility.
+      const settings = this.config.getHarnessSettings();
+      if (shouldProvisionManagedRuntime({ resolution, env: process.env, settings })) {
         const payload = app.isPackaged ? join(process.resourcesPath, "harness", "native") : join(app.getAppPath(), "runtime", "native");
         const provisioned = await provisionRuntime(join(payload, "manifest.json"), payload, join(userData, "runtime"), nodeProvisionDeps());
         if (provisioned.state === "unavailable") { this.unavailable = provisioned.error; this.announce(); return this.status(); }
@@ -66,7 +66,8 @@ export class HarnessService {
       );
       const env = environmentForHarness(this.config.getActive(), {
         dataDir: join(userData, "harness-data"), memoryDir: join(userData, "memory"), modelsDir: join(userData, "models"),
-      }, key?.key ?? null, embedderEnvValue(this.config.getEmbedder()));
+      }, key?.key ?? null, embedderEnvValue(this.config.getEmbedder()),
+      process.env.MEMEX_SESSION_SANDBOX_NETWORK?.trim() || (process.platform === "win32" ? "bridge" : undefined));
 
       this.supervisor = new HarnessSupervisor({
         python: resolution.python, agentsDir: resolution.agentsDir, dataDir: join(userData, "harness-run"),
@@ -91,6 +92,19 @@ export class HarnessService {
     const wasRunning = this.isRunning();
     this.config.setHarnessSettings({ embedder: normalizeEmbedder(setting) });
     if (!wasRunning) return this.status();
+    await this.stop();
+    return this.startIfEnabled();
+  }
+
+  /** Save profile-scoped MCP servers and restart the managed harness to apply them. */
+  async setExternalMcpServers(value: unknown): Promise<{ servers: import("./config-store").ExternalMcpServer[]; status: ServiceStatus }> {
+    const servers = this.config.setExternalMcpServers(this.config.getActiveId(), value);
+    return { servers, status: await this.restartForProfile() };
+  }
+
+  /** Restart the managed runtime after switching profiles with profile-scoped MCP settings. */
+  async restartForProfile(): Promise<ServiceStatus> {
+    if (process.env.MEMEX_MANAGED_HARNESS !== "1" && !this.config.getHarnessSettings().managed) return this.status();
     await this.stop();
     return this.startIfEnabled();
   }
@@ -124,11 +138,26 @@ export class HarnessService {
     return authorizeWebSocketUrl(this.supervisor?.connection() ?? null, url, WEBSOCKET_PREFIXES);
   }
 
+  private readyListeners: Array<(baseUrl: string) => void> = [];
+
+  /** Called each time the harness comes up at an address it was not at before — first
+   * start, restart, or a re-provisioned runtime. Every such harness starts with whatever
+   * its own data directory holds, so state the app owns (provider keys) is pushed here. */
+  onReady(listener: (baseUrl: string) => void): void {
+    this.readyListeners.push(listener);
+    if (this.applied) listener(this.applied);
+  }
+
   private onSupervisorStatus(): void {
     const status = this.supervisor?.status() ?? { state: "stopped" as const, baseUrl: null };
     const result = applyStatusToConfig(this.config, status, this.applied);
     this.applied = result.applied;
-    if (result.changed) this.getMain()?.webContents.send("config:changed", this.config.getEffectiveActive());
+    if (result.changed) this.getMain()?.webContents.send("config:changed", this.config.getEffectiveActivePublic());
+    if (result.changed && result.applied) {
+      for (const listener of this.readyListeners) {
+        try { listener(result.applied); } catch { /* one listener must not stop the others */ }
+      }
+    }
     this.announce();
   }
 

@@ -241,6 +241,9 @@ export async function connectProvider(
   apiKey: string,
   label: string,
   fetchFn: FetchLike = fetch,
+  /** How the runtime reaches a provider outside its catalogue. Catalogue providers
+   * omit it and the runtime uses its own defaults. */
+  endpoint?: { adapter: string; baseUrl: string },
 ): Promise<ConnectResult> {
   const base = (agentRuntimeUrl || "").trim().replace(/\/+$/, "");
   if (!isHttpUrl(base)) return { ok: false, detail: "The active profile has no usable runtime address." };
@@ -259,7 +262,12 @@ export async function connectProvider(
       headers,
       // The only place this string leaves this process. Not logged, not stored, not
       // echoed back in `detail` on any path below.
-      body: JSON.stringify({ provider: target, api_key: key, label: trimmed(label, 120) }),
+      body: JSON.stringify({
+        provider: target,
+        api_key: key,
+        label: trimmed(label, 120),
+        ...(endpoint ? { adapter: endpoint.adapter, base_url: endpoint.baseUrl } : {}),
+      }),
       signal: AbortSignal.timeout(20000),
     });
     const body = await response.text();

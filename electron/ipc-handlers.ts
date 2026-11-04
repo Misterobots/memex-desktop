@@ -14,24 +14,24 @@
  *     boilerplate to trim further.
  */
 import {
-  app, ipcMain, BrowserWindow, dialog, shell,
+  app, ipcMain, BrowserWindow, dialog, shell, safeStorage,
 } from "electron";
 import {
-  readFileSync, writeFileSync, readdirSync, statSync, mkdirSync, existsSync, unlinkSync,
+  readFileSync, writeFileSync, readdirSync, statSync, mkdirSync, existsSync, unlinkSync, realpathSync,
   rmSync, renameSync, copyFileSync, cpSync,
 } from "fs";
-import { exec }      from "child_process";
+import { exec, execFile }      from "child_process";
 import { promisify } from "util";
-import { join, dirname, basename } from "path";
+import { join, dirname, basename, isAbsolute, relative, resolve, sep } from "path";
 import * as pty      from "node-pty";
-import { existingTerminalPid } from "./terminal-session";
+import { existingTerminalPid, TerminalTranscript } from "./terminal-session";
 import type { ConfigStore }       from "./config-store";
 import type { WorkspaceFirewall } from "./workspace-firewall";
 import type { LspManager }        from "./lsp-manager";
 import type { BrowserBridge }     from "./browser-bridge";
 import type { BrowserPane }       from "./browser-pane";
 import { setupDecomp } from "./decomp-setup";
-import { connectDecompAgents, startDecomp, DECOMP_INSTALL_PAGE } from "./decomp";
+import { configureDecompMemexModel, connectDecompAgents, startDecomp, readDecompStatus, installDecompAgent, decompInstallJob, decompLoginCommand, type DecompAgentKind, DECOMP_INSTALL_PAGE } from "./decomp";
 import { getCurrentUid, setCurrentUid } from "./identity";
 import { gitSummary } from "./git-summary";
 import { loadModelOnHost } from "./ollama-load";
@@ -48,6 +48,7 @@ import type { HarnessService } from "./harness-service";
 import { networkInterfaces, homedir } from "os";
 import { fetchSkillFiles, listRepoSkills, type FetchLike } from "./skill-fetch";
 import { installSkill, type InstallSource } from "./skill-install";
+import { routeRuntimeRequestUrl } from "./runtime-request-routing";
 import { DeckStore } from "./deck-store";
 import { HARNESS_PORT, MEMPALACE_PORT, OLLAMA_PORT, lanCandidates, loopbackCandidates, ollamaHosts, probeFirst } from "./service-probe";
 import { collectResidentModels, type OllamaPsModel } from "./ollama-residency";
@@ -57,16 +58,21 @@ import { createReadStream } from "fs";
 import { createHash, randomUUID } from "crypto";
 import { Readable } from "stream";
 import { enginesCapabilitiesFor, type CapabilityReport } from "./model-capabilities";
-import { runRoleMap, validateRouting } from "./routing-config";
+import { resolveRoute, runRoleMap, runRoleRoutes, validateRouting } from "./routing-config";
 import { readRuntimeTopology } from "./runtime-nodes";
 import { connectProvider, disconnectProvider, readProviderCatalog, setProviderSelection } from "./provider-keys";
+import { IMPORT_SOURCES, ProviderVault, detectTool, importModels, importSource, syncVaultToRuntime } from "./provider-vault";
 import { fireHooks }                   from "./hooks-runner";
 import { runOpenScad, type RenderParams } from "./openscad-runner";
 import { autoWireStore }                  from "./ipc-autowire";
 import { inspectLocalLlm, normalizeLocalEndpoint } from "./local-llm";
 import { discoverUnrealInstalls, validateUnrealRoot } from "./unreal-engine";
+import type { SkillApprovalContext, SkillApprovalStore } from "./skill-approval-store";
+import { scanApprovedLocalSkills } from "./local-skill-scan";
+import { ManagedGpuLaneManager } from "./gpu-lanes";
 
 const execAsync = promisify(exec);
+const execFileAsync = promisify(execFile);
 
 const LOCAL_CAD_BRIDGE_URL = "http://127.0.0.1:8790";
 
@@ -118,6 +124,7 @@ export interface IpcContext {
   config:    ConfigStore;
   firewall:  WorkspaceFirewall;
   permissions: PermissionStore;
+  skillApprovals: SkillApprovalStore;
   worktrees:  WorktreeManager;
   lsp:       LspManager;
   browser:   BrowserBridge;
@@ -133,7 +140,58 @@ export interface IpcContext {
 }
 
 export function registerAllIpc(ctx: IpcContext): void {
-  const { config, firewall, permissions, worktrees, lsp, browser, browserPane, runs, evals, artifacts, hooks, gauntletHandoffs, harness, getMain, startHealthLoop } = ctx;
+  const { config, firewall, permissions, skillApprovals, worktrees, lsp, browser, browserPane, runs, evals, artifacts, hooks, gauntletHandoffs, harness, getMain, startHealthLoop } = ctx;
+  const gpuLaneManager = new ManagedGpuLaneManager({
+    platform: process.platform,
+    run: async (command, args, timeoutMs = 30_000) => {
+      const result = await execFileAsync(command, args, { timeout: timeoutMs, windowsHide: true, maxBuffer: 8 * 1024 * 1024 });
+      return String(result.stdout ?? "");
+    },
+  });
+
+  // Local skill discovery has its own narrow approval. It never changes the
+  // general filesystem firewall used by file browsing, writes, or commands.
+  const validSkillContext = (raw: SkillApprovalContext): boolean => {
+    if (!raw || !["session", "project", "workspace"].includes(raw.scope)) return false;
+    if (typeof raw.projectPath !== "string" || !isAbsolute(raw.projectPath)) return false;
+    let realProject: string;
+    try { realProject = realpathSync(raw.projectPath); } catch { return false; }
+    const inside = (candidate: string, root: string) => {
+      const rel = relative(resolve(root), resolve(candidate));
+      return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
+    };
+    const realRoots = firewall.getPolicy().roots.flatMap((root) => {
+      try { return [realpathSync(root)]; } catch { return []; }
+    });
+    if (!realRoots.some((root) => inside(realProject, root))) return false;
+    if (raw.scope === "session" && (typeof raw.sessionId !== "string" || !raw.sessionId.trim())) return false;
+    if (raw.scope === "workspace") {
+      if (typeof raw.workspaceRoot !== "string" || !isAbsolute(raw.workspaceRoot)) return false;
+      const roots = firewall.getPolicy().roots.map((root) => root.toLowerCase());
+      if (!roots.includes(raw.workspaceRoot.toLowerCase())) return false;
+      let realWorkspace: string;
+      try { realWorkspace = realpathSync(raw.workspaceRoot); } catch { return false; }
+      if (!inside(realProject, realWorkspace)) return false;
+    }
+    return true;
+  };
+  ipcMain.handle("skills:isApproved", (_e, context: SkillApprovalContext) =>
+    validSkillContext(context) && skillApprovals.isApproved(getCurrentUid(), context));
+  ipcMain.handle("skills:listApprovals", () => skillApprovals.list(getCurrentUid()));
+  ipcMain.handle("skills:grant", (_e, context: SkillApprovalContext) => {
+    if (!validSkillContext(context)) throw new Error("Skill approval context is outside configured workspace roots");
+    return skillApprovals.grant(getCurrentUid(), context);
+  });
+  ipcMain.handle("skills:revoke", (_e, context: SkillApprovalContext) => {
+    // Revocation only removes a grant, so stale grants remain revocable even if
+    // their folder is no longer an active workspace or has been removed.
+    if (!context || !["session", "project", "workspace"].includes(context.scope)) throw new Error("Invalid skill approval scope");
+    return skillApprovals.revoke(getCurrentUid(), context);
+  });
+  ipcMain.handle("skills:scan", (_e, context: SkillApprovalContext) => {
+    if (!validSkillContext(context)) throw new Error("Skill scan context is outside configured workspace roots");
+    return scanApprovedLocalSkills(context, skillApprovals, getCurrentUid(), app.getPath("home"));
+  });
 
   // ── Identity ──────────────────────────────────────────────────────────────
   ipcMain.handle("identity:get", () => getCurrentUid());
@@ -167,10 +225,14 @@ export function registerAllIpc(ctx: IpcContext): void {
   };
   const prepareApiRequest = async (request: ApiRequest) => {
     const urls = config.getUrls();
-    const allowed = [urls.agentRuntime, urls.mempalace, urls.ollama]
-      .filter(Boolean)
-      .some((base) => request.url.startsWith(base)) || isLocalCadPrintBridge(request.url);
-    if (!allowed) throw new Error("Request target is outside the active runtime profile");
+    const saved = config.getActive();
+    const effective = config.getEffectiveActive();
+    const routedUrl = routeRuntimeRequestUrl(request.url, [urls.agentRuntime, urls.mempalace, urls.ollama], [
+      { savedBase: saved.agentRuntime, effectiveBase: effective.agentRuntime },
+      { savedBase: saved.mempalace, effectiveBase: effective.mempalace },
+    ]);
+    if (!routedUrl && !isLocalCadPrintBridge(request.url)) throw new Error("Request target is outside the active runtime profile");
+    const routedRequest = routedUrl ? { ...request, url: routedUrl } : request;
 
     const active = config.getActive();
     const headers = new Headers(request.headers);
@@ -180,16 +242,16 @@ export function registerAllIpc(ctx: IpcContext): void {
     // The local CAD bridge owns a separate workstation-only token.  Source it
     // locally so a pasted UI value cannot be stale or accidentally be an LLM
     // provider key. Never expose the token back across IPC.
-    if (isLocalCadPrintBridge(request.url)) {
+    if (isLocalCadPrintBridge(routedRequest.url)) {
       const localToken = getLocalCadBridgeToken();
       if (localToken) headers.set("Authorization", `Bearer ${localToken}`);
     } else if (active.providerType === "external" && active.apiKey) {
       headers.set("Authorization", `Bearer ${active.apiKey}`);
     }
     // This credential is launch-only and stays in the Electron main process.
-    for (const [name, value] of Object.entries(harness?.headersFor(request.url) ?? {})) headers.set(name, value);
+    for (const [name, value] of Object.entries(harness?.headersFor(routedRequest.url) ?? {})) headers.set(name, value);
 
-    return { headers, request };
+    return { headers, request: routedRequest };
   };
 
   ipcMain.handle("harness:status", () => harness?.status() ?? { state: "disabled" });
@@ -199,11 +261,13 @@ export function registerAllIpc(ctx: IpcContext): void {
     const status = await (harness?.setEmbedder(setting) ?? Promise.resolve({ state: "disabled" }));
     return { embedder: config.getEmbedder(), status };
   });
+  ipcMain.handle("harness:setExternalMcpServers", (_e, servers: unknown) =>
+    harness?.setExternalMcpServers(servers) ?? Promise.reject(new Error("Enable the managed local runtime to connect MCP servers.")));
   ipcMain.handle("harness:authorizeWebSocket", (_e, url: string) => harness?.authorizeWebSocket(url) ?? null);
 
   ipcMain.handle("api:request", async (_e, request: ApiRequest) => {
     const prepared = await prepareApiRequest(request);
-    const response = await fetch(request.url, {
+    const response = await fetch(prepared.request.url, {
       method: request.method ?? "GET",
       headers: prepared.headers,
       body: request.body,
@@ -224,8 +288,13 @@ export function registerAllIpc(ctx: IpcContext): void {
     const send = (kind: "response" | "chunk" | "done" | "error", value?: unknown) =>
       event.sender.send(`api:stream:${streamId}`, { kind, value });
     try {
+      const runtimeStatus = harness?.status();
+      const isRuntimeRequest = routeRuntimeRequestUrl(request.url, [config.getUrls().agentRuntime]) !== null;
+      if (isRuntimeRequest && runtimeStatus && !["ready", "disabled"].includes(runtimeStatus.state)) {
+        throw new Error(`Local Memex runtime is ${runtimeStatus.state}; the request was not submitted. Check runtime startup status before retrying.`);
+      }
       const prepared = await prepareApiRequest(request);
-      const response = await fetch(request.url, {
+      const response = await fetch(prepared.request.url, {
         method: request.method ?? "GET",
         headers: prepared.headers,
         body: request.body,
@@ -373,6 +442,7 @@ export function registerAllIpc(ctx: IpcContext): void {
 
   // ── PTY (workspace-gated) ─────────────────────────────────────────────────
   const ptyProcesses = new Map<string, pty.IPty>();
+  const ptyTranscripts = new Map<string, TerminalTranscript>();
 
   ipcMain.handle("pty:create", async (_e, id: string, cwd?: string) => {
     if (!await firewall.checkPty(cwd, getMain())) throw new Error("Permission denied");
@@ -381,7 +451,9 @@ export function registerAllIpc(ctx: IpcContext): void {
     // second renderer mount must reconnect to the existing PTY rather than
     // replace it (and orphan the original process).
     const existingPid = existingTerminalPid(ptyProcesses, id);
-    if (existingPid !== undefined) return { pid: existingPid };
+    if (existingPid !== undefined) return { pid: existingPid, reattached: true, ...ptyTranscripts.get(id)!.snapshot() };
+    const transcript = new TerminalTranscript();
+    ptyTranscripts.set(id, transcript);
     const sh = process.platform === "win32" ? "powershell.exe" : (process.env.SHELL ?? "bash");
     const p  = pty.spawn(sh, [], {
       name: "xterm-color", cols: 120, rows: 36,
@@ -389,13 +461,21 @@ export function registerAllIpc(ctx: IpcContext): void {
       env: process.env as Record<string, string>,
     });
     ptyProcesses.set(id, p);
-    p.onData((data)         => getMain()?.webContents.send(`pty:data:${id}`, data));
-    p.onExit(({ exitCode }) => { getMain()?.webContents.send(`pty:exit:${id}`, exitCode); ptyProcesses.delete(id); });
-    return { pid: p.pid };
+    p.onData((data) => {
+      const sequence = transcript.append(data);
+      getMain()?.webContents.send(`pty:data:${id}`, data, sequence);
+    });
+    p.onExit(({ exitCode }) => {
+      if (ptyProcesses.get(id) !== p) return;
+      getMain()?.webContents.send(`pty:exit:${id}`, exitCode);
+      ptyProcesses.delete(id);
+      ptyTranscripts.delete(id);
+    });
+    return { pid: p.pid, reattached: false, ...transcript.snapshot() };
   });
   ipcMain.handle("pty:write",  (_e, id, data)       => ptyProcesses.get(id)?.write(data));
   ipcMain.handle("pty:resize", (_e, id, cols, rows) => ptyProcesses.get(id)?.resize(cols, rows));
-  ipcMain.handle("pty:kill",   (_e, id)             => { ptyProcesses.get(id)?.kill(); ptyProcesses.delete(id); });
+  ipcMain.handle("pty:kill",   (_e, id)             => { ptyProcesses.get(id)?.kill(); });
 
   // ── App / dialog ──────────────────────────────────────────────────────────
   ipcMain.handle("dialog:openFolder", async () => {
@@ -507,6 +587,38 @@ export function registerAllIpc(ctx: IpcContext): void {
   // itself is the sandboxed browserPane above.
   ipcMain.handle("decomp:start",   () => startDecomp());
   ipcMain.handle("decomp:connect", (_e, listOnly?: boolean) => connectDecompAgents(listOnly === true));
+  ipcMain.handle("decomp:status", () => readDecompStatus());
+  ipcMain.handle("decomp:installAgent", (_e, kind: DecompAgentKind) => installDecompAgent(kind));
+  ipcMain.handle("decomp:installJob", (_e, id: string) => decompInstallJob(id));
+  ipcMain.handle("decomp:loginCommand", async (_e, kind: DecompAgentKind) => {
+    const state = await readDecompStatus();
+    if (state.status !== "ok") throw new Error(state.output);
+    if (state.runtime === "docker") throw new Error("Open decomp shell to sign in inside Decomp's container.");
+    return decompLoginCommand(kind);
+  });
+  ipcMain.handle("decomp:open", async () => {
+    const result = await startDecomp();
+    if (result.status !== "ready") return { status: result.status, output: result.status === "error" ? result.message : "Set up Decomp from the Dev → Decomp pane first." };
+    await shell.openExternal(result.url);
+    return { status: "ok", output: "Decomp opened in your browser." };
+  });
+  ipcMain.handle("decomp:useMemexModel", async () => {
+    const errors = config.getRoutingErrors();
+    if (errors.length) return { status: "error", output: `Memex routing needs attention first: ${errors[0]!.message}` };
+    const routing = config.getRouting();
+    const resolved = resolveRoute(routing, "code");
+    if (!resolved.target) return { status: "error", output: "Assign a local model to the Code route in Settings → Routing first." };
+    const engine = routing.engines[resolved.target.engine];
+    if (!engine || (engine.kind !== "ollama" && engine.kind !== "llama.cpp")) {
+      return { status: "error", output: "The Memex Code route must use an Ollama or llama.cpp engine for Decomp's local model option." };
+    }
+    return configureDecompMemexModel({
+      engineKind: engine.kind,
+      engineId: resolved.target.engine,
+      baseUrl: engine.baseUrl,
+      model: resolved.target.model,
+    });
+  });
   ipcMain.handle("decomp:setup", () => setupDecomp((line) => getMain()?.webContents.send("decomp:setup-progress", line)));
   ipcMain.handle("decomp:installPage", () => shell.openExternal(DECOMP_INSTALL_PAGE));
 
@@ -591,20 +703,19 @@ export function registerAllIpc(ctx: IpcContext): void {
   // Aliased — existing channel names predate/differ from ConfigStore's
   // actual method names (save/delete vs saveProfile/deleteProfile, etc.).
   autoWireStore("config", config, {
-    getAll: "getAll", getActive: "getActive", save: "saveProfile", delete: "deleteProfile",
+    getAll: "getAllPublic", getActive: "getActivePublic", save: "saveProfile", delete: "deleteProfile",
     getUrls: "getUrls", getWizardDone: "getWizardComplete",
   });
   ipcMain.handle("config:setWizardDone", () => {
     config.setWizardComplete();
-    const marker = join(dirname(process.resourcesPath), ".memex-setup-required");
-    if (existsSync(marker)) unlinkSync(marker);
   });
   ipcMain.handle("config:requireWizard", () => config.requireWizard());
-  ipcMain.handle("config:setActive", (_e, id: string) => {
+  ipcMain.handle("config:setActive", async (_e, id: string) => {
     const ok = config.setActive(id);
     if (ok) {
-      getMain()?.webContents.send("config:changed", config.getActive());
+      getMain()?.webContents.send("config:changed", config.getActivePublic());
       startHealthLoop();
+      await harness?.restartForProfile();
     }
     return ok;
   });
@@ -765,13 +876,71 @@ export function registerAllIpc(ctx: IpcContext): void {
   // the state a picker has to say out loud rather than resolve quietly.
   ipcMain.handle("routing:get", () => config.getRoutingState());
   // Refused writes return the issues and change nothing — see ConfigStore.saveRouting.
-  ipcMain.handle("routing:set", (_e, next: unknown) => config.saveRouting(next));
+  ipcMain.handle("routing:set", (_e, next: unknown) => {
+    const result = config.saveRouting(next);
+    if (result.ok) getMain()?.webContents.send("routing:changed");
+    return result;
+  });
   // Checked against the pure validator only: this channel cannot write.
   ipcMain.handle("routing:validate", (_e, next: unknown) => validateRouting(next));
   // The role map for one run (D1c). Reads the stored table and answers a sparse
   // role->model object; it takes no argument, so the renderer cannot ask main to
   // resolve a routing table that was never saved.
   ipcMain.handle("routing:runMap", () => runRoleMap(config.getRouting()));
+  // Lane-aware assignments are read from main-process config; the renderer
+  // cannot submit an endpoint to this resolver.
+  ipcMain.handle("routing:runRoutes", () => runRoleRoutes(config.getRouting()));
+
+  // Managed GPU lanes are separate Ollama containers, created only after the
+  // renderer's explicit Start action. Existing Ollama services are never changed.
+  ipcMain.handle("gpuLanes:list", async () => gpuLaneManager.list());
+  ipcMain.handle("gpuLanes:start", async (_e, arg: { uuid?: string; runtimeHost?: string }) => {
+    const uuid = String(arg?.uuid ?? "").trim();
+    const runtimeHost = String(arg?.runtimeHost ?? "http://127.0.0.1").trim();
+    let runtimeUrl: URL;
+    try {
+      runtimeUrl = new URL(runtimeHost);
+      if (!(["http:", "https:"].includes(runtimeUrl.protocol) && runtimeUrl.hostname
+          && !runtimeUrl.username && !runtimeUrl.password && !runtimeUrl.search && !runtimeUrl.hash
+          && ["", "/"].includes(runtimeUrl.pathname))) throw new Error("invalid origin");
+    } catch {
+      return { ok: false, error: "Enter the HTTP(S) host the harness can use to reach this machine, such as http://127.0.0.1 or http://host.docker.internal." };
+    }
+    const current = config.getRoutingState();
+    if (current.errors.length) return { ok: false, error: `Fix routing configuration first: ${current.errors.map((issue) => issue.message).join("; ")}` };
+    try {
+      const lane = await gpuLaneManager.start(uuid);
+      const desktopUrl = new URL(lane.baseUrl!);
+      runtimeUrl.port = desktopUrl.port;
+      const engine = {
+        kind: "ollama" as const,
+        label: `${lane.gpuName} · GPU lane`,
+        baseUrl: lane.baseUrl!,
+        runtimeBaseUrl: runtimeUrl.origin,
+        gpuUuid: lane.gpuUuid,
+        managedGpuLane: true,
+      };
+      const next = {
+        ...current.routing,
+        engines: { ...current.routing.engines, [lane.engineId]: engine },
+        routing: current.routing.routing,
+      };
+      const saved = config.saveRouting(next);
+      if (!saved.ok) return { ok: false, error: saved.issues.map((issue) => issue.message).join("; ") };
+      getMain()?.webContents.send("routing:changed");
+      return { ok: true, lane: { ...lane, runtimeBaseUrl: runtimeUrl.origin } };
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : "Could not start the GPU-pinned Ollama lane" };
+    }
+  });
+  ipcMain.handle("gpuLanes:stop", async (_e, uuid: string) => {
+    try {
+      await gpuLaneManager.stop(String(uuid ?? ""));
+      return { ok: true };
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : "Could not stop the GPU lane" };
+    }
+  });
   // Runtime-reported node topology (D5). Takes no argument: main reads the active
   // profile's own stored address, so the renderer cannot aim this at a host of its
   // choosing. Read-only and never written to `config.json` — which hosts exist and
@@ -788,12 +957,21 @@ export function registerAllIpc(ctx: IpcContext): void {
   // user. `connect` is the one channel that carries a secret: it is passed straight
   // to the harness, which stores it encrypted, and nothing here writes it to
   // `config.json` or returns it.
+  // The managed harness refuses any request without its per-launch secret, so every
+  // call to the runtime below goes through `headersFor`, which returns it only for the
+  // harness's own address and nothing for any other host.
+  const runtimeFetch = ((input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+    const extra = harness?.headersFor(String(input)) ?? {};
+    const headers = new Headers(init?.headers);
+    for (const [name, value] of Object.entries(extra)) headers.set(name, value);
+    return fetch(input, { ...init, headers });
+  }) as typeof fetch;
   ipcMain.handle("providers:catalog", () =>
-    readProviderCatalog(config.getUrls().agentRuntime, getCurrentUid(), fetch));
+    readProviderCatalog(config.getUrls().agentRuntime, getCurrentUid(), runtimeFetch));
   ipcMain.handle("providers:connect", (_e, provider: string, apiKey: string, label: string) =>
-    connectProvider(config.getUrls().agentRuntime, getCurrentUid(), provider, apiKey, label, fetch));
+    connectProvider(config.getUrls().agentRuntime, getCurrentUid(), provider, apiKey, label, runtimeFetch));
   ipcMain.handle("providers:disconnect", (_e, provider: string) =>
-    disconnectProvider(config.getUrls().agentRuntime, getCurrentUid(), provider, fetch));
+    disconnectProvider(config.getUrls().agentRuntime, getCurrentUid(), provider, runtimeFetch));
   // D7 — which of a gateway's models this user is offered. Same no-address rule as
   // above, and the array is passed through a guard rather than trusted: this channel
   // can write a preference, and a non-array from a compromised renderer still cannot
@@ -804,8 +982,79 @@ export function registerAllIpc(ctx: IpcContext): void {
       getCurrentUid(),
       provider,
       Array.isArray(models) ? models as string[] : [],
-      fetch,
+      runtimeFetch,
     ));
+
+  // ── Provider importer (app-owned vault) ───────────────────────────────────
+  // Credentials belong to the user, not to a profile: these channels work with the
+  // runtime down or stale. The key crosses IPC once (import) and is stored encrypted
+  // by main; nothing returns it. Only the provider's own host (or the custom
+  // endpoint the user typed) ever receives it, and the runtime gets it only through
+  // `vault:sync`, to the profile URL the user already trusts.
+  const vault = new ProviderVault(
+    {
+      read: () => { try { return readFileSync(join(app.getPath("userData"), "provider-vault.json"), "utf-8"); } catch { return null; } },
+      write: (text) => writeFileSync(join(app.getPath("userData"), "provider-vault.json"), text, "utf-8"),
+    },
+    {
+      isAvailable: () => safeStorage.isEncryptionAvailable(),
+      encrypt: (plain) => safeStorage.encryptString(plain).toString("base64"),
+      decrypt: (blob) => safeStorage.decryptString(Buffer.from(blob, "base64")),
+    },
+  );
+  ipcMain.handle("vault:sources", () => IMPORT_SOURCES.map(({ id, label, note, kind }) => ({ id, label, note: note ?? null, kind, needsEndpoint: id === "custom" })));
+  // Tools (Claude Code, Codex) are found on this machine and keep their own sign-in:
+  // nothing is asked for, stored or read beyond `--version` and Codex's model name.
+  ipcMain.handle("vault:detect", async (_e, sourceId: string) => {
+    const source = importSource(String(sourceId));
+    if (!source || source.kind !== "tool") return { ok: false, detail: "Unknown tool.", models: [] };
+    const result = await detectTool(source, {
+      version: async (command) => {
+        try {
+          const { stdout } = await promisify(execFile)(command, ["--version"], { timeout: 8000, windowsHide: true, shell: process.platform === "win32" });
+          return String(stdout).trim() || null;
+        } catch { return null; }
+      },
+      readCodexConfig: () => { try { return readFileSync(join(app.getPath("home"), ".codex", "config.toml"), "utf-8"); } catch { return null; } },
+    });
+    if (result.ok) vault.put(source, "", result.models);
+    return result;
+  });
+  ipcMain.handle("vault:list", () => vault.list());
+  ipcMain.handle("vault:import", async (_e, sourceId: string, apiKey: string, endpoint?: string) => {
+    const source = importSource(String(sourceId));
+    if (!source) return { ok: false, detail: "Unknown provider.", models: [] };
+    const result = await importModels(source, String(apiKey ?? ""), endpoint, fetch);
+    if (!result.ok) return result;
+    const saved = vault.put(source, String(apiKey), result.models, endpoint);
+    return saved.ok ? result : { ...result, ok: false, detail: saved.detail };
+  });
+  ipcMain.handle("vault:refresh", async (_e, sourceId: string) => {
+    const source = importSource(String(sourceId));
+    const key = source ? vault.keyFor(source.id) : null;
+    const entry = vault.list().find((e) => e.id === sourceId);
+    if (!source || !key || !entry) return { ok: false, detail: "Nothing stored for that provider.", models: [] };
+    const result = await importModels(source, key, entry.baseUrl, fetch);
+    if (result.ok) vault.put(source, key, result.models, entry.baseUrl, entry.label);
+    return result;
+  });
+  ipcMain.handle("vault:select", (_e, sourceId: string, models: unknown) =>
+    vault.select(String(sourceId), Array.isArray(models) ? models.map(String) : []));
+  ipcMain.handle("vault:remove", (_e, sourceId: string) => vault.remove(String(sourceId)));
+  ipcMain.handle("vault:sync", () => syncVaultToRuntime(vault, config.getUrls().agentRuntime, getCurrentUid(), runtimeFetch));
+  // The vault is the source of truth; a harness that just came up holds only what its
+  // own data directory had. Push to it without waiting for the user to touch Settings,
+  // then tell the window so the picker re-reads the models it now offers.
+  harness?.onReady(() => {
+    void syncVaultToRuntime(vault, config.getUrls().agentRuntime, getCurrentUid(), runtimeFetch)
+      .then((rows) => {
+        // Outcome per provider, never a key: the one trace of this push when the
+        // runtime's local-secret gate refuses it before its own request log.
+        console.info("[vault] pushed to runtime:", rows.map((r) => `${r.id} ${r.ok ? "ok" : `failed (${r.detail})`}`).join("; ") || "nothing stored");
+        BrowserWindow.getAllWindows().forEach((w) => w.webContents.send("vault:synced"));
+      })
+      .catch((error) => console.warn("[vault] push to runtime failed:", error instanceof Error ? error.message : error));
+  });
 
   // ── Ollama model list ─────────────────────────────────────────────────────
   // No renderer call site remains — the picker reads `engines:models` now. Left
@@ -1005,7 +1254,7 @@ export function registerAllIpc(ctx: IpcContext): void {
       return { ok: false, error: error instanceof Error ? error.message : "Could not pull model" };
     }
   });
-  ipcMain.handle("localLlm:activate", (_e, payload: {
+  ipcMain.handle("localLlm:activate", async (_e, payload: {
     harnessUrl: string; mempalaceUrl: string; ollamaUrl: string; openWebUiUrl?: string; comfyUiUrl?: string; model: string;
   }) => {
     const profile = config.saveProfile({
@@ -1024,8 +1273,9 @@ export function registerAllIpc(ctx: IpcContext): void {
       defaultModel: payload.model,
     });
     config.setActive(profile.id);
-    getMain()?.webContents.send("config:changed", profile);
+    getMain()?.webContents.send("config:changed", config.getActivePublic());
     startHealthLoop();
+    await harness?.restartForProfile();
     return profile;
   });
 

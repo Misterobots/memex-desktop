@@ -1,6 +1,6 @@
 import { useRef, useState, useCallback, useEffect } from "react";
 import { defaultRunPreferences, sessionScopeKey, useStore } from "../../lib/store";
-import { runRoleModels, streamChat } from "../../lib/sse-stream";
+import { runRoleModels, runRoleRoutes, streamChat } from "../../lib/sse-stream";
 import { desktop, type GauntletHandoff } from "../../lib/desktop";
 import {
   attachmentPayloads, formatAttachmentSize, makeTextAttachment, MAX_TEXT_ATTACHMENTS,
@@ -10,6 +10,7 @@ import {
 import { pushSession } from "../../lib/conv-sync";
 import { extractConversationMemory } from "../../lib/memex-client";
 import { collectiveDebateContinuation, debateFocusFromPrompt } from "../../lib/collective-continuation";
+import { codeContinuationContext, isCodeContinuationPrompt } from "../../lib/code-continuation";
 import { listTasksDetailed } from "../../lib/tasks-api";
 import { MODE_FLAGS, MODE_LABELS, type AppTab, type ExperienceId, type MemexMode, type ChatMessage, type MessageEvent } from "../../types/memex";
 import { ModelPickerPopover } from "./ModelPickerPopover";
@@ -18,13 +19,7 @@ import { RunControls } from "../chat/VerbosityControl";
 
 /** General conversation intentionally excludes production-only Gauntlet work. */
 export const CHAT_MODES: MemexMode[] = ["chat", "swarm", "research", "design", "think", "plan"];
-/**
- * Code is its own mode, not a side effect of the orchestrators: one coordinator
- * drives the project and calls Pioneers in as the scope needs them. Collective
- * and Gauntlet sit beside it for perspective research and for reviewed project
- * work respectively, and Plan/Think stay available because both are things you
- * can want about an open project.
- */
+/** Code requests coordinate project work; Collective/Gauntlet add their own research and review contracts. */
 export const CODE_MODES: MemexMode[] = ["code", "swarm", "gauntlet", "plan", "think"];
 
 const MODE_DOT: Record<MemexMode, string> = {
@@ -251,6 +246,7 @@ interface InputBarProps {
 
 export function InputBar({ extraFlags = {}, lockMode, lockModeLabel, placeholder, experience = "chat", workspaceKey, disabledReason, prefillText, modeOptions, defaultMode }: InputBarProps) {
   const [text, setText] = useState("");
+  const [coordinatorResume, setCoordinatorResume] = useState<{ sessionId: string; coordination_id: string; replay_worker_ids: string[] } | null>(null);
   const [modeOpen, setModeOpen] = useState(false);
   const [modeNotice, setModeNotice] = useState("");
   const [plusMenuOpen, setPlusMenuOpen] = useState(false);
@@ -294,13 +290,25 @@ export function InputBar({ extraFlags = {}, lockMode, lockModeLabel, placeholder
     skipGauntletDraftPersistRef.current = true;
     setGauntletBar(useStore.getState().workspaceDrafts[gauntletDraftKey] ?? "");
   }, [gauntletDraftKey]);
+  // A store write re-serialises every persisted session into localStorage on the UI
+  // thread, so writing per keystroke made typing lag. Coalesce to the last value and
+  // flush it when the task changes or the composer unmounts so nothing typed is lost.
+  const pendingDraftRef = useRef<{ key: string; text: string } | null>(null);
+  const flushDraft = useCallback(() => {
+    const pending = pendingDraftRef.current;
+    pendingDraftRef.current = null;
+    if (pending) useStore.getState().setWorkspaceDraft(pending.key, pending.text);
+  }, []);
   useEffect(() => {
     if (draftKeyRef.current !== draftKey || skipDraftPersistRef.current) {
       skipDraftPersistRef.current = false;
       return;
     }
-    useStore.getState().setWorkspaceDraft(draftKey, text);
-  }, [draftKey, text]);
+    pendingDraftRef.current = { key: draftKey, text };
+    const timer = window.setTimeout(flushDraft, 400);
+    return () => window.clearTimeout(timer);
+  }, [draftKey, text, flushDraft]);
+  useEffect(() => flushDraft, [draftKey, flushDraft]);
   useEffect(() => {
     if (gauntletDraftKeyRef.current !== gauntletDraftKey || skipGauntletDraftPersistRef.current) {
       skipGauntletDraftPersistRef.current = false;
@@ -321,6 +329,18 @@ export function InputBar({ extraFlags = {}, lockMode, lockModeLabel, placeholder
     setText(prefillText);
     textareaRef.current?.focus();
   }, [prefillText]);
+
+  useEffect(() => {
+    const receive = (event: Event) => {
+      const detail = (event as CustomEvent).detail;
+      if (detail?.sessionId !== activeSession(experience, workspaceKey)?.id) return;
+      setCoordinatorResume(detail);
+      setText(`Resume interrupted coordination ${detail.coordination_id}`);
+      textareaRef.current?.focus();
+    };
+    window.addEventListener("chat:coordinator-resume", receive);
+    return () => window.removeEventListener("chat:coordinator-resume", receive);
+  }, [experience, workspaceKey, activeSession]);
 
   // Native quick-entry and capability-recovery cards hand off a proposed
   // follow-up through this event. Prefill rather than auto-send so the user
@@ -480,9 +500,10 @@ export function InputBar({ extraFlags = {}, lockMode, lockModeLabel, placeholder
   const submit = useCallback(async () => {
     const content = text.trim();
     if (!content || streaming || disabledReason) return;
+    const recoveryRequested = coordinatorResume?.sessionId === activeSession(experience, workspaceKey)?.id && content === `Resume interrupted coordination ${coordinatorResume?.coordination_id}` ? coordinatorResume : undefined;
     // Browser/dev mode has no durable desktop checkpoint to resolve a resume
     // request from, so it still requires the bar up front.
-    if (mode === "gauntlet" && !gauntletBar.trim() && !desktop()?.gauntlet) {
+    if (!recoveryRequested && mode === "gauntlet" && !gauntletBar.trim() && !desktop()?.gauntlet) {
       setGauntletError("Choose a named, fetchable reference for the quality bar before starting the Gauntlet.");
       return;
     }
@@ -508,6 +529,7 @@ export function InputBar({ extraFlags = {}, lockMode, lockModeLabel, placeholder
     useStore.getState().clearWorkspaceDraft(draftKey);
     useStore.getState().clearWorkspaceDraft(gauntletDraftKey);
     setText("");
+    setCoordinatorResume(null);
     setAttachments([]);
     setAttachmentNotice("");
     setGauntletBar("");
@@ -538,7 +560,13 @@ export function InputBar({ extraFlags = {}, lockMode, lockModeLabel, placeholder
     const syncSession = () => syncSessionById(sessionId);
     syncSession();
 
-    const history = (session?.messages ?? []).map((m) => ({ role: m.role, content: m.content }));
+    const previousMessages = session?.messages ?? [];
+    const history = previousMessages.map((m) => ({ role: m.role, content: m.content }));
+    if (experience === "code" && mode === "code" && isCodeContinuationPrompt(content)) {
+      const lastWorked = [...previousMessages].reverse().find((message) => message.role === "assistant" && message.events?.length);
+      const recovered = lastWorked ? codeContinuationContext(lastWorked.events ?? []) : "";
+      if (recovered) history.push({ role: "assistant", content: recovered });
+    }
     history.push({ role: "user", content });
 
     let accumulated = "";
@@ -547,7 +575,7 @@ export function InputBar({ extraFlags = {}, lockMode, lockModeLabel, placeholder
     let handoffId: string | undefined;
     let handoffPacket: GauntletHandoff | null = null;
     const bridge = desktop();
-    if (mode === "gauntlet" && bridge?.gauntlet) {
+    if (!recoveryRequested && mode === "gauntlet" && bridge?.gauntlet) {
       const mentionedId = content.match(/Resume Gauntlet checkpoint\s+([\w-]+)/i)?.[1];
       const continuationText = content.replace(/^\s*start\s+fresh\s*[:,-]?\s*/i, "").trim() || content;
       const sessionPackets = await bridge.gauntlet.forSession(sessionId);
@@ -562,7 +590,7 @@ export function InputBar({ extraFlags = {}, lockMode, lockModeLabel, placeholder
         setGauntletError("Choose a named, fetchable reference for the quality bar before starting the Gauntlet.");
         return;
       }
-      const created = previous?.status === "cancelled"
+      const created = previous && (previous.status === "cancelled" || previous.status === "needs_input")
         ? await bridge.gauntlet.resume(previous.id, content) ?? previous
         : previous ?? await bridge.gauntlet.create({
         sessionId, workspaceKey, role: "coordinator", goal: continuationText, qualityBar: gauntletBar.trim(),
@@ -585,12 +613,13 @@ export function InputBar({ extraFlags = {}, lockMode, lockModeLabel, placeholder
       });
       syncSession();
     }
-    const roleModels = await runRoleModels();
+    const [roleModels, roleRoutes] = await Promise.all([runRoleModels(), runRoleRoutes()]);
     const stop = streamChat({
       messages: history,
       mode,
       model: selectedModel,
       roleModels,
+      roleRoutes,
       // Routines are ordinary repeatable-work requests, not Product Workshop
       // discovery sessions. Tell the router to keep this workspace in the
       // conversational path even when the prompt is ambiguous.
@@ -610,6 +639,7 @@ export function InputBar({ extraFlags = {}, lockMode, lockModeLabel, placeholder
           clarifications: handoffPacket?.clarifications ?? [],
       } : undefined,
       collectiveDebate: collectiveDebate ?? undefined,
+      coordinatorResume: recoveryRequested ?? undefined,
       attachments: outgoingAttachments,
       modeFlags: { ...MODE_FLAGS[mode], ...extraFlags, ...(runPreferences.reasoningEffort === "high" ? { ultrathink_mode: true } : {}) },
       sessionId,
@@ -685,7 +715,7 @@ export function InputBar({ extraFlags = {}, lockMode, lockModeLabel, placeholder
       },
     });
     setStreaming(sessionId, true, stop);
-  }, [text, streaming, disabledReason, mode, experience, workspaceKey, extraFlags, runPreferences, gauntletBar, attachments, draftKey, gauntletDraftKey]);
+  }, [coordinatorResume, text, streaming, disabledReason, mode, experience, workspaceKey, extraFlags, runPreferences, gauntletBar, attachments, draftKey, gauntletDraftKey]);
 
   const [slashIndex, setSlashIndex] = useState(0);
   const [slashDismissed, setSlashDismissed] = useState(false);

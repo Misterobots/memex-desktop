@@ -11,6 +11,9 @@ prometheus_client==0.26.0
 PyJWT==2.15.1
 nvidia-ml-py==13.615.71
 phidata==2.7.10
+SQLAlchemy==2.0.55
+docker==7.2.0
+pywin32==312
 ollama==0.6.3
 mempalace==3.10.0
 chromadb==1.5.9
@@ -19,3 +22,18 @@ tokenizers==0.23.2
 huggingface_hub==1.33.0
 numpy==2.4.6
 networkx==3.6.1
+# Fernet for every stored secret: provider API keys (provider_keys.py) and GitHub
+# tokens (github_oauth.py) both go through memex_db/secrets.py. Without it, adding
+# a provider fails at the runtime with "the 'cryptography' package is required".
+cryptography==50.0.2
+# The optional features BUNDLING.md recommended shipping. Each import is lazy or
+# guarded, so a missing one does not stop the harness — it silently disables the
+# feature, which is how these went unnoticed:
+anthropic==2.4.0         # providers/anthropic_provider.py, phi's Claude model
+openai==3.44.0           # phi's OpenAILike/OpenRouter import it; without it no provider chat works
+pypdf==6.21.4            # PDF text from project resources (coordination/project_resources.py)
+ddgs==9.16.1             # web search tool (tools/web_browser.py)
+tree-sitter==0.26.0      # shell-command parsing for the safety checks (tools/bash_parser.py)
+tree-sitter-bash==0.25.1
+pillow==13.0.0           # image handling
+trimesh==5.2.0           # CAD handlers (handlers/cad.py, main.py)

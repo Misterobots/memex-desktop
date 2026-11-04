@@ -5,6 +5,8 @@
  */
 import type { RunRecord, RunEvent, EvalCase, EvalResult, ConnectionStatus } from "../types/memex";
 import type { AgentBuild } from "./deck-format";
+import type { DecompAgentKind, DecompStatus, DecompCommandResult } from "../../electron/decomp";
+import type { SkillApprovalContext, SkillApprovalRecord } from "../../electron/skill-approval-store";
 // The D2 routing types are re-exported rather than mirrored here, because the
 // renderer resolves routes with the main process's own `resolveRoute` from
 // electron/routing-config.ts. Two copies of the shape would mean two copies of the
@@ -15,6 +17,7 @@ import type {
 // Re-exported rather than mirrored, same reason as the routing types above: the
 // discovery verdict is one shape decided in electron/engine-discovery.ts.
 import type { EngineDiscovery } from "../../electron/engine-discovery";
+import type { GpuLane } from "../../electron/gpu-lanes";
 import type { CapabilityReport } from "../../electron/model-capabilities";
 import type { RuntimeTopology } from "../../electron/runtime-nodes";
 import type {
@@ -22,7 +25,7 @@ import type {
 } from "../../electron/provider-keys";
 export type {
   RoutingConfig, RoutingIssue, RoutingResult, RoutingRow, RoutingState, RuneRole, RunStyle, EngineDiscovery,
-  CapabilityReport, RuntimeTopology,
+  CapabilityReport, RuntimeTopology, GpuLane,
   ConnectResult, ProviderCatalog, ProviderInfo, ProviderModel, SelectionResult,
 };
 export type { RunRecord, RunEvent, EvalCase, EvalResult };
@@ -144,6 +147,8 @@ export interface EngineDescriptor {
   kind: "ollama" | "llama.cpp";
   baseUrl: string;
   label?: string;
+  managedGpuLane?: boolean;
+  gpuUuid?: string;
 }
 
 /** One model as the registry normalises it, for either engine kind. */
@@ -174,7 +179,10 @@ export interface PickedModelFile {
 
 export interface LocalLlmInspection {
   systemRamGb: number;
-  gpus: Array<{ name: string; vramGb: number; id?: string; index?: number; selectionSupported?: boolean }>;
+  gpus: Array<{
+    name: string; vramGb: number; memoryUsedGb?: number; utilizationPercent?: number;
+    id?: string; index?: number; selectionSupported?: boolean;
+  }>;
   ollama: { url: string; reachable: boolean; models: string[] };
   openWebUi: { url: string; reachable: boolean };
   comfyUi: { url: string; reachable: boolean };
@@ -237,6 +245,7 @@ export interface RuntimeProfile {
   defaultModelSource?: "engine" | "gateway";
   localServices?: { openWebUi?: string; comfyUi?: string };
   apiKey?:      string; // only present when providerType === "external"
+  externalMcpServers?: Array<{ id: string; name: string; transport: "stdio" | "streamable-http"; command?: string; args?: string[]; url?: string; enabled: boolean }>;
   readonly?:    boolean;
 }
 
@@ -271,6 +280,7 @@ export interface MemexBridge {
     setManaged: (enabled: boolean) => Promise<{ state: string; error?: string; baseUrl?: string | null }>;
     getEmbedder: () => Promise<{ provider: "gemma" | "ollama"; model?: string }>;
     setEmbedder: (setting: { provider: "gemma" | "ollama"; model?: string }) => Promise<{ embedder: { provider: "gemma" | "ollama"; model?: string }; status: { state: string; error?: string } }>;
+    setExternalMcpServers: (servers: unknown) => Promise<{ servers: NonNullable<RuntimeProfile["externalMcpServers"]>; status: { state: string; error?: string } }>;
     authorizeWebSocket: (url: string) => Promise<string | null>;
     onStatus: (cb: (status: { state: string; error?: string; baseUrl?: string | null }) => void) => () => void;
   };
@@ -305,11 +315,11 @@ export interface MemexBridge {
   };
 
   pty: {
-    create:  (id: string, cwd?: string)               => Promise<{ pid: number }>;
+    create:  (id: string, cwd?: string)               => Promise<{ pid: number; reattached?: boolean; replay?: string; sequence?: number }>;
     write:   (id: string, data: string)               => Promise<void>;
     resize:  (id: string, cols: number, rows: number) => Promise<void>;
     kill:    (id: string)                             => Promise<void>;
-    onData:  (id: string, cb: (d: string)  => void)  => () => void;
+    onData:  (id: string, cb: (d: string, sequence?: number) => void) => () => void;
     onExit:  (id: string, cb: (c: number)  => void)  => () => void;
   };
 
@@ -344,6 +354,12 @@ export interface MemexBridge {
   decomp: {
     start:       () => Promise<DecompStartResult>;
     connect:     (listOnly?: boolean) => Promise<{ status: "ok" | "missing" | "error"; output: string }>;
+    useMemexModel: () => Promise<{ status: "ok" | "missing" | "error"; output: string }>;
+    status: () => Promise<DecompStatus>;
+    installAgent: (kind: DecompAgentKind) => Promise<DecompCommandResult & { job?: string }>;
+    installJob: (id: string) => Promise<DecompCommandResult & { finished?: boolean }>;
+    loginCommand: (kind: DecompAgentKind) => Promise<string>;
+    open: () => Promise<DecompCommandResult>;
     installPage: () => Promise<void>;
     setup:       () => Promise<DecompSetupResult>;
     onSetupProgress: (cb: (line: string) => void) => () => void;
@@ -465,12 +481,20 @@ export interface MemexBridge {
     set:      (next: RoutingConfig) => Promise<RoutingResult>;
     validate: (next: unknown) => Promise<RoutingIssue[]>;
     runMap:   () => Promise<Record<string, string>>;
+    runRoutes?: () => Promise<Record<string, import("../../electron/routing-config").RoleEngineRoute>>;
+    onChange?: (cb: () => void) => () => void;
+  };
+
+  gpuLanes: {
+    list: () => Promise<GpuLane[]>;
+    start: (uuid: string, runtimeHost: string) => Promise<{ ok: boolean; lane?: GpuLane & { runtimeBaseUrl: string }; error?: string }>;
+    stop: (uuid: string) => Promise<{ ok: boolean; error?: string }>;
   };
 
   /** D5 — the model hosts the *runtime* reports, read from the active profile's
    * own address. An empty `nodes` list means unread, not unavailable: the role
-   * editor must keep working when this cannot be read. Nothing here is stored —
-   * placement is decided by the runtime, not commanded from the app. */
+   * editor must keep working when this cannot be read. This is runtime-reported
+   * topology; configured role-to-engine lanes live separately in routing. */
   runtime: {
     nodes:    () => Promise<RuntimeTopology>;
   };
@@ -478,6 +502,17 @@ export interface MemexBridge {
   /* Model providers the harness supports (D6). The key is write-only from here: it
    * goes to main, main hands it to the runtime, and no call on this side can read a
    * stored key back — `catalog` reports connected/not/unknown, never the secret. */
+  vault?: {
+    sources: () => Promise<Array<{ id: string; label: string; note: string | null; kind: "api" | "tool"; needsEndpoint: boolean }>>;
+    detect:  (source: string) => Promise<VaultImportResult>;
+    list:    () => Promise<VaultEntry[]>;
+    import:  (source: string, apiKey: string, endpoint?: string) => Promise<VaultImportResult>;
+    refresh: (source: string) => Promise<VaultImportResult>;
+    select:  (source: string, models: string[]) => Promise<VaultEntry | null>;
+    remove:  (source: string) => Promise<boolean>;
+    sync:    () => Promise<Array<{ id: string; ok: boolean; detail: string }>>;
+  };
+
   providers: {
     catalog:    () => Promise<ProviderCatalog>;
     connect:    (provider: string, apiKey: string, label: string) => Promise<ConnectResult>;
@@ -516,6 +551,14 @@ export interface MemexBridge {
       | { ok: false; reason: string }>;
     install: (payload: { slug: string; files: Array<{ path: string; content: string }>; source: { repo: string; sha: string; dir: string } }) =>
       Promise<{ ok: true; written: string[]; replaced: boolean } | { ok: false; reason: string }>;
+  };
+
+  skills: {
+    isApproved: (context: SkillApprovalContext) => Promise<boolean>;
+    listApprovals: () => Promise<SkillApprovalRecord[]>;
+    grant: (context: SkillApprovalContext) => Promise<boolean>;
+    revoke: (context: SkillApprovalContext) => Promise<boolean>;
+    scan: (context: SkillApprovalContext) => Promise<import("../types/memex").SkillEntry[]>;
   };
 
   /** Saved agent builds, one file each (electron/deck-store.ts). */
@@ -582,3 +625,7 @@ export const isDesktop = (): boolean =>
 
 export const desktop = (): MemexBridge | null =>
   typeof window !== "undefined" ? (window.memex ?? null) : null;
+
+export interface VaultModel { id: string; label: string; context: number }
+export interface VaultEntry { id: string; adapter: string; kind: "api" | "tool"; label: string; baseUrl: string; models: VaultModel[]; selected: string[]; importedAt: string; keyReadable?: boolean }
+export interface VaultImportResult { ok: boolean; detail: string; models: VaultModel[] }

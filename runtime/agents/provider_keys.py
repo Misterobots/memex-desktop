@@ -20,6 +20,7 @@ Schema (auto-created on first use):
 from __future__ import annotations
 
 import logging
+import re
 import os
 from dataclasses import dataclass
 from datetime import datetime
@@ -90,6 +91,46 @@ PROVIDERS: dict[str, dict] = {
 
 
 # ---------------------------------------------------------------------------
+# Endpoints: how a stored key is spoken to
+# ---------------------------------------------------------------------------
+#
+# A key row names its wire protocol (`adapter`) and API root (`base_url`). Catalogue
+# providers have defaults, so their rows may leave both empty; any other provider id
+# (OpenAI, a custom gateway, a local vLLM) must supply both when it connects — the
+# desktop importer does, from its own source table. model_client dispatches on the
+# adapter, never on the provider's name.
+
+ADAPTERS = frozenset({"chat_completions", "anthropic_messages", "responses"})
+
+DEFAULT_ENDPOINTS: dict[str, tuple[str, str]] = {
+    "openrouter": ("chat_completions", "https://openrouter.ai/api/v1"),
+    "nvidia": ("chat_completions", "https://integrate.api.nvidia.com/v1"),
+    # Google's OpenAI-compatible surface, the same one providers/google_provider.py uses.
+    "google": ("chat_completions", "https://generativelanguage.googleapis.com/v1beta/openai"),
+    "anthropic": ("anthropic_messages", "https://api.anthropic.com"),
+}
+
+_PROVIDER_ID = re.compile(r"^[a-z0-9][a-z0-9_-]{0,47}$")
+
+
+def resolve_endpoint(provider: str, adapter: Optional[str] = None, base_url: Optional[str] = None) -> tuple[str, str]:
+    """The (adapter, base_url) a key for `provider` is used with. Raises ValueError when
+    neither the request nor the catalogue says how to reach it."""
+    if not _PROVIDER_ID.match(provider or ""):
+        raise ValueError(f"Invalid provider id: {provider!r}")
+    default = DEFAULT_ENDPOINTS.get(provider)
+    chosen_adapter = (adapter or "").strip() or (default[0] if default else "")
+    chosen_base = (base_url or "").strip().rstrip("/") or (default[1] if default else "")
+    if chosen_adapter not in ADAPTERS:
+        raise ValueError(
+            f"{provider} needs an adapter ({', '.join(sorted(ADAPTERS))}); got {chosen_adapter or 'none'}."
+        )
+    if not re.match(r"^https?://[^\s/]+", chosen_base):
+        raise ValueError(f"{provider} needs an http(s) base_url; got {chosen_base or 'none'}.")
+    return chosen_adapter, chosen_base
+
+
+# ---------------------------------------------------------------------------
 # Encryption (reuses the same Fernet key as github_oauth)
 # ---------------------------------------------------------------------------
 
@@ -155,6 +196,14 @@ ALTER TABLE swarm.provider_api_keys
 """
 
 
+# Where a key is spoken to. Empty on rows for catalogue providers, which resolve to
+# DEFAULT_ENDPOINTS; required (and validated on connect) for every other provider id.
+_DDL_ENDPOINT = (
+    "ALTER TABLE swarm.provider_api_keys ADD COLUMN IF NOT EXISTS adapter TEXT",
+    "ALTER TABLE swarm.provider_api_keys ADD COLUMN IF NOT EXISTS base_url TEXT",
+)
+
+
 def _get_conn():
     from memex_db import pg as psycopg2
     from config import TEMPLATE_DB_URL
@@ -164,6 +213,8 @@ def _get_conn():
     cur.execute(_DDL_DEDUP)
     cur.execute(_DDL_UNIQUE)
     cur.execute(_DDL_SELECTED)
+    for ddl in _DDL_ENDPOINT:
+        cur.execute(ddl)
     conn.commit()
     cur.close()
     return conn
@@ -185,6 +236,12 @@ class ProviderKey:
     # the column has a non-null default, so None only appears for a record built
     # without it (an older row read before the migration, or a test fixture).
     selected_models: Optional[list] = None
+    adapter: str = ""
+    base_url: str = ""
+
+    def endpoint(self) -> tuple[str, str]:
+        """(adapter, base_url), with catalogue defaults filling an older or empty row."""
+        return resolve_endpoint(self.provider, self.adapter, self.base_url)
 
     def get_api_key(self) -> str:
         return _decrypt(self._encrypted)
@@ -197,10 +254,19 @@ class ProviderKey:
 # CRUD
 # ---------------------------------------------------------------------------
 
-def upsert_key(user_id: str, provider: str, api_key: str, label: str = "") -> None:
-    """Store or update an API key for a provider."""
-    if provider not in PROVIDERS:
-        raise ValueError(f"Unknown provider: {provider}. Supported: {list(PROVIDERS.keys())}")
+def upsert_key(user_id: str, provider: str, api_key: str, label: str = "",
+               adapter: Optional[str] = None, base_url: Optional[str] = None) -> None:
+    """Store or update an API key for a provider.
+
+    A catalogue provider needs nothing more; any other id must say how it is reached
+    (`adapter` + `base_url`), which is checked here so a row that cannot be dispatched is
+    never written.
+    """
+    resolved_adapter, resolved_base = resolve_endpoint(provider, adapter, base_url)
+    # Store only what differs from the catalogue default, so a default that moves later
+    # (a provider changing its API root) is picked up by rows that never chose one.
+    default = DEFAULT_ENDPOINTS.get(provider)
+    stored = ("", "") if default == (resolved_adapter, resolved_base) else (resolved_adapter, resolved_base)
     encrypted = _encrypt(api_key)
     conn = _get_conn()
     try:
@@ -208,14 +274,16 @@ def upsert_key(user_id: str, provider: str, api_key: str, label: str = "") -> No
         cur.execute(
             """
             INSERT INTO swarm.provider_api_keys
-                (user_id, provider, api_key, label, created_at, updated_at)
-            VALUES (%s, %s, %s, %s, NOW(), NOW())
+                (user_id, provider, api_key, label, adapter, base_url, created_at, updated_at)
+            VALUES (%s, %s, %s, %s, %s, %s, NOW(), NOW())
             ON CONFLICT (user_id, provider) DO UPDATE SET
                 api_key    = EXCLUDED.api_key,
                 label      = EXCLUDED.label,
+                adapter    = EXCLUDED.adapter,
+                base_url   = EXCLUDED.base_url,
                 updated_at = NOW()
             """,
-            (user_id, provider, encrypted, label),
+            (user_id, provider, encrypted, label, stored[0], stored[1]),
         )
         conn.commit()
         cur.close()
@@ -234,7 +302,7 @@ def get_key(user_id: str, provider: str) -> Optional[ProviderKey]:
         conn = _get_conn()
         cur = conn.cursor()
         cur.execute(
-            "SELECT user_id, provider, api_key, label, created_at, updated_at, selected_models "
+            "SELECT user_id, provider, api_key, label, created_at, updated_at, selected_models, adapter, base_url "
             "FROM swarm.provider_api_keys WHERE user_id = %s AND provider = %s",
             (user_id, provider),
         )
@@ -251,6 +319,8 @@ def get_key(user_id: str, provider: str) -> Optional[ProviderKey]:
             updated_at=row[5],
             _encrypted=bytes(row[2]),
             selected_models=list(row[6]) if row[6] else [],
+            adapter=row[7] or "",
+            base_url=row[8] or "",
         )
     except Exception as e:
         logger.error(f"provider_keys: get_key failed for user_id={user_id} provider={provider}: {e}", exc_info=True)
@@ -263,7 +333,7 @@ def list_connected(user_id: str) -> list[dict]:
         conn = _get_conn()
         cur = conn.cursor()
         cur.execute(
-            "SELECT provider, label, created_at, selected_models FROM swarm.provider_api_keys WHERE user_id = %s",
+            "SELECT provider, label, created_at, selected_models, adapter FROM swarm.provider_api_keys WHERE user_id = %s",
             (user_id,),
         )
         rows = cur.fetchall()
@@ -273,7 +343,8 @@ def list_connected(user_id: str) -> list[dict]:
             {"provider": r[0], "label": r[1] or PROVIDERS.get(r[0], {}).get("label", r[0]), "connected_at": r[2].isoformat() if r[2] else None,
              # D7: the client needs the current selection to render checkboxes as
              # already-checked rather than as an empty offer it did not choose.
-             "selected_models": list(r[3]) if r[3] else []}
+             "selected_models": list(r[3]) if r[3] else [],
+             "adapter": r[4] or DEFAULT_ENDPOINTS.get(r[0], ("",))[0]}
             for r in rows
         ]
     except Exception as e:
@@ -335,8 +406,10 @@ def set_selection(user_id: str, provider: str, models: list) -> bool:
     for a live-catalogue provider, so connecting a gateway changes the user's model list
     by zero rows until they choose.
     """
-    if provider not in PROVIDERS:
-        raise ValueError(f"Unknown provider: {provider}. Supported: {list(PROVIDERS.keys())}")
+    # Not limited to the catalogue: a provider connected with its own endpoint has a
+    # selection like any gateway. The UPDATE below still refuses a provider with no key.
+    if not _PROVIDER_ID.match(provider or ""):
+        raise ValueError(f"Invalid provider id: {provider!r}")
     cleaned = normalize_selection(models)
     conn = _get_conn()
     try:

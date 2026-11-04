@@ -69,6 +69,7 @@ contextBridge.exposeInMainWorld("memex", {
     setManaged: (enabled: boolean) => ipcRenderer.invoke("harness:setManaged", enabled),
     getEmbedder: () => ipcRenderer.invoke("harness:getEmbedder"),
     setEmbedder: (setting: unknown) => ipcRenderer.invoke("harness:setEmbedder", setting),
+    setExternalMcpServers: (servers: unknown) => ipcRenderer.invoke("harness:setExternalMcpServers", servers),
     authorizeWebSocket: (url: string) => ipcRenderer.invoke("harness:authorizeWebSocket", url),
     onStatus: (cb: (status: unknown) => void) => {
       ipcRenderer.on("harness:changed", (_e, status) => cb(status));
@@ -127,15 +128,17 @@ contextBridge.exposeInMainWorld("memex", {
     write:   (id: string, data: string)               => ipcRenderer.invoke("pty:write", id, data),
     resize:  (id: string, cols: number, rows: number) => ipcRenderer.invoke("pty:resize", id, cols, rows),
     kill:    (id: string)                             => ipcRenderer.invoke("pty:kill", id),
-    onData:  (id: string, cb: (data: string) => void) => {
+    onData:  (id: string, cb: (data: string, sequence?: number) => void) => {
       const ch = `pty:data:${id}`;
-      ipcRenderer.on(ch, (_e, d) => cb(d));
-      return () => ipcRenderer.removeAllListeners(ch);
+      const listener = (_e: Electron.IpcRendererEvent, d: string, sequence?: number) => cb(d, sequence);
+      ipcRenderer.on(ch, listener);
+      return () => ipcRenderer.removeListener(ch, listener);
     },
     onExit: (id: string, cb: (code: number) => void) => {
       const ch = `pty:exit:${id}`;
-      ipcRenderer.on(ch, (_e, c) => cb(c));
-      return () => ipcRenderer.removeAllListeners(ch);
+      const listener = (_e: Electron.IpcRendererEvent, c: number) => cb(c);
+      ipcRenderer.on(ch, listener);
+      return () => ipcRenderer.removeListener(ch, listener);
     },
   },
 
@@ -173,6 +176,12 @@ contextBridge.exposeInMainWorld("memex", {
   decomp: {
     start:       () => ipcRenderer.invoke("decomp:start"),
     connect:     (listOnly?: boolean) => ipcRenderer.invoke("decomp:connect", listOnly),
+    useMemexModel: () => ipcRenderer.invoke("decomp:useMemexModel"),
+    status:      () => ipcRenderer.invoke("decomp:status"),
+    installAgent: (kind: string) => ipcRenderer.invoke("decomp:installAgent", kind),
+    installJob: (id: string) => ipcRenderer.invoke("decomp:installJob", id),
+    loginCommand: (kind: string) => ipcRenderer.invoke("decomp:loginCommand", kind),
+    open: () => ipcRenderer.invoke("decomp:open"),
     installPage: () => ipcRenderer.invoke("decomp:installPage"),
     setup:       () => ipcRenderer.invoke("decomp:setup"),
     onSetupProgress: (cb: (line: string) => void) => {
@@ -304,7 +313,7 @@ contextBridge.exposeInMainWorld("memex", {
   },
 
   // Routing table (D2). Hand-written rather than auto-wired: the channel names are
-  // the API (`get`/`set`/`validate`/`runMap`), while the store's methods are
+  // the API (`get`/`set`/`validate`/`runMap`/`runRoutes`), while the store's methods are
   // getRoutingState/saveRouting/getRoutingErrors, and `set` answers with a refusal
   // plus its reasons — a shape no passthrough wrapper should be inferred to have.
   routing: {
@@ -312,6 +321,18 @@ contextBridge.exposeInMainWorld("memex", {
     set:       (next: unknown) => ipcRenderer.invoke("routing:set", next),
     validate:  (next: unknown) => ipcRenderer.invoke("routing:validate", next),
     runMap:    () => ipcRenderer.invoke("routing:runMap") as Promise<Record<string, string>>,
+    runRoutes: () => ipcRenderer.invoke("routing:runRoutes"),
+    onChange: (cb: () => void) => {
+      const handler = () => cb();
+      ipcRenderer.on("routing:changed", handler);
+      return () => ipcRenderer.removeListener("routing:changed", handler);
+    },
+  },
+
+  gpuLanes: {
+    list: () => ipcRenderer.invoke("gpuLanes:list"),
+    start: (uuid: string, runtimeHost: string) => ipcRenderer.invoke("gpuLanes:start", { uuid, runtimeHost }),
+    stop: (uuid: string) => ipcRenderer.invoke("gpuLanes:stop", uuid),
   },
 
   // The model hosts the runtime itself reports (D5). No arguments — main fetches
@@ -333,6 +354,20 @@ contextBridge.exposeInMainWorld("memex", {
       ipcRenderer.invoke("providers:selection", provider, models),
   },
 
+  // App-owned provider vault: add a provider, import its live model list, choose
+  // models — independent of the active profile's runtime. Keys are write-only here.
+  vault: {
+    sources: () => ipcRenderer.invoke("vault:sources"),
+    list:    () => ipcRenderer.invoke("vault:list"),
+    import:  (source: string, apiKey: string, endpoint?: string) =>
+      ipcRenderer.invoke("vault:import", source, apiKey, endpoint),
+    detect:  (source: string) => ipcRenderer.invoke("vault:detect", source),
+    refresh: (source: string) => ipcRenderer.invoke("vault:refresh", source),
+    select:  (source: string, models: string[]) => ipcRenderer.invoke("vault:select", source, models),
+    remove:  (source: string) => ipcRenderer.invoke("vault:remove", source),
+    sync:    () => ipcRenderer.invoke("vault:sync"),
+  },
+
   // Ollama model list
   ollama: {
     listModels:      () => ipcRenderer.invoke("ollama:listModels"),
@@ -348,6 +383,14 @@ contextBridge.exposeInMainWorld("memex", {
     list: (repo: string) => ipcRenderer.invoke("skillRepo:list", repo),
     fetch: (repo: string, sha: string, dir: string) => ipcRenderer.invoke("skillRepo:fetch", repo, sha, dir),
     install: (payload: unknown) => ipcRenderer.invoke("skillRepo:install", payload),
+  },
+
+  skills: {
+    isApproved: (context: unknown) => ipcRenderer.invoke("skills:isApproved", context),
+    listApprovals: () => ipcRenderer.invoke("skills:listApprovals"),
+    grant: (context: unknown) => ipcRenderer.invoke("skills:grant", context),
+    revoke: (context: unknown) => ipcRenderer.invoke("skills:revoke", context),
+    scan: (context: unknown) => ipcRenderer.invoke("skills:scan", context),
   },
 
   deck: {

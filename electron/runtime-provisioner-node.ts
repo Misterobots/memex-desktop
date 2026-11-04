@@ -2,7 +2,7 @@
 import { execFile, spawn } from "child_process";
 import { createHash } from "crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "fs";
-import { dirname } from "path";
+import { dirname, join } from "path";
 import type { ProvisionDeps } from "./runtime-provisioner";
 
 const runFile = (command: string, args: string[], cwd: string) => new Promise<{ code: number; output: string }>((resolve) => {
@@ -14,10 +14,18 @@ const runFile = (command: string, args: string[], cwd: string) => new Promise<{ 
   child.on("exit", (code) => resolve({ code: code ?? 1, output }));
 });
 
+/** Windows' own bsdtar, by absolute path. A bare `tar.exe` resolves through PATH, and an
+ * app started from Git Bash finds Git's GNU tar first, which reads `C:/…` as a remote
+ * host named `C` and fails with "Cannot connect to C: resolve failed". */
+export function systemTar(env: NodeJS.ProcessEnv = process.env): string {
+  const root = env.SystemRoot || env.windir || "C:\\Windows";
+  return join(root, "System32", "tar.exe");
+}
+
 function extractArchive(archive: string, destination: string): Promise<void> {
   if (/\.tar\.gz$/i.test(archive) || /\.tgz$/i.test(archive)) {
     return new Promise((resolve, reject) => {
-      execFile("tar.exe", ["-xzf", archive, "-C", destination], { windowsHide: true }, (error) => error ? reject(error) : resolve());
+      execFile(systemTar(), ["-xzf", archive, "-C", destination], { windowsHide: true }, (error) => error ? reject(error) : resolve());
     });
   }
   return new Promise((resolve, reject) => {

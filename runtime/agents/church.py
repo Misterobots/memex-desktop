@@ -35,6 +35,7 @@ from logger_setup import setup_logger
 from utils.gpu_queue import request_lock, get_best_host_for_model, _CircuitBreaker
 from memex_db.agent_storage import agent_storage
 from role_model_resolver import get_model_for_role
+from langfuse_client import load_langfuse
 from config import (
     AGNO_DB_URL, PLANNING_MAX_ITER, PLANNING_MAX_TIME,
     ARCHITECT_MODEL, COORDINATOR_MODEL, CODER_MODEL, DEVOPS_MODEL,
@@ -100,19 +101,11 @@ except ImportError as e:
     logger.warning(f"[Router] A/B testing not available: {e}")
 
 # --- Langfuse Tracing ---
-try:
-    from langfuse import Langfuse, observe
-
-    langfuse = Langfuse(
-        secret_key=os.getenv("LANGFUSE_SECRET_KEY", "sk-lf-dev"),
-        public_key=os.getenv("LANGFUSE_PUBLIC_KEY", "pk-lf-dev"),
-        host=os.getenv("LANGFUSE_HOST", "http://localhost:3001"),
-    )
-    USE_LANGFUSE = True
+langfuse, observe, USE_LANGFUSE = load_langfuse()
+if USE_LANGFUSE:
     logger.info("[Router] Langfuse tracing enabled")
-except ImportError:
-    USE_LANGFUSE = False
-    observe = lambda *args, **kwargs: lambda f: f
+else:
+    # Keep the context key present even in profiles that omit optional tracing.
     logger.warning("[Router] Langfuse not available, tracing disabled")
 
 
@@ -506,6 +499,7 @@ def chat_swarm(
     workspace_key: str | None = None,
     host_path: str | None = None,
     role_models: dict | None = None,
+    role_routes: dict | None = None,
 ):
     """Generator: yield status/message/error events for the UI."""
     AGENT_STATE.labels(agent_name="Router").set(2)
@@ -638,6 +632,8 @@ def chat_swarm(
     _skip_project_gate = _debate_mode
     _parent_coordination_id = parent_coordination_id if _debate_mode else None
     _debate_focus = debate_focus if _debate_mode else None
+    _plan_mode = False
+    _gauntlet_bar = gauntlet_bar
     if _debate_mode and pending_ctx:
         clear_context(session_id=session_id, owner_id=owner_id)
         pending_ctx = None
@@ -659,6 +655,8 @@ def chat_swarm(
         if _pending_result["handled"]:
             return
         user_input = _pending_result["user_input"]
+        _plan_mode = bool(_pending_result.get("plan_mode", False))
+        _gauntlet_bar = _pending_result.get("gauntlet_bar") or gauntlet_bar
         # Carry the already_steered flag forward so coordinate_task skips the
         # nuance gate on the re-entry after a swarm steering answer.
         _already_steered = _pending_result.get("already_steered", False)
@@ -1313,15 +1311,15 @@ def chat_swarm(
         if "_already_steered" not in dir():
             _already_steered = already_steered
         is_admin = _is_admin_session(session_id, owner_id)
-        # Strip non-Ollama-model values from `model`. The frontend sends UI
-        # tier labels like "Home-AI-Swarm" or "default" that aren't real
-        # Ollama identifiers. Real model names always include a tag separator
-        # (e.g. "qwen3:8b", "qwen3-coder:30b"). When the frontend sends a UI
-        # label, handlers should fall back to their template/env defaults
-        # rather than try to invoke a non-existent Ollama model — which would
-        # cause Phi Agent's generator to throw "generator didn't stop after
-        # throw()" and surface a backend error in the chat UI.
-        _handler_model = model if (model and ":" in model and model != "hive-fast") else None
+        # Strip UI tier labels from `model`. The frontend can send names like
+        # "Home-AI-Swarm" or "default" that are not models; handlers then fall
+        # back to their template/env defaults. Which names are tiers is the one
+        # closed list in providers.model_client — the same test the handlers use.
+        # This used to require a ":" (an Ollama tag), which silently dropped
+        # every provider id ("qwen/qwen3-coder-next", "gpt-5", "claude-sonnet-5-5")
+        # and answered the turn on the local default instead.
+        from providers.model_client import is_honourable_pick
+        _handler_model = model.strip() if is_honourable_pick(model) else None
 
         ctx = {
             "session_id": session_id,
@@ -1350,7 +1348,8 @@ def chat_swarm(
             "fast_mode": _fast_mode,
             "research_mode": research_mode,
             "coordination_id": coordination_id,
-            "gauntlet_bar": gauntlet_bar,
+            "gauntlet_bar": _gauntlet_bar,
+            "plan_mode": _plan_mode,
             "ultraplan_mode": ultraplan_mode,
             "dev_mode": dev_mode,
             "conv_storage": _get_conv_storage(),
@@ -1373,6 +1372,7 @@ def chat_swarm(
             "swarm_mode": swarm_mode,
             "context_profile": context_profile,
             "role_models": role_models or {},
+            "role_routes": role_routes or {},
             "current_project_id": current_project_id,
             "workspace_key": workspace_key,
             "host_path": (

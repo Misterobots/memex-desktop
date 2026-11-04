@@ -8,7 +8,7 @@
   },
   "requirements": {
     "lock": "requirements-win-amd64.lock",
-    "sha256": "d6f7805a4bbc460093819a7959e86dd2deb26871f50335c1b06f3263349889b9",
+    "sha256": "fcc6c5d00cf49fa29a6dc47e8ddc25513f336aa0cee92ede340e884973c5d469",
     "wheelhouse": "wheelhouse"
   }
 }

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { desktop, type ProviderInfo, type ProviderModel } from "../../lib/desktop";
 import { splitModelIds } from "../../../electron/provider-keys";
+import { ProviderImporter } from "./ProviderImporter";
 
 type ReadState = "idle" | "loading" | "loaded" | "failed";
 
@@ -138,6 +139,12 @@ export function ModelProviders() {
   }, [bridge]);
 
   useEffect(() => { void read(); }, [read]);
+  // The importer pushes to the runtime on its own; re-read so this list shows the result.
+  useEffect(() => {
+    const onSynced = () => { void read(); };
+    window.addEventListener("memex:providers-synced", onSynced);
+    return () => window.removeEventListener("memex:providers-synced", onSynced);
+  }, [read]);
 
   // The transport caveat depends on where the active profile points, so it is read
   // rather than assumed. Failure here is silence about a caveat, not a blocked screen.
@@ -271,10 +278,12 @@ export function ModelProviders() {
   };
 
   return (
-    <div className="space-y-2">
+    <div className="space-y-4">
+      <ProviderImporter />
+      <div className="space-y-2">
       <p className="text-xs text-muted">
-        Keys are stored by the runtime, encrypted and per user — not in this app. A model answered by one of
-        these providers runs on that provider&rsquo;s hardware, not on your GPU.
+        Keys already held by the active runtime (encrypted, per user). Adding providers above does not need
+        this list; it only shows what the runtime itself has connected.
       </p>
 
       {!runtimeIsLocal && (
@@ -625,6 +634,7 @@ export function ModelProviders() {
           }`}
         >{result.detail}</p>
       )}
+      </div>
     </div>
   );
 }

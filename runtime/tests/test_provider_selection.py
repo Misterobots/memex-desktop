@@ -100,9 +100,12 @@ class TestOptInIsScopedToLiveCatalogueProviders:
 
 
 class TestSetSelectionGuards:
-    def test_an_unknown_provider_is_refused_before_any_connection(self):
-        with pytest.raises(ValueError, match="Unknown provider"):
-            pk.set_selection("Justin", "not-a-provider", ["a"])
+    def test_a_malformed_provider_id_is_refused_before_any_connection(self):
+        # Ids outside the catalogue are legal now (a provider connected with its own
+        # endpoint has a selection like any gateway); only a malformed id is refused
+        # before the database, and a well-formed one without a key fails at the UPDATE.
+        with pytest.raises(ValueError, match="Invalid provider id"):
+            pk.set_selection("Justin", "Not A Provider!", ["a"])
 
     def test_the_empty_selection_is_accepted_for_a_known_provider(self, monkeypatch):
         # Clearing a selection is legal, so the provider guard must let it through.

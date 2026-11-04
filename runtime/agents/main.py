@@ -69,7 +69,6 @@ class TaskResponse(BaseModel): # Added TaskResponse
     result: str
 
 # --- Security ---
-from security import SpiffeAuthMiddleware, get_spiffe_auth, require_spiffe_id, SpiffeJWTBearer
 from security.authorization_middleware import AuthorizationMiddleware
 from fastapi import Depends
 
@@ -80,25 +79,24 @@ async def lifespan(app: FastAPI):
         # Startup
         print("DEBUG: Entering lifespan...")
         logger.info("Initializing Swarm Engine...")
+        try:
+            from model_registry import check_available
+            ollama_host = os.environ.get("OLLAMA_HOST") or "http://localhost:11434"
+            if check_available(ollama_host):
+                logger.info("Model availability refreshed from the configured Ollama host")
+            else:
+                logger.warning("Could not refresh model availability from the configured Ollama host")
+        except Exception as e:
+            logger.warning("Model availability refresh failed (non-fatal): %s", e)
         mcp_server.start()
         
-        # 0. Initialize SPIFFE Auth (if available) - DISABLED for stability check
         # try:
-        #     print("DEBUG: Checking SPIFFE Auth...")
-        #     auth = get_spiffe_auth()
         #     if auth.is_available:
         #         # Attempt to fetch SVID to warm up cache and verify connection
-        #         print("DEBUG: SPIFFE Available, fetching ID...")
-        #         identity = auth.get_spiffe_id()
         #         if identity:
-        #             logger.info(f"🔑 SPIFFE Identity Verified: {identity}")
         #         else:
-        #             logger.warning("⚠️ SPIFFE Identity NOT available (Check agent socket)")
         #     else:
-        #         logger.info("ℹ️ SPIFFE Auth not enabled (py-spiffe not found)")
         # except Exception as e:
-        #     logger.error(f"Failed to initialize SPIFFE auth: {e}")
-        #     print(f"DEBUG: SPIFFE Error: {e}")
 
         # 1. Register Routers to Dispatcher
         logger.info("Registering Swarm Event Handlers...")
@@ -262,6 +260,7 @@ async def lifespan(app: FastAPI):
         # future task creation. Mark stale rows failed BEFORE clearing the
         # lock/queue so the two stay consistent.
         try:
+            logger.info("Startup: reconciling task queue")
             import swarm_run_store as _swarm_run_store_reconcile
             from coordination import task_queue as _task_queue_reconcile
             _fixed = _swarm_run_store_reconcile.reconcile_stale_runs()
@@ -279,7 +278,9 @@ async def lifespan(app: FastAPI):
         # a leak from an unclean shutdown, not a live run.
         try:
             from coordination.session_sandbox import cleanup_orphans as _cleanup_session_orphans
+            logger.info("Startup: checking Docker for orphaned session containers")
             _reaped = _cleanup_session_orphans()
+            logger.info("Startup: Docker orphan check finished")
             if _reaped:
                 logger.warning(f"Session container reconciliation: reaped {_reaped} orphaned container(s) on startup.")
         except Exception as e:
@@ -345,9 +346,19 @@ async def lifespan(app: FastAPI):
         if template_updater:
             await template_updater.stop()
             logger.info("Async Template Updater stopped")
+        try:
+            from mcp.external import get_external_mcp_registry
+            get_external_mcp_registry().close()
+        except Exception as e:
+            logger.warning("External MCP shutdown failed: %s", e)
         mcp_server.stop()
         logger.info("MCP Bridge stopped")
     except Exception:
+        try:
+            from mcp.external import get_external_mcp_registry
+            get_external_mcp_registry().close()
+        except Exception:
+            pass
         try:
             mcp_server.stop()
         except Exception:
@@ -581,15 +592,12 @@ async def root():
     }
 
 @app.get("/api/v1/identity")
-async def get_my_identity(request: Request, auth_claims: dict = Depends(SpiffeJWTBearer(auto_error=False))):
+async def get_my_identity(request: Request):
     """
     Identity self-inspection endpoint.
     Returns caller identity from Authentik headers (preferred), JWT-ACE token, or anonymous.
     Public so the UI can call it without a token.
     """
-    auth = get_spiffe_auth()
-    my_id = auth.get_spiffe_id()
-
     # Priority 1: Authentik forward-auth headers (set by Traefik)
     authentik_user = request.headers.get("X-authentik-username")
     if authentik_user:
@@ -604,11 +612,7 @@ async def get_my_identity(request: Request, auth_claims: dict = Depends(SpiffeJW
             "security_level": "L3_ADMIN" if is_admin else "L2_USER",
             "auth_source": "authentik",
         }
-        return {
-            "my_spiffe_id": my_id,
-            "caller_identity": caller,
-            "spiffe_available": auth.is_available,
-        }
+        return {"caller_identity": caller}
 
     # Priority 2: Try the middleware-attached agent card (JWT-ACE)
     agent_card = getattr(request.state, "agent_card", None)
@@ -631,16 +635,10 @@ async def get_my_identity(request: Request, auth_claims: dict = Depends(SpiffeJW
             "activated_capabilities": getattr(agent_card, "activated_capabilities", []),
             "user_id": getattr(agent_card, "user_id", None),
         }
-    elif auth_claims:
-        caller = auth_claims
     else:
         caller = "anonymous"
 
-    return {
-        "my_spiffe_id": my_id,
-        "caller_identity": caller,
-        "spiffe_available": auth.is_available
-    }
+    return {"caller_identity": caller}
 
 @app.post("/api/v1/task")
 async def submit_task(request: TaskRequest):
@@ -669,6 +667,7 @@ class ChatMessage(BaseModel):
     content: str | list[dict[str, Any]]
 
 class ChatRequest(BaseModel):
+    coordinator_resume: Optional[dict] = None
     model_config = ConfigDict(extra="allow")
     messages: List[ChatMessage]
     model: str = "default"
@@ -683,6 +682,7 @@ class ChatRequest(BaseModel):
     ultrathink_mode: bool = False      # deep reasoning with visible chain-of-thought
     attachments: Optional[List[dict]] = None  # file attachments [{name, mimeType, data, size}]
     dev_mode: bool = False            # Phase 2: enable AI agentic coding tools in dev workspace
+    code_coordinator: bool = False    # route desktop Code work through coordinator + worker/verifier roles
     dev_permission_mode: Optional[str] = None  # dev harness gate: default|plan|acceptEdits|bypass (plan = read-only until approved)
     dev_resume: bool = False          # resume a checkpoint after explicitly replaying interrupted tools
     workspace_key: Optional[str] = None  # stable client workspace identity for approval scope
@@ -723,6 +723,9 @@ class ChatRequest(BaseModel):
     # Named roles outrank the pinned `model` and Team Builder in resolution;
     # roles left out keep the other sources. See role_model_resolver.
     role_models: Optional[dict[str, str]] = None
+    # Lane-aware assignments, sourced from desktop engine config. When present,
+    # a role's explicit route outranks its legacy role_models entry.
+    role_routes: Optional[dict[str, dict[str, str]]] = None
 
 
 def _gauntlet_prompt(goal: str, bar: str) -> str:
@@ -860,8 +863,9 @@ def _apply_model_policy(request: ChatRequest, http_request: Request) -> None:
         request.model = _DEFAULT_CHAT_MODEL
         return
 
-    from model_registry import get_model
-    spec = get_model(requested)
+    from model_registry import ensure_model_available
+    ollama_host = os.environ.get("OLLAMA_HOST") or "http://localhost:11434"
+    spec = ensure_model_available(requested, ollama_host)
     if not spec or not spec.roles:
         # Before refusing, ask the other question: is this a model some provider
         # serves? model_registry describes locally loadable models and lists no
@@ -1678,6 +1682,15 @@ async def list_models(request: Request):
                             except Exception as _e:
                                 logger.warning(f"list_models: nvidia entitlement check failed: {_e}")
 
+                        # Models the user imported from this provider's own live list
+                        # beyond what is declared here: offered too, since the importer
+                        # read them with this same key.
+                        if not provider_info.get("live_models"):
+                            _declared = {m["id"] for m in catalog}
+                            catalog = catalog + [
+                                {"id": mid, "label": mid} for mid in rec.get_selection() if mid not in _declared
+                            ]
+
                         added = 0
                         for m in catalog:
                             base_models.append({
@@ -1698,6 +1711,27 @@ async def list_models(request: Request):
                         )
             except Exception as e:
                 logger.warning(f"list_models: provider_keys error: {e}", exc_info=True)
+
+            # ── Providers connected with their own endpoint (OpenAI, a custom gateway) ──
+            # Not in PROVIDERS, so the loop above never sees them; what they offer is
+            # exactly what the user selected when importing.
+            try:
+                from provider_keys import list_connected, PROVIDERS as _PROVIDERS
+                for row in list_connected(uid):
+                    provider_id = row.get("provider")
+                    if not provider_id or provider_id in _PROVIDERS:
+                        continue
+                    for mid in row.get("selected_models") or []:
+                        base_models.append({
+                            "id": mid,
+                            "object": "model",
+                            "created": _ts,
+                            "owned_by": provider_id,
+                            "label": mid,
+                            "context_window": None,
+                        })
+            except Exception as e:
+                logger.warning(f"list_models: endpoint providers error: {e}", exc_info=True)
 
         from user_permissions import user_permissions
         policy = user_permissions.get(_permission_owner(request))
@@ -1896,7 +1930,7 @@ def _brief(obj, n: int = 80) -> str:
 
 
 async def _run_subagent(uid: str, model: str, description: str, prompt: str,
-                        subagent_type: str, gate, container_name: str | None = None):
+                        subagent_type: str, gate, container_name: str | None = None, event_sink=None):
     """Spawn a child DevHarness for a delegated task.
 
     Returns (summary, [chunks]) where chunks are the agent_event trace plus
@@ -1972,43 +2006,82 @@ async def _run_subagent(uid: str, model: str, description: str, prompt: str,
                                      "status": "running",
                                      "parent_worker_id": "lead_agent",
                                  })]
+    if event_sink is not None:
+        for initial_event in emitted:
+            event_sink(initial_event)
+        emitted.clear()
+
+    def _emit(chunk):
+        if event_sink is not None:
+            event_sink(chunk)
+        else:
+            emitted.append(chunk)
+
     parts: list[str] = []
+    streamed_text_chars = 0
+    worker_event_data = {
+        "worker_id": worker_id, "pioneer_name": p_name, "role": p_role,
+        "status": "running",
+    }
     try:
         async for ch in DevHarness(max_iterations=_MAX_SUBAGENT_ITERS).run(
             child_history, child_tools, _child_exec, child_router, gate=gate
         ):
-            if ch.type == "content":
+            if ch.type == "error":
+                raise RuntimeError(ch.content or "Child agent reported an error")
+            if ch.type == "generation_delta":
+                # Preserve the provider channels separately for desktop rendering.
+                delta = ch.data if isinstance(ch.data, dict) else {}
+                text = delta.get("text")
+                if delta.get("channel") == "text" and isinstance(text, str) and text:
+                    streamed_text_chars += len(text)
+                    _emit(StreamChunk(
+                        type="agent_event", content=text, agent_name=agent,
+                        pioneer_name=p_name, event_type="progress",
+                        data=worker_event_data.copy(),
+                    ))
+                elif delta.get("channel") == "thinking" and isinstance(text, str) and text:
+                    _emit(StreamChunk(
+                        type="generation_delta", agent_name=agent, pioneer_name=p_name,
+                        data={**worker_event_data, "channel": "thinking", "text": text},
+                    ))
+            elif ch.type == "content":
                 parts.append(ch.content)
+                duplicate = min(streamed_text_chars, len(ch.content))
+                streamed_text_chars -= duplicate
+                remainder = ch.content[duplicate:]
+                if remainder:
+                    _emit(StreamChunk(
+                        type="agent_event", content=remainder, agent_name=agent,
+                        pioneer_name=p_name, event_type="progress",
+                        data=worker_event_data.copy(),
+                    ))
             elif ch.type == "tool_start":
-                emitted.append(StreamChunk(type="agent_event",
+                _emit(StreamChunk(type="agent_event",
                                            content=f"{ch.tool_name}({_brief(ch.tool_input)})",
                                            agent_name=agent,
                                            pioneer_name=p_name,
                                            event_type="tool",
-                                           data={
-                                               "worker_id": worker_id,
-                                               "pioneer_name": p_name,
-                                               "role": p_role,
-                                               "status": "running",
-                                           }))
+                                           data={**worker_event_data,
+                                                 "tool_name": ch.tool_name,
+                                                 "tool_input": ch.tool_input,
+                                                 "tool_call_id": ch.tool_call_id}))
             elif ch.type == "tool_result":
-                emitted.append(StreamChunk(type="agent_event", content=_brief(ch.content, 200),
+                _emit(StreamChunk(type="agent_event", content=_brief(ch.content, 200),
                                            agent_name=agent,
                                            pioneer_name=p_name,
                                            event_type="tool_result",
-                                           data={
-                                               "worker_id": worker_id,
-                                               "pioneer_name": p_name,
-                                               "role": p_role,
-                                               "status": "running",
-                                           }))
+                                           data={**worker_event_data,
+                                                 "tool_name": ch.tool_name,
+                                                 "tool_output": ch.content,
+                                                 "tool_call_id": ch.tool_call_id}))
             elif ch.type == "file_change":
-                emitted.append(ch)  # forward edits so diffs/chips render in parent
+                _emit(ch)  # forward edits so diffs/chips render in parent
             elif ch.type == "agent_event":
-                emitted.append(ch)  # child escalation notices
+                _emit(ch)  # child escalation notices
     except Exception as e:
         logger.error(f"[dev_harness] subagent failed: {e}", exc_info=True)
-        emitted.append(StreamChunk(type="agent_event", content=f"Subagent error: {e}",
+        _emit(StreamChunk(type="agent_event", content=f"Subagent error: {e}",
                                    agent_name=agent,
                                    pioneer_name=p_name,
                                    event_type="error",
@@ -2021,7 +2094,7 @@ async def _run_subagent(uid: str, model: str, description: str, prompt: str,
         return f"Subagent ({p_name}) failed: {e}", emitted
 
     summary = "".join(parts).strip() or "(subagent produced no summary)"
-    emitted.append(StreamChunk(type="agent_event", content=f"Finished: {_brief(summary, 120)}",
+    _emit(StreamChunk(type="agent_event", content=f"Finished: {_brief(summary, 120)}",
                                agent_name=agent,
                                pioneer_name=p_name,
                                event_type="status",
@@ -2290,9 +2363,17 @@ async def _dev_harness_stream(
             )
 
     validate_headroom = getattr(primary, "validate_context_headroom", None)
+    from mcp.external import get_external_mcp_registry
+    external_mcp = get_external_mcp_registry()
+    try:
+        external_tools = await _asyncio.get_running_loop().run_in_executor(None, external_mcp.tool_definitions)
+    except Exception as exc:
+        logger.warning("External MCP discovery failed: %s", exc)
+        external_tools = []
+    tool_definitions = [*DEV_TOOL_DEFINITIONS, *external_tools]
     if callable(validate_headroom):
         serialized = json.dumps(history.to_openai_messages(args_as_string=False), ensure_ascii=False)
-        tool_schema = json.dumps(DEV_TOOL_DEFINITIONS, ensure_ascii=False)
+        tool_schema = json.dumps(tool_definitions, ensure_ascii=False)
         try:
             validate_headroom(
                 input_tokens=max(1, len(serialized) // 4),
@@ -2315,6 +2396,7 @@ async def _dev_harness_stream(
 
         def __init__(self, permission_gate):
             self.permission_gate = permission_gate
+            self.prepared = {}
 
         def needs(self, tool_name: str) -> bool:
             # TodoWrite is pure planning — never needs approval.  Task DOES
@@ -2325,7 +2407,7 @@ async def _dev_harness_stream(
                 return False
             return not _is_auto_approved(uid, tool_name, request.workspace_key)
 
-        async def wait(self, call_id: str, tool_name: str = "", arguments: dict | None = None) -> str:
+        def prepare(self, call_id: str, tool_name: str = "", arguments: dict | None = None):
             from dev_harness import approval_service
             try:
                 approval_service.request(
@@ -2339,6 +2421,13 @@ async def _dev_harness_stream(
             event = _asyncio.Event()
             _approval_events[call_id] = event
             _approval_owners[call_id] = uid
+            self.prepared[call_id] = event
+
+        async def wait(self, call_id: str, tool_name: str = "", arguments: dict | None = None) -> str:
+            from dev_harness import approval_service
+            if call_id not in self.prepared:
+                self.prepare(call_id, tool_name, arguments)
+            event = self.prepared.pop(call_id)
             try:
                 await _asyncio.wait_for(event.wait(), timeout=120.0)
             except _asyncio.TimeoutError:
@@ -2419,6 +2508,8 @@ async def _dev_harness_stream(
             yield "data: [DONE]\n\n"
             return
 
+    child_events = _asyncio.Queue()
+
     async def _tool_executor(call_id: str, tool_name: str, args: dict):
         # Harness meta tools — handled here, not dispatched to the sandbox.
         if tool_name == "TodoWrite":
@@ -2427,7 +2518,7 @@ async def _dev_harness_stream(
             return await _run_subagent(
                 uid, request.model, args.get("description", ""),
                 args.get("prompt", ""), args.get("subagent_type", "general"), gate,
-                container_name=container_name,
+                container_name=container_name, event_sink=child_events.put_nowait,
             )
         if tool_name == "kb_search":
             loop = _asyncio.get_event_loop()
@@ -2438,6 +2529,9 @@ async def _dev_harness_stream(
         if tool_name in _DEV_MCP_TOOLS:
             loop = _asyncio.get_event_loop()
             return await loop.run_in_executor(None, _run_mcp_tool, uid, tool_name, args)
+        if tool_name.startswith("mcp_"):
+            loop = _asyncio.get_event_loop()
+            return await loop.run_in_executor(None, external_mcp.call, tool_name, args)
         loop = _asyncio.get_event_loop()
         result, fcs = await loop.run_in_executor(None, _exec_with_sink, tool_name, args, container_name)
         if fcs:
@@ -2484,6 +2578,8 @@ async def _dev_harness_stream(
         yield "data: [DONE]\n\n"
         return
 
+    pending_chunk = None
+    pending_child = None
     try:
         # Ollama's tool-capable call is deliberately non-streaming so we can
         # receive a complete tool-call envelope.  That means cold model loads
@@ -2493,18 +2589,21 @@ async def _dev_harness_stream(
             "type": "status",
             "content": f"Workspace ready. Waiting for {request.model}…",
         })
-        stream = DevHarness().run(
-            history, DEV_TOOL_DEFINITIONS, _tool_executor, router,
+        stream = DevHarness(
+            synthesis_level=os.getenv("MEMEX_DEV_HARNESS_SYNTHESIS_LEVEL", "balanced"),
+        ).run(
+            history, tool_definitions, _tool_executor, router,
             approval=_Approval(gate), gate=gate, checkpoint=_checkpoint,
         ).__aiter__()
         pending_chunk = _asyncio.ensure_future(stream.__anext__())
+        pending_child = _asyncio.ensure_future(child_events.get())
         waited_seconds = 0
         wait_notices = {15, 45, 90, 180}
         while True:
             # Do not cancel the in-flight model/tool call when the timeout
             # elapses.  Instead, keep the public SSE response alive until its
             # next real event arrives.
-            done, _ = await _asyncio.wait({pending_chunk}, timeout=15.0)
+            done, _ = await _asyncio.wait({pending_chunk, pending_child}, timeout=15.0, return_when=_asyncio.FIRST_COMPLETED)
             if not done:
                 waited_seconds += 15
                 if waited_seconds in wait_notices:
@@ -2518,11 +2617,16 @@ async def _dev_harness_stream(
                 else:
                     yield ": keepalive\n\n"
                 continue
-            try:
-                chunk = pending_chunk.result()
-            except StopAsyncIteration:
-                break
-            pending_chunk = _asyncio.ensure_future(stream.__anext__())
+            if pending_child in done:
+                chunk = pending_child.result()
+                pending_child = _asyncio.ensure_future(child_events.get())
+            else:
+                try:
+                    chunk = pending_chunk.result()
+                except StopAsyncIteration:
+                    pending_child.cancel()
+                    break
+                pending_chunk = _asyncio.ensure_future(stream.__anext__())
             delta: dict = {"type": chunk.type, "content": chunk.content}
             if chunk.tool_name:
                 delta["tool_name"] = chunk.tool_name
@@ -2565,6 +2669,13 @@ async def _dev_harness_stream(
         except Exception:
             logger.warning("[dev_harness] failed to persist error checkpoint", exc_info=True)
         yield _event_sse({"type": "error", "content": f"Dev harness error: {e}"})
+    finally:
+        tasks = [task for task in (pending_chunk, pending_child) if task is not None]
+        for task in tasks:
+            if not task.done():
+                task.cancel()
+        if tasks:
+            await _asyncio.gather(*tasks, return_exceptions=True)
     yield "data: [DONE]\n\n"
 
 
@@ -2607,12 +2718,17 @@ def _swarm_turn(request: "ChatRequest") -> bool:
     sentinel, and the slash prefixes clients still store and label as Collective.
     ``gauntlet_mode`` counts because Gauntlet is a coordinator feature.
     """
-    return bool(
+    if (
         request.swarm_mode
         or request.gauntlet_mode
         or (request.model and request.model.lower() == "swarm")
         or _last_message_text(request).startswith(("/swarm", "/build", "/plan", "/collective"))
-    )
+    ):
+        return True
+    if request.dev_mode and request.code_coordinator and not request.research_mode:
+        from church import slash_command_of
+        return slash_command_of(_last_message_text(request)) is None
+    return False
 
 
 def _routes_to_dev_harness(request: "ChatRequest") -> bool:
@@ -2690,6 +2806,20 @@ def _validate_collective_debate_request(request: "ChatRequest") -> None:
     request.research_mode = True
 
 
+@app.get("/api/v1/coordinator/recovery/{coordination_id}")
+async def coordinator_recovery(coordination_id: str, session_id: str, http_request: Request):
+    from coordination.recovery import inspect_recovery
+    from coordination.checkpoint_store import CheckpointError
+    try:
+        state = inspect_recovery(_resolve_owner_id(None, http_request), coordination_id, session_id)
+    except CheckpointError as error:
+        raise HTTPException(status_code=409, detail=str(error))
+    return {"coordination_id": coordination_id, "actions": state.get("actions", []), "workers": [
+        {"worker_id": w["worker_id"], "task": w["task"], "state": w["state"], "phase": w.get("phase")}
+        for w in state.get("workers", [])
+    ]}
+
+
 @app.post("/v1/chat/completions")
 async def chat_completions(request: ChatRequest, http_request: Request):
     """
@@ -2702,6 +2832,35 @@ async def chat_completions(request: ChatRequest, http_request: Request):
 
     _enforce_chat_features(request, http_request)
     _apply_model_policy(request, http_request)
+
+    if request.coordinator_resume is not None:
+        from coordination.recovery import inspect_recovery, resume_events
+        from coordination.checkpoint_store import CheckpointError
+        owner = _resolve_owner_id(request.user_id, http_request)
+        resume = request.coordinator_resume
+        run_id = str(resume.get("coordination_id") or "")
+        session_id = request.session_id or "default_session"
+        replay = resume.get("replay_worker_ids", [])
+        if not isinstance(replay, list) or not all(isinstance(item, str) for item in replay):
+            raise HTTPException(status_code=400, detail="Invalid interrupted-worker replay selection")
+        try:
+            state = inspect_recovery(owner, run_id, session_id)
+        except CheckpointError as error:
+            raise HTTPException(status_code=409, detail=str(error))
+        if resume.get("inspect_only"):
+            return {"coordination_id": run_id, "workers": [
+                {"worker_id": w["worker_id"], "task": w["task"], "state": w["state"], "phase": w.get("phase")}
+                for w in state.get("workers", [])
+            ]}
+        def restored_stream():
+            try:
+                for update in resume_events(owner, run_id, session_id, replay):
+                    yield "data: " + json.dumps({"choices": [{"delta": update}]}) + "\n\n"
+            except Exception as error:
+                yield "data: " + json.dumps({"choices": [{"delta": {"type": "error", "content": str(error)}}]}) + "\n\n"
+            yield "data: [DONE]\n\n"
+        return StreamingResponse(restored_stream(), media_type="text/event-stream")
+
 
     # Gauntlet's bar requirement and handoff-id shape are enforced before anything
     # downstream can silently reinterpret the request as an ordinary Collective.
@@ -3042,6 +3201,7 @@ async def chat_completions(request: ChatRequest, http_request: Request):
                     context_profile=request.context_profile,
                     workspace_key=request.workspace_key,
                     role_models=request.role_models,
+                    role_routes=request.role_routes,
                 )
             except Exception as e:
                 logger.error(f"[Stream] chat_swarm init failed: {e}")
@@ -3098,7 +3258,7 @@ async def chat_completions(request: ChatRequest, http_request: Request):
                     msg_type = update.get("type", "response")
                     raw_content = update.get("content", "")
                     # DEBUG: log swarm-type events at INFO level
-                    if msg_type in ("swarm_phase", "swarm_worker_created", "swarm_task_list", "collective_run"):
+                    if msg_type in ("swarm_phase", "swarm_worker_created", "swarm_worker_completed", "swarm_worker_failed", "swarm_worker_cancelled", "swarm_task_list", "collective_run"):
                         logger.info(f"[Stream] SWARM_EVENT: type={msg_type!r} is_standard={is_standard_mode} content={repr(raw_content)[:80]}")
 
                     # --- Parse <think>...</think> tags in message/response chunks ---
@@ -3160,11 +3320,11 @@ async def chat_completions(request: ChatRequest, http_request: Request):
                     # --- SWARM THEATER EVENTS (unconditional — both modes) ---
                     # Handled before the is_standard_mode split so swarm events
                     # always produce typed deltas regardless of which model is used.
-                    if msg_type in ("swarm_phase", "swarm_worker_created", "swarm_task_list"):
+                    if msg_type in ("swarm_phase", "swarm_worker_created", "swarm_worker_completed", "swarm_worker_failed", "swarm_worker_cancelled", "swarm_task_list"):
                         # Blank content — narrative text comes from message-type events
                         swarm_delta: dict = {"type": msg_type, "content": ""}
                         for _k in ("phase_num", "phase_name", "total_phases",
-                                   "worker_id", "role", "pioneer_name",
+                                   "worker_id", "role", "pioneer_name", "state", "status", "error",
                                    "pioneer_full_name", "pioneer_motto",
                                    "task", "phase", "workers", "coordination_id",
                                    "session_id", "debate"):
@@ -3369,6 +3529,7 @@ async def chat_completions(request: ChatRequest, http_request: Request):
             dev_mode=request.dev_mode,
             context_profile=request.context_profile,
             role_models=request.role_models,
+            role_routes=request.role_routes,
         )
         full_resp = ""
         for update in gen:
@@ -3423,6 +3584,13 @@ async def mcp_health():
 async def mcp_client_config(request: Request):
     host = str(request.base_url).rstrip("/")
     return mcp_server.client_config(host_hint=host)
+
+
+@app.get("/api/v1/mcp/external/status")
+async def external_mcp_status():
+    from mcp.external import get_external_mcp_registry
+    servers = await _asyncio.get_running_loop().run_in_executor(None, get_external_mcp_registry().status)
+    return {"servers": servers}
 
 
 @app.post("/api/v1/mcp/rpc")
@@ -3846,7 +4014,7 @@ class GrpcInferRequest(BaseModel):
 @app.post("/api/v1/grpc/infer")
 async def grpc_infer(req: GrpcInferRequest):
     """Run inference via the OpenClaude gRPC gateway (REST proxy)."""
-    from grpc.client import get_grpc_client
+    from inference_grpc.client import get_grpc_client
     client = get_grpc_client()
     result = client.infer(
         prompt=req.prompt, model=req.model, intent=req.intent,
@@ -3858,20 +4026,20 @@ async def grpc_infer(req: GrpcInferRequest):
 @app.post("/api/v1/grpc/classify")
 async def grpc_classify(req: TaskRequest):
     """Classify prompt intent via the OpenClaude gRPC gateway."""
-    from grpc.client import get_grpc_client
+    from inference_grpc.client import get_grpc_client
     client = get_grpc_client()
     return client.classify(prompt=req.task)
 
 @app.get("/api/v1/grpc/models")
 async def grpc_models():
     """List models available across all Ollama nodes via gRPC gateway."""
-    from grpc.client import get_grpc_client
+    from inference_grpc.client import get_grpc_client
     return {"models": get_grpc_client().list_models()}
 
 @app.get("/api/v1/grpc/health")
 async def grpc_health():
     """Health check of the OpenClaude gRPC inference gateway."""
-    from grpc.client import get_grpc_client
+    from inference_grpc.client import get_grpc_client
     return get_grpc_client().health_check()
 
 
@@ -7206,7 +7374,6 @@ async def ops_health():
     # Control-plane services live on the control machine; none are checked until it is configured.
     cp_services = ([{"name": "Langfuse", "url": f"{LANGFUSE_HOST}/api/public/health", "port": 3000}] if LANGFUSE_HOST else []) + ([
         {"name": "PostgreSQL", "url": None, "port": 5432},
-        {"name": "SPIRE Server", "url": None, "port": 8081},
         {"name": "MinIO API", "url": f"http://{HOPPER_IP}:9190/minio/health/live", "port": 9190},
         {"name": "MinIO Console", "url": None, "port": 9191},
     ] if HOPPER_IP else [])
@@ -7727,7 +7894,6 @@ _FLEET_SERVICES = [
     ("clickhouse",   "ClickHouse",        "Hopper",   8123,  "clickhouse",          "/ping"),
     ("minio",        "MinIO",             "Hopper",   9190,  "minio",               "/minio/health/live"),
     ("redis-ctrl",   "Redis (Control)",   "Hopper",   6379,  "redis",               None),
-    ("spire",        "SPIRE Server",      "Hopper",   8081,  "spire-server",        None),
     ("mempalace",    "MemPalace",         "Hopper",   8200,  "mempalace",           "/health"),
     ("ollama-exec",  "Ollama (Exec)",     "Lovelace", 11434, "ollama",              "/"),
 ]
@@ -7978,6 +8144,9 @@ class _ProviderKeyRequest(BaseModel):
     provider: str
     api_key: str
     label: str = ""
+    # Required for any provider outside the catalogue; validated by provider_keys.
+    adapter: Optional[str] = None
+    base_url: Optional[str] = None
 
 
 @app.get("/api/v1/provider-keys/providers")
@@ -8050,13 +8219,10 @@ async def provider_keys_connect(body: _ProviderKeyRequest, http_request: Request
     if not uid:
         raise HTTPException(status_code=401, detail="Authentication required")
     try:
-        from provider_keys import upsert_key, PROVIDERS
-        if body.provider not in PROVIDERS:
-            raise HTTPException(
-                status_code=400,
-                detail=f"Unknown provider: {body.provider}. Supported: {list(PROVIDERS.keys())}"
-            )
-        upsert_key(uid, body.provider, body.api_key, body.label)
+        from provider_keys import upsert_key
+        # Catalogue providers need only a key; any other id must say how it is reached,
+        # and upsert_key refuses (ValueError -> 400) one that does not.
+        upsert_key(uid, body.provider, body.api_key, body.label, body.adapter, body.base_url)
         if body.provider == "nvidia":
             try:
                 from providers.nvidia_entitlement import invalidate as _nv_invalidate
@@ -8118,9 +8284,7 @@ async def provider_keys_set_selection(provider: str, body: _ProviderSelectionReq
     if not uid:
         raise HTTPException(status_code=401, detail="Authentication required")
     try:
-        from provider_keys import set_selection, normalize_selection, PROVIDERS
-        if provider not in PROVIDERS:
-            raise HTTPException(status_code=400, detail=f"Unknown provider: {provider}")
+        from provider_keys import set_selection, normalize_selection
         chosen = normalize_selection(body.models)
         if not set_selection(uid, provider, chosen):
             raise HTTPException(

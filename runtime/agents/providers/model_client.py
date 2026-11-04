@@ -125,6 +125,20 @@ def _provider_api_key(provider: str, uid: str) -> str:
     return key
 
 
+def _provider_endpoint(provider: str, uid: str) -> tuple[str, str]:
+    """(adapter, base_url) for this user's key, with catalogue defaults filling the gaps.
+    A row that cannot be dispatched is refused as not served, naming the provider."""
+    from provider_keys import get_key
+
+    record = get_key(uid, provider)
+    if not record:
+        raise ProviderNotServed(f"{provider} has no API key connected for this user.")
+    try:
+        return record.endpoint()
+    except ValueError as exc:
+        raise ProviderNotServed(f"{provider} cannot be reached: {exc}") from None
+
+
 def model_client(model_id: str, uid: str = "", *, host: str | None = None,
                  options: dict | None = None):
     """Build the phi model object that can actually serve `model_id`.
@@ -157,14 +171,33 @@ def model_client(model_id: str, uid: str = "", *, host: str | None = None,
             options=options or {},
         )
 
+    api_key = _provider_api_key(provider, uid)
+    adapter, base_url = _provider_endpoint(provider, uid)
+
     if provider == "openrouter":
         from phi.model.openrouter import OpenRouter
 
-        # base_url and the OpenRouter default headers come from the class itself; only
-        # the id and this user's key are supplied, so no credential is baked into source.
-        return OpenRouter(id=requested, api_key=_provider_api_key(provider, uid))
+        # Kept on its own class for OpenRouter's attribution headers; base_url comes from
+        # the class itself, and only the id and this user's key are supplied.
+        return OpenRouter(id=requested, api_key=api_key)
 
+    # Dispatch on the wire protocol the key row names, never on the provider's name: a
+    # custom gateway, NIM, Google's OpenAI-compatible surface and OpenAI itself are all
+    # the same client pointed at a different root.
+    if adapter == "chat_completions":
+        from phi.model.openai.like import OpenAILike
+
+        return OpenAILike(id=requested, api_key=api_key, base_url=base_url)
+
+    if adapter == "anthropic_messages":
+        from phi.model.anthropic import Claude
+
+        return Claude(id=requested, api_key=api_key)
+
+    # `responses` is accepted at connect so an importer can describe OpenAI faithfully,
+    # but phi 2.7 has no Responses client; say so rather than guess at a fallback.
     raise ProviderNotServed(
-        f"{requested} is served by {provider}, which the conversational path cannot build "
-        "a client for yet (plan D8)."
+        f"{requested} is served by {provider} over the {adapter} API, which the "
+        "conversational path cannot speak yet. Connect it with the chat_completions "
+        "adapter if the model also serves /chat/completions."
     )
