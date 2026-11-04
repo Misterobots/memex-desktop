@@ -399,7 +399,7 @@ READ_ONLY_TOOLS: frozenset[str] = frozenset({"read_file", "list_directory", "glo
 HOST_READONLY_REFUSAL = (
     "Refused: {tool} needs a sandbox container, and no container engine is running. "
     "This run can read, list and search the linked project folder only. "
-    "Start Docker to let agents write files or run commands."
+    "Start the Memex sandbox (Settings → Code) to let agents write files or run commands."
 )
 
 

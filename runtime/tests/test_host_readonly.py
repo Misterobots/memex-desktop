@@ -2,7 +2,7 @@
 
 With no container engine, a run linked to a folder on this machine may read, list
 and search that folder and nothing else: writes and commands are refused with a
-message naming Docker, and no path may leave the folder.
+message naming the Memex sandbox, and no path may leave the folder.
 """
 import os
 import sys
@@ -59,7 +59,7 @@ def test_reads_lists_and_searches_with_workspace_paths(readonly_target):
 ])
 def test_writes_and_commands_are_refused_naming_docker(readonly_target, tool, args):
     out = sandbox_ops.execute_tool(tool, args)
-    assert out.startswith("Refused:") and "Docker" in out
+    assert out.startswith("Refused:") and "Memex sandbox" in out
     assert not (readonly_target / "x.txt").exists()
     assert (readonly_target / "README.md").read_text() == "# Demo\n"
 
@@ -72,7 +72,7 @@ def test_paths_cannot_leave_the_linked_folder(readonly_target):
 
 
 def test_a_direct_container_lookup_on_a_readonly_target_fails_clearly(readonly_target):
-    with pytest.raises(RuntimeError, match="Docker"):
+    with pytest.raises(RuntimeError, match="Memex sandbox"):
         sandbox_ops._get_container()
 
 

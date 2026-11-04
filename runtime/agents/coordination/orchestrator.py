@@ -669,7 +669,7 @@ def coordinate_task(
                 yield {
                     "type": "status",
                     "content": (
-                        "Docker isn't running, so this run is read-only: agents can read, list and "
+                        "The Memex sandbox isn't running, so this run is read-only: agents can read, list and "
                         "search the linked project folder, but cannot write files or run commands."
                     ),
                 }
