@@ -173,6 +173,22 @@ contextBridge.exposeInMainWorld("memex", {
     },
   },
 
+  sandbox: {
+    status:   () => ipcRenderer.invoke("sandbox:status"),
+    setup:    () => ipcRenderer.invoke("sandbox:setup"),
+    start:    () => ipcRenderer.invoke("sandbox:start"),
+    stop:     () => ipcRenderer.invoke("sandbox:stop"),
+    onProgress: (cb: (line: string) => void) => {
+      const h = (_e: unknown, line: string) => cb(line);
+      ipcRenderer.on("sandbox:setup-progress", h);
+      return () => { ipcRenderer.removeListener("sandbox:setup-progress", h); };
+    },
+    onStatus: (cb: (s: unknown) => void) => {
+      const h = (_e: unknown, s: unknown) => cb(s);
+      ipcRenderer.on("sandbox:status-changed", h);
+      return () => { ipcRenderer.removeListener("sandbox:status-changed", h); };
+    },
+  },
   decomp: {
     start:       () => ipcRenderer.invoke("decomp:start"),
     connect:     (listOnly?: boolean) => ipcRenderer.invoke("decomp:connect", listOnly),
@@ -366,6 +382,7 @@ contextBridge.exposeInMainWorld("memex", {
     select:  (source: string, models: string[]) => ipcRenderer.invoke("vault:select", source, models),
     remove:  (source: string) => ipcRenderer.invoke("vault:remove", source),
     sync:    () => ipcRenderer.invoke("vault:sync"),
+    usage:   () => ipcRenderer.invoke("vault:usage"),
   },
 
   // Ollama model list

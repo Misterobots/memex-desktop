@@ -660,6 +660,7 @@ def chat_swarm(
         # Carry the already_steered flag forward so coordinate_task skips the
         # nuance gate on the re-entry after a swarm steering answer.
         _already_steered = _pending_result.get("already_steered", False)
+        _readonly_ok = bool(_pending_result.get("readonly_fallback_ok", False))
         _debate_mode = _pending_result.get("debate_mode", False)
         _skip_project_gate = _pending_result.get("skip_project_gate", False)
         _parent_coordination_id = _pending_result.get("parent_coordination_id")
@@ -1355,6 +1356,7 @@ def chat_swarm(
             "conv_storage": _get_conv_storage(),
             "is_admin": is_admin,
             "already_steered": _already_steered,
+            "readonly_fallback_ok": bool(locals().get("_readonly_ok", False)),
             "debate_mode": _debate_mode,
             "skip_project_gate": _skip_project_gate,
             "parent_coordination_id": _parent_coordination_id,

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useStore, sessionMatches, isCodeTab, codeAvailable, tabAllowed } from "../../lib/store";
 import { desktop } from "../../lib/desktop";
+import { requestSandbox } from "../shared/SandboxSetup";
 import { SessionList } from "../sidebar/SessionList";
 import { CreateProjectModal } from "./CreateProjectModal";
 import { ProjectCard } from "./ProjectCard";
@@ -119,6 +120,7 @@ export function UnifiedSidebar() {
   };
 
   const removeProject = (project: UserProject) => {
+    if (useStore.getState().lastCodeCwd === project.path) useStore.setState({ lastCodeCwd: null });
     setProjects(prev => {
       const next = prev.filter(p => p.id !== project.id && p.path.toLowerCase() !== project.path.toLowerCase());
       try { localStorage.setItem("memex.projects", JSON.stringify(next)); } catch {}
@@ -250,7 +252,7 @@ export function UnifiedSidebar() {
             Chat
           </button>
           <button
-            onClick={go(() => { setShellMode("code"); setActiveTab("dev"); })}
+            onClick={go(() => { setShellMode("code"); setActiveTab("dev"); requestSandbox(); })}
             className={`flex-1 text-xs font-medium py-1.5 rounded-md transition-colors ${inCode ? "bg-surface text-text shadow-sm" : "text-faint hover:text-text"}`}
           >
             Code

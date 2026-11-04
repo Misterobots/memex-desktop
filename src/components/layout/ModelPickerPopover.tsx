@@ -6,6 +6,8 @@ import { useStore } from "../../lib/store";
 import { getMyPermissions } from "../../lib/user-permissions";
 import { compareLocations, hostKey, hostLabel, modelLocation, modelPlace } from "../../lib/model-location";
 import { AddModel } from "../settings/AddModel";
+import { formatRates, formatUsage, useMeterStyle, useProviderMeter, usedFraction, remainingUsd } from "../../lib/provider-meter";
+import { UsageBar, UsageMeter } from "../shared/UsageMeter";
 // Shared with the main process rather than mirrored: the picker must not hold its
 // own idea of how a slot resolves. See the header of electron/routing-config.ts.
 import { resolveRoute, DEFAULT_SLOT, type ResolvedRoute } from "../../../electron/routing-config";
@@ -139,6 +141,8 @@ async function readGatewayModels(): Promise<CatalogModel[]> {
 // ---------------------------------------------------------------------------
 export function ModelPickerPopover() {
   const { selectedModel, setSelectedModel } = useStore();
+  const meter = useProviderMeter();
+  const meterStyle = useMeterStyle();
 
   const [open,   setOpen]   = useState(false);
   const [models, setModels] = useState<CatalogModel[]>([]);
@@ -705,7 +709,7 @@ export function ModelPickerPopover() {
       : ", and config.json names no route to resolve instead");
 
   return (
-    <div ref={ref} className="relative">
+    <div ref={ref} className="relative flex items-center gap-1">
       {/* Trigger button */}
       <button
         onClick={() => setOpen((o) => !o)}
@@ -749,6 +753,47 @@ export function ModelPickerPopover() {
           <path d="M2 3.5l3 3 3-3" />
         </svg>
       </button>
+
+      {(() => {
+        // The picker's own list loads only when it is opened, so the provider is also
+        // read from the vault, which is loaded up front — otherwise the meter would hide
+        // until the first open.
+        const provider = selectedRow?.gateway
+          ?? meter.entries.find((e) => e.selected.includes(selectedModel))?.id
+          ?? meter.entries.find((e) => e.models.some((m) => m.id === selectedModel))?.id;
+        if (!provider) return null;
+        const modelId = selectedRow?.id ?? selectedModel;
+        const usage = meter.usage[provider];
+        const fraction = usedFraction(usage);
+        const label = meter.entries.find((e) => e.id === provider)?.label ?? provider;
+        return (
+          <div className="group relative" data-usage-meter={provider}>
+            <button
+              type="button"
+              onClick={() => meter.refresh()}
+              className="flex items-center justify-center h-5 min-w-5 text-muted hover:text-text"
+              aria-label={`${label} usage: ${formatUsage(usage)}`}
+            >
+              <UsageMeter fraction={fraction} remainingUsd={remainingUsd(usage)} style={meterStyle} />
+            </button>
+            <div className="pointer-events-none invisible opacity-0 group-hover:visible group-hover:opacity-100 transition-opacity absolute bottom-full mb-2 left-1/2 -translate-x-1/2 w-72 p-3 rounded-xl border border-border/60 bg-canvas shadow-2xl z-50 space-y-2.5">
+              <div className="text-[11px] text-muted">Usage source · {label}</div>
+              <div className="space-y-1">
+                <div className="flex justify-between text-xs text-text">
+                  <span>{typeof usage?.limit === "number" ? "Credits remaining" : usage?.detail ?? "Usage"}</span>
+                  <span className="text-muted">{formatUsage(usage)}</span>
+                </div>
+                {usage?.supported !== false && <UsageBar fraction={fraction} remainingUsd={remainingUsd(usage)} />}
+              </div>
+              <div className="pt-2 border-t border-border/40 space-y-0.5">
+                <div className="text-xs text-text font-mono truncate">{modelId}</div>
+                <div className="text-[11px] text-muted">{formatRates(meter.ratesFor(provider, modelId))}</div>
+              </div>
+              <div className="text-[10px] text-faint">Click the meter to refresh. Figures are the provider&rsquo;s own.</div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Popover */}
       {open && (
@@ -1021,6 +1066,11 @@ export function ModelPickerPopover() {
                     <div className="text-[10px] text-muted truncate">
                       {m.description ?? m.id}
                     </div>
+                    {m.gateway && (
+                      <div className="text-[10px] text-faint truncate" data-rates={m.gateway}>
+                        {formatRates(meter.ratesFor(m.gateway, m.id))}
+                      </div>
+                    )}
                     {/* Stated, not filtered: the row stays listed and stays clickable.
                         An embedding-only model has to remain discoverable, because for
                         the embedding slot it is the correct answer — what changes is

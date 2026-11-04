@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { desktop, type VaultEntry, type VaultModel } from "../../lib/desktop";
+import { METER_STYLES, formatRates, formatUsage, useMeterStyle, useProviderMeter, usedFraction, remainingUsd, writeMeterStyle } from "../../lib/provider-meter";
+import { UsageMeter } from "../shared/UsageMeter";
 
 type Source = { id: string; label: string; note: string | null; kind: "api" | "tool"; needsEndpoint: boolean };
 
@@ -21,6 +23,8 @@ export function ProviderImporter() {
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const [open, setOpen] = useState<string | null>(null);
   const [filter, setFilter] = useState("");
+  const meter = useProviderMeter();
+  const meterStyle = useMeterStyle();
 
   const reload = useCallback(async () => {
     if (vault) setEntries(await vault.list());
@@ -134,6 +138,19 @@ export function ProviderImporter() {
         <p className="text-[11px] text-muted">
           APIs take a key. Claude Code and Codex are tools: they are detected here and keep their own sign-in.
         </p>
+        <div className="flex items-center gap-2 text-[11px] text-muted">
+          <span>Usage meter</span>
+          {METER_STYLES.map((m) => (
+            <button
+              key={m.id}
+              onClick={() => writeMeterStyle(m.id)}
+              className={`flex items-center gap-1 px-2 py-0.5 rounded border ${meterStyle === m.id ? "border-accent/60 text-text" : "border-border/40"}`}
+            >
+              <UsageMeter fraction={0.37} style={m.id} size={12} />
+              {m.label}
+            </button>
+          ))}
+        </div>
       </div>
 
       {message && (
@@ -148,9 +165,16 @@ export function ProviderImporter() {
           return (
             <li key={entry.id} className="px-3 py-2 rounded-lg border border-border/40 bg-surface2/40">
               <div className="flex items-center gap-2">
+                <span
+                  className="flex items-center"
+                  title={`${meter.usage[entry.id]?.detail ?? "Usage"}: ${formatUsage(meter.usage[entry.id])}`}
+                >
+                  <UsageMeter fraction={usedFraction(meter.usage[entry.id])} remainingUsd={remainingUsd(meter.usage[entry.id])} style={meterStyle} />
+                </span>
                 <span className="text-sm font-medium text-text">{entry.label}</span>
                 <span className="text-xs text-muted">
                   {entry.selected.length} of {entry.models.length} models offered · {entry.adapter.replace("_", " ")}
+                  {meter.usage[entry.id]?.supported && <> · {formatUsage(meter.usage[entry.id])}</>}
                   {entry.keyReadable === false && (
                     <span className="ml-2 text-yellow">· saved key unreadable — paste it again above; your selection is kept</span>
                   )}
@@ -165,6 +189,7 @@ export function ProviderImporter() {
                       const r = await vault.refresh(entry.id);
                       setMessage({ ok: r.ok, text: r.detail });
                       await reload();
+                      meter.refresh();
                     }}
                   >
                     Refresh
@@ -187,10 +212,11 @@ export function ProviderImporter() {
                   />
                   <div className="max-h-56 overflow-y-auto space-y-0.5">
                     {shown.map((m) => (
-                      <label key={m.id} className="flex items-center gap-2 text-xs text-text cursor-pointer">
+                      <label key={m.id} title={formatRates(m.pricing)} className="flex items-center gap-2 text-xs text-text cursor-pointer">
                         <input type="checkbox" checked={entry.selected.includes(m.id)} onChange={() => toggle(entry, m)} />
                         <span className="truncate">{m.label}</span>
                         {m.label !== m.id && <span className="text-muted truncate">{m.id}</span>}
+                        {m.pricing && <span className="ml-auto pl-2 text-faint whitespace-nowrap">{formatRates(m.pricing).replace(" per 1M tokens", "/M")}</span>}
                       </label>
                     ))}
                   </div>

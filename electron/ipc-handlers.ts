@@ -31,6 +31,7 @@ import type { LspManager }        from "./lsp-manager";
 import type { BrowserBridge }     from "./browser-bridge";
 import type { BrowserPane }       from "./browser-pane";
 import { setupDecomp } from "./decomp-setup";
+import { onSandboxStatus, sandboxStatus, setupSandbox, startEngine, stopEngine } from "./sandbox-setup";
 import { configureDecompMemexModel, connectDecompAgents, startDecomp, readDecompStatus, installDecompAgent, decompInstallJob, decompLoginCommand, type DecompAgentKind, DECOMP_INSTALL_PAGE } from "./decomp";
 import { getCurrentUid, setCurrentUid } from "./identity";
 import { gitSummary } from "./git-summary";
@@ -61,7 +62,7 @@ import { enginesCapabilitiesFor, type CapabilityReport } from "./model-capabilit
 import { resolveRoute, runRoleMap, runRoleRoutes, validateRouting } from "./routing-config";
 import { readRuntimeTopology } from "./runtime-nodes";
 import { connectProvider, disconnectProvider, readProviderCatalog, setProviderSelection } from "./provider-keys";
-import { IMPORT_SOURCES, ProviderVault, detectTool, importModels, importSource, syncVaultToRuntime } from "./provider-vault";
+import { IMPORT_SOURCES, ProviderVault, detectTool, importModels, importSource, readUsage, syncVaultToRuntime } from "./provider-vault";
 import { fireHooks }                   from "./hooks-runner";
 import { runOpenScad, type RenderParams } from "./openscad-runner";
 import { autoWireStore }                  from "./ipc-autowire";
@@ -620,6 +621,14 @@ export function registerAllIpc(ctx: IpcContext): void {
     });
   });
   ipcMain.handle("decomp:setup", () => setupDecomp((line) => getMain()?.webContents.send("decomp:setup-progress", line)));
+
+  // ── Agent sandbox (app-owned WSL distro + container engine) ────────────────
+  const sandboxPaths = { root: join(app.getPath("userData"), "sandbox") };
+  onSandboxStatus((s) => getMain()?.webContents.send("sandbox:status-changed", s));
+  ipcMain.handle("sandbox:status", () => sandboxStatus(sandboxPaths));
+  ipcMain.handle("sandbox:setup", () => setupSandbox(sandboxPaths, (line) => getMain()?.webContents.send("sandbox:setup-progress", line)));
+  ipcMain.handle("sandbox:start", () => startEngine(sandboxPaths));
+  ipcMain.handle("sandbox:stop", () => stopEngine(sandboxPaths));
   ipcMain.handle("decomp:installPage", () => shell.openExternal(DECOMP_INSTALL_PAGE));
 
   // ── Permissions ───────────────────────────────────────────────────────────
@@ -1021,6 +1030,14 @@ export function registerAllIpc(ctx: IpcContext): void {
     return result;
   });
   ipcMain.handle("vault:list", () => vault.list());
+  // Spend per stored provider, as each provider reports it; never estimated here.
+  ipcMain.handle("vault:usage", async () => Promise.all(vault.list().map(async (entry) => {
+    const source = importSource(entry.id);
+    if (!source) return { id: entry.id, supported: false, detail: "Unknown provider." };
+    const key = source.kind === "api" ? vault.keyFor(entry.id) : null;
+    if (source.kind === "api" && !key) return { id: entry.id, supported: source.id === "openrouter", detail: "The saved key can no longer be decrypted." };
+    return readUsage(source, key ?? "", fetch);
+  })));
   ipcMain.handle("vault:import", async (_e, sourceId: string, apiKey: string, endpoint?: string) => {
     const source = importSource(String(sourceId));
     if (!source) return { ok: false, detail: "Unknown provider.", models: [] };

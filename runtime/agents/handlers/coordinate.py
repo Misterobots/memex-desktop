@@ -34,6 +34,7 @@ def handle_coordinate(user_input: str, ctx: dict):
     debate_focus = ctx.get("debate_focus")
     coordination_id = ctx.get("coordination_id")
     gauntlet_bar = str(ctx.get("gauntlet_bar") or "").strip()
+    plan_mode = bool(ctx.get("plan_mode", ultraplan_mode))
 
     # --- DEV MODE GATE ---
     # Intercept build/project requests when dev_mode is off and not in research/plan mode.
@@ -118,12 +119,13 @@ def handle_coordinate(user_input: str, ctx: dict):
             template_metadata=template_metadata,
             ultraplan_mode=ultraplan_mode,
             dev_mode=dev_mode,
-            plan_mode=ultraplan_mode,
+            plan_mode=plan_mode,
             research_mode=research_mode,
             # Forwarded so the orchestrator can tell Collective (swarm+research together)
             # from plain Research. It used to be read here for one gate check and dropped.
             swarm_mode=swarm_mode,
             already_steered=already_steered,
+            readonly_fallback_ok=bool(ctx.get("readonly_fallback_ok", False)),
             context_profile=ctx.get("context_profile"),
             host_path=ctx.get("host_path"),
             debate_mode=debate_mode,
@@ -137,36 +139,14 @@ def handle_coordinate(user_input: str, ctx: dict):
             gauntlet_bar=gauntlet_bar or None,
             selected_model=ctx.get("model"),
             role_models=ctx.get("role_models"),
+            role_routes=ctx.get("role_routes"),
         ):
-            yield update
-            # Mirror key events as structured agent_event so the UI can render
-            # the agent communication stream in real-time (Claude Code style trace).
+            # Attribute the original event instead of emitting a duplicate copy.
             utype = update.get("type", "")
-            ucontent = update.get("content", "")
-            if not ucontent:
-                continue
-            if utype == "thought":
-                yield {
-                    "type": "agent_event",
-                    "agent_name": update.get("agent_name") or update.get("pioneer_name") or "Coordinator",
-                    "event_type": "thought",
-                    "content": ucontent,
-                }
-            elif utype == "status":
-                yield {
-                    "type": "agent_event",
-                    "agent_name": update.get("agent_name") or "Coordinator",
-                    "event_type": "status",
-                    "content": ucontent,
-                }
-            elif utype == "log":
-                yield {
-                    "type": "agent_event",
-                    "agent_name": update.get("agent_name") or "System",
-                    "event_type": "log",
-                    "content": ucontent,
-                }
-            elif utype == "swarm_worker_created":
+            if utype in {"thought", "status", "log"}:
+                update = {**update, "agent_name": update.get("agent_name") or update.get("pioneer_name") or ("System" if utype == "log" else "Coordinator")}
+            yield update
+            if utype == "swarm_worker_created":
                 worker_name = update.get("pioneer_name") or update.get("worker_id") or "Worker"
                 yield {
                     "type": "agent_event",

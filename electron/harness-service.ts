@@ -67,7 +67,8 @@ export class HarnessService {
       const env = environmentForHarness(this.config.getActive(), {
         dataDir: join(userData, "harness-data"), memoryDir: join(userData, "memory"), modelsDir: join(userData, "models"),
       }, key?.key ?? null, embedderEnvValue(this.config.getEmbedder()),
-      process.env.MEMEX_SESSION_SANDBOX_NETWORK?.trim() || (process.platform === "win32" ? "bridge" : undefined));
+      process.env.MEMEX_SESSION_SANDBOX_NETWORK?.trim() || (process.platform === "win32" ? "bridge" : undefined),
+      join(userData, "sandbox", "engine.json"));
 
       this.supervisor = new HarnessSupervisor({
         python: resolution.python, agentsDir: resolution.agentsDir, dataDir: join(userData, "harness-run"),

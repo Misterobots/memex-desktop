@@ -4,7 +4,7 @@
  */
 import { app, BrowserWindow, globalShortcut } from "electron";
 import type { Tray } from "electron";
-import { existsSync } from "fs";
+import { existsSync, readFileSync } from "fs";
 import { join, dirname } from "path";
 
 import { ConfigStore }       from "./config-store";
@@ -28,7 +28,9 @@ import { PermissionStore }    from "./permission-store";
 import { WorktreeManager }    from "./worktree-manager";
 import { GauntletHandoffStore } from "./gauntlet-handoff-store";
 import { HarnessService } from "./harness-service";
+import { startEngine, stopEngine } from "./sandbox-setup";
 import { applyUserDataOverride } from "./user-data-override";
+import { SkillApprovalStore } from "./skill-approval-store";
 
 // `electron .` does not reliably set NODE_ENV. app.isPackaged is the actual
 // distinction that matters for electron-updater: source/dev launches must
@@ -52,6 +54,7 @@ let evals:      EvalStore;
 let artifacts:  ArtifactStore;
 let hooks:      HooksStore;
 let permissions: PermissionStore;
+let skillApprovals: SkillApprovalStore;
 let worktrees:   WorktreeManager;
 let gauntletHandoffs: GauntletHandoffStore;
 let harness: HarnessService | null = null;
@@ -62,18 +65,37 @@ const browserPane = new BrowserPane(() => mainWindow);
 const getMain = () => mainWindow;
 const getTray = () => tray;
 
+// One owner per userData directory: a second process otherwise starts another
+// harness and may open Chromium storage without the original session state.
+const primaryInstance = app.requestSingleInstanceLock();
+if (!primaryInstance) app.quit();
+app.on("second-instance", (_event, argv) => {
+  if (!mainWindow) return;
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show();
+  mainWindow.focus();
+  const candidate = argv.length > 1 ? argv[argv.length - 1] : undefined;
+  if (candidate && !candidate.startsWith("--") && candidate.includes(".")) routeFilePath(candidate, getMain);
+});
+
 // ---------------------------------------------------------------------------
 // App lifecycle
 // ---------------------------------------------------------------------------
 app.whenReady().then(() => {
+  if (!primaryInstance) return;
   const userData = app.getPath("userData");
 
   initIdentity(userData);
   config   = new ConfigStore(userData);
-  // Every NSIS install writes this marker. Preserve prior user data, but
-  // require setup before any persisted content is exposed in the renderer.
-  if (existsSync(join(dirname(process.resourcesPath), ".memex-setup-required"))) {
-    config.requireWizard();
+  // NSIS cannot rely on the unelevated app deleting a marker from Program Files.
+  // Remember the marker version in per-user config when setup completes, so this
+  // install requires setup once without reopening the wizard on every launch.
+  const setupMarker = join(dirname(process.resourcesPath), ".memex-setup-required");
+  if (existsSync(setupMarker)) {
+    let markerVersion = "legacy";
+    try { markerVersion = readFileSync(setupMarker, "utf8").trim() || markerVersion; }
+    catch { /* keep the legacy marker identity if its contents are unreadable */ }
+    config.requireWizardForMarker(markerVersion);
   }
   firewall = new WorkspaceFirewall(userData);
   runs      = new RunStore(userData);
@@ -81,6 +103,7 @@ app.whenReady().then(() => {
   artifacts = new ArtifactStore(userData);
   hooks     = new HooksStore(userData);
   permissions = new PermissionStore(userData);
+  skillApprovals = new SkillApprovalStore(userData);
   worktrees   = new WorktreeManager(userData);
   gauntletHandoffs = new GauntletHandoffStore(userData);
   setBridgeAllowedIds(config.getAllowedExtensionIds());
@@ -89,6 +112,9 @@ app.whenReady().then(() => {
   tray       = createTray(getMain, toggleQuickWindow);
 
   harness = new HarnessService(config, getMain);
+  // The agent sandbox, when it has been set up: started alongside the app so Code runs
+  // have their container engine. Not set up means nothing runs here.
+  void startEngine({ root: join(app.getPath("userData"), "sandbox") }).catch(() => undefined);
   const harnessHeaders = (url: string) => harness?.headersFor(url) ?? null;
   const doStartHealthLoop = () => startHealthLoop(config, getMain, harnessHeaders);
   doStartHealthLoop();
@@ -102,7 +128,7 @@ app.whenReady().then(() => {
   registerNativeHost();
   browser.start((msg) => mainWindow?.webContents.send("browser:message", msg));
 
-  registerAllIpc({ config, firewall, permissions, worktrees, lsp, browser, browserPane, runs, evals, artifacts, hooks, gauntletHandoffs, harness, getMain, startHealthLoop: doStartHealthLoop });
+  registerAllIpc({ config, firewall, permissions, skillApprovals, worktrees, lsp, browser, browserPane, runs, evals, artifacts, hooks, gauntletHandoffs, harness, getMain, startHealthLoop: doStartHealthLoop });
 
   // Managed mode is opt-in. The returned status is surfaced to the renderer;
   // a disabled or unavailable embedded runtime never changes a user's saved
@@ -133,7 +159,7 @@ app.on("before-quit", (event) => {
     void harness.stop().finally(() => app.quit());
   }
 });
-app.on("will-quit", () => { globalShortcut.unregisterAll(); lsp.stopAll(); browser.stop(); browserPane.dispose(); });
+app.on("will-quit", () => { globalShortcut.unregisterAll(); lsp.stopAll(); browser.stop(); browserPane.dispose(); void stopEngine({ root: join(app.getPath("userData"), "sandbox") }); });
 app.on("window-all-closed", () => { if (process.platform !== "darwin") app.quit(); });
 
 // ---------------------------------------------------------------------------
@@ -148,6 +174,6 @@ app.on("open-file", (e, path) => {
 if (process.argv.length > 1) {
   const candidate = process.argv[process.argv.length - 1];
   if (!candidate.startsWith("--") && candidate.includes(".")) {
-    app.whenReady().then(() => routeFilePath(candidate, getMain));
+    app.whenReady().then(() => { if (primaryInstance) routeFilePath(candidate, getMain); });
   }
 }

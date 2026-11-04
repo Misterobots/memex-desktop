@@ -31,13 +31,18 @@ export interface HarnessEnvOptions {
   secondaryOllamaUrl?: string;
   /** Embedder the runtime's routing uses, when it is not the bundled one: "ollama:<model>". Becomes MEMEX_EMBEDDER. */
   embedder?: string;
+  /** Docker network used by session sandboxes when the harness runs directly on the host. */
+  sessionSandboxNetwork?: string;
+  /** File describing the app's own sandbox engine (address, TLS client set, image). The runtime
+   * reads it per call, so the engine can start or stop without restarting the harness. */
+  sandboxConfig?: string;
 }
 
 /** The variables this function can set; the harness reads exactly these (see runtime/agents/config.py). */
 export const HARNESS_ENV_KEYS = [
   "OLLAMA_HOST", "SECONDARY_OLLAMA_HOST", "MEMPALACE_API_URL", "MEMEX_HARNESS_PORT", "COMFYUI_HOST",
   "OPEN_DESIGN_URL", "MEMEX_EXTRACT_HOST", "MEMEX_EXTRACT_MODEL", "MEMEX_MEMORY_DIR", "MEMEX_MODELS_DIR",
-  "MEMEX_DATA_DIR", "TOKEN_ENCRYPTION_KEY", "MEMEX_EMBEDDER",
+  "MEMEX_DATA_DIR", "TOKEN_ENCRYPTION_KEY", "MEMEX_EMBEDDER", "MEMEX_EXTERNAL_MCP_SERVERS", "SESSION_SANDBOX_NETWORK", "MEMEX_SANDBOX_CONFIG",
 ] as const;
 
 function cleanUrl(value: string | undefined): string | undefined {
@@ -65,7 +70,7 @@ function isBuiltInMemory(memoryUrl: string, harnessUrl: string | undefined): boo
   return !!harness && memoryUrl === `${harness}/memory`;
 }
 
-export function buildHarnessEnv(profile: Pick<RuntimeProfile, "agentRuntime" | "mempalace" | "ollama" | "localServices">,
+export function buildHarnessEnv(profile: Pick<RuntimeProfile, "agentRuntime" | "mempalace" | "ollama" | "localServices" | "externalMcpServers">,
                                 opts: HarnessEnvOptions = {}): Record<string, string> {
   const env: Record<string, string> = {};
   const set = (key: (typeof HARNESS_ENV_KEYS)[number], value: string | undefined) => {
@@ -89,5 +94,9 @@ export function buildHarnessEnv(profile: Pick<RuntimeProfile, "agentRuntime" | "
   set("MEMEX_DATA_DIR", (opts.dataDir ?? "").trim() || undefined);
   set("TOKEN_ENCRYPTION_KEY", (opts.tokenEncryptionKey ?? "").trim() || undefined);
   set("MEMEX_EMBEDDER", (opts.embedder ?? "").trim() || undefined);
+  set("SESSION_SANDBOX_NETWORK", (opts.sessionSandboxNetwork ?? "").trim() || undefined);
+  set("MEMEX_SANDBOX_CONFIG", (opts.sandboxConfig ?? "").trim() || undefined);
+  const servers = profile.externalMcpServers ?? [];
+  if (servers.length) set("MEMEX_EXTERNAL_MCP_SERVERS", JSON.stringify(servers.filter(s => s.enabled)));
   return env;
 }

@@ -351,6 +351,16 @@ export interface MemexBridge {
     onMessage:       (cb: (msg: Record<string, unknown>) => void) => () => void;
   };
 
+  /** The agent sandbox: an app-owned WSL distro running a container engine. */
+  sandbox?: {
+    status:     () => Promise<SandboxStatus>;
+    setup:      () => Promise<SandboxSetupResult>;
+    start:      () => Promise<SandboxStatus>;
+    stop:       () => Promise<void>;
+    onProgress: (cb: (line: string) => void) => () => void;
+    onStatus:   (cb: (s: SandboxStatus) => void) => () => void;
+  };
+
   decomp: {
     start:       () => Promise<DecompStartResult>;
     connect:     (listOnly?: boolean) => Promise<{ status: "ok" | "missing" | "error"; output: string }>;
@@ -511,6 +521,7 @@ export interface MemexBridge {
     select:  (source: string, models: string[]) => Promise<VaultEntry | null>;
     remove:  (source: string) => Promise<boolean>;
     sync:    () => Promise<Array<{ id: string; ok: boolean; detail: string }>>;
+    usage?:  () => Promise<VaultUsage[]>;
   };
 
   providers: {
@@ -626,6 +637,10 @@ export const isDesktop = (): boolean =>
 export const desktop = (): MemexBridge | null =>
   typeof window !== "undefined" ? (window.memex ?? null) : null;
 
-export interface VaultModel { id: string; label: string; context: number }
+export interface VaultModel { id: string; label: string; context: number; pricing?: { inputPerM: number; outputPerM: number } }
+export type SandboxState = "unsupported" | "wsl-missing" | "not-installed" | "stopped" | "running";
+export interface SandboxStatus { state: SandboxState; detail: string }
+export interface SandboxSetupResult { status: "ok" | "restart-required" | "unsupported" | "error"; message?: string }
+export interface VaultUsage { id: string; supported: boolean; used?: number; limit?: number | null; detail: string }
 export interface VaultEntry { id: string; adapter: string; kind: "api" | "tool"; label: string; baseUrl: string; models: VaultModel[]; selected: string[]; importedAt: string; keyReadable?: boolean }
 export interface VaultImportResult { ok: boolean; detail: string; models: VaultModel[] }

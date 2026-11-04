@@ -41,16 +41,29 @@ export function resolveManagedHarness(input: ResolveInput): Resolution {
   return { enabled: true, python, agentsDir };
 }
 
+/** Provision the app-owned Python for every enabled managed session, even when an older executable already exists. */
+export function shouldProvisionManagedRuntime(input: {
+  resolution: Resolution;
+  env: Record<string, string | undefined>;
+  settings: ManagedHarnessSettings;
+}): boolean {
+  if (!input.resolution.enabled) return false;
+  return !((input.env.MEMEX_PYTHON || "").trim() || (input.settings.python || "").trim());
+}
+
 /** What the harness is told, from the saved profile. It runs the built-in memory, so no separate memory address is passed. */
 export function environmentForHarness(
-  profile: Pick<RuntimeProfile, "ollama" | "localServices">,
+  profile: Pick<RuntimeProfile, "ollama" | "localServices" | "externalMcpServers">,
   dirs: { dataDir: string; memoryDir: string; modelsDir: string },
   tokenEncryptionKey: string | null,
   embedder?: string,
+  sessionSandboxNetwork?: string,
+  sandboxConfig?: string,
 ): Record<string, string> {
   return buildHarnessEnv(
-    { agentRuntime: "", mempalace: "", ollama: profile.ollama, localServices: profile.localServices },
-    { ...dirs, tokenEncryptionKey: tokenEncryptionKey ?? undefined, embedder },
+    { agentRuntime: "", mempalace: "", ollama: profile.ollama, localServices: profile.localServices,
+      externalMcpServers: profile.externalMcpServers },
+    { ...dirs, tokenEncryptionKey: tokenEncryptionKey ?? undefined, embedder, sessionSandboxNetwork, sandboxConfig },
   );
 }
 

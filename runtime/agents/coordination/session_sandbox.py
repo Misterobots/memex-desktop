@@ -114,6 +114,57 @@ def _container_name(coordination_id: str) -> str:
     return f"dev-task-{coordination_id}"
 
 
+def app_engine_config() -> dict | None:
+    """The desktop app's own sandbox engine, when it is running.
+
+    The app writes this file (MEMEX_SANDBOX_CONFIG) only once its engine answers over
+    mutual TLS, and removes it when the engine stops, so its presence is the signal.
+    Read on every call: the engine may start or stop while the runtime keeps running.
+    """
+    path = os.getenv("MEMEX_SANDBOX_CONFIG", "").strip()
+    if not path or not os.path.isfile(path):
+        return None
+    try:
+        import json
+        with open(path, "r", encoding="utf-8") as fh:
+            cfg = json.load(fh)
+        return cfg if cfg.get("host") and cfg.get("port") and cfg.get("tls") else None
+    except Exception as exc:
+        logger.warning(f"[SessionSandbox] Unreadable sandbox engine file {path}: {exc}")
+        return None
+
+
+def engine_client(timeout: int = 5):
+    """A docker SDK client for the container engine: the app's own (mutual TLS) when
+    it is running, else whatever the environment names (Docker Desktop, DOCKER_HOST)."""
+    import docker
+    cfg = app_engine_config()
+    if cfg:
+        tls = docker.tls.TLSConfig(
+            client_cert=(cfg["tls"]["cert"], cfg["tls"]["key"]),
+            ca_cert=cfg["tls"]["ca"],
+            verify=True,
+        )
+        return docker.DockerClient(base_url=f"https://{cfg['host']}:{cfg['port']}", tls=tls, timeout=timeout)
+    return docker.from_env(timeout=timeout)
+
+
+def engine_path(host_path: str) -> str:
+    """How the engine sees a host folder. The app's engine runs in WSL, which reaches
+    C:/x/y (or C:\\x\\y) as /mnt/c/x/y; any other engine is given the path unchanged."""
+    cfg = app_engine_config()
+    if not cfg or cfg.get("pathStyle") != "wsl":
+        return host_path
+    import re
+    m = re.match(r"^([A-Za-z]):[\\/]?(.*)$", host_path)
+    return f"/mnt/{m.group(1).lower()}/{m.group(2).replace(chr(92), '/')}" if m else host_path
+
+
+def _session_image() -> str:
+    cfg = app_engine_config()
+    return (cfg or {}).get("image") or SESSION_IMAGE
+
+
 def _client_and_module():
     """Import the docker SDK and connect to the Docker Engine API.
 
@@ -130,7 +181,7 @@ def _client_and_module():
             "docker Python package not installed; add 'docker' to agent_runtime requirements."
         )
     try:
-        client = docker.from_env()
+        client = engine_client(timeout=5)
     except Exception as exc:
         raise RuntimeError(f"Cannot connect to Docker daemon: {exc}") from exc
     return docker, client
@@ -172,6 +223,17 @@ def _resolve_own_networks(client) -> list[str]:
 
     Returns the list of attached network names (at least one).
     """
+    # The app's engine names its own network; the env default ("bridge") is Docker's.
+    configured_network = ((app_engine_config() or {}).get("network") or os.getenv("SESSION_SANDBOX_NETWORK", "")).strip()
+    if configured_network:
+        try:
+            network = client.networks.get(configured_network)
+        except Exception as exc:
+            raise RuntimeError(
+                f"Configured session sandbox network '{configured_network}' is unavailable: {exc}"
+            ) from exc
+        return [network.name]
+
     self_container = _resolve_self_container(client)
     networks = list(
         self_container.attrs.get("NetworkSettings", {}).get("Networks", {}).keys()
@@ -206,10 +268,22 @@ def _resolve_own_workspace_mount(client) -> str:
     )
 
 
+def container_engine_reachable() -> bool:
+    """True when a container engine answers. Used to tell "no engine" apart from a
+    container that failed for another reason, which must still fail the run."""
+    try:
+        _docker, client = _client_and_module()
+        client.ping()
+        return True
+    except Exception:
+        return False
+
+
 def ensure_session_container(
     coordination_id: str,
     mode: str = "ephemeral",
     host_path: str | None = None,
+    resume: bool = False,
 ) -> tuple[str, bool]:
     """Idempotently ensure a per-session Docker container exists for
     `coordination_id`, and return (name, created).
@@ -273,10 +347,12 @@ def ensure_session_container(
             mounts = existing.attrs.get("Mounts", [])
             has_matching_mount = any(
                 m.get("Destination") == "/workspace"
-                and os.path.normcase(os.path.normpath(str(m.get("Source", "")))) == os.path.normcase(os.path.normpath(str(host_path)))
+                and os.path.normcase(os.path.normpath(str(m.get("Source", "")))) == os.path.normcase(os.path.normpath(engine_path(str(host_path))))
                 for m in mounts
             )
             if not has_matching_mount:
+                if resume:
+                    raise RuntimeError("Recovery workspace mount differs from the original checkpoint")
                 logger.info(
                     f"[SessionSandbox] Existing container '{name}' does not match requested host_path '{host_path}'; recreating."
                 )
@@ -287,6 +363,8 @@ def ensure_session_container(
                     logger.warning(f"[SessionSandbox] Failed to stop/remove mismatched container '{name}': {_e}")
                 existing = None
         if existing:
+            if getattr(existing, "status", "running") != "running":
+                existing.start()
             logger.info(f"[SessionSandbox] Reusing existing session container '{name}'.")
             return existing.name, False
     except docker.errors.NotFound:
@@ -300,7 +378,7 @@ def ensure_session_container(
     primary_network, *extra_networks = networks
 
     run_kwargs = dict(
-        image=SESSION_IMAGE,
+        image=_session_image(),
         name=name,
         command=["tail", "-f", "/dev/null"],
         detach=True,
@@ -321,7 +399,7 @@ def ensure_session_container(
             f"(image={SESSION_IMAGE}, network={primary_network}, mount={host_workspace})."
         )
     elif mode == "host_dir" and host_path:
-        run_kwargs["volumes"] = {host_path: {"bind": "/workspace", "mode": "rw"}}
+        run_kwargs["volumes"] = {engine_path(host_path): {"bind": "/workspace", "mode": "rw"}}
         logger.info(
             f"[SessionSandbox] Creating host_dir session container '{name}' "
             f"(image={SESSION_IMAGE}, network={primary_network}, mount={host_path})."
@@ -351,7 +429,7 @@ def ensure_session_container(
     return container.name, True
 
 
-def release_session_container(coordination_id: str) -> None:
+def release_session_container(coordination_id: str, preserve: bool = False) -> None:
     """Best-effort stop+remove of a session container. NEVER raises —
     mirrors task_queue.py::release()'s "never blow up the caller" posture,
     since this typically runs in a `finally` block covering every return
@@ -386,6 +464,9 @@ def release_session_container(coordination_id: str) -> None:
 
     try:
         container.stop(timeout=5)
+        if preserve:
+            logger.info("Retained stopped workspace for recovery: %s", name)
+            return
         container.remove()
         logger.info(f"[SessionSandbox] Released session container '{name}'.")
         return
@@ -395,6 +476,8 @@ def release_session_container(coordination_id: str) -> None:
             "forcing removal."
         )
 
+    if preserve:
+        return
     try:
         container.remove(force=True)
         logger.info(f"[SessionSandbox] Force-removed session container '{name}'.")
@@ -432,8 +515,21 @@ def cleanup_orphans() -> int:
         logger.warning(f"[SessionSandbox] cleanup_orphans: could not list containers: {exc}")
         return 0
 
+    from coordination.checkpoint_store import recoverable_container_names
+    from memex_db.paths import data_dir
+    try:
+        retained = recoverable_container_names(data_dir() / "coordinator_checkpoints")
+    except Exception as error:
+        logger.warning("Cannot establish checkpoint retention; skipping cleanup: %s", error)
+        return 0
     removed = 0
     for container in orphans:
+        if container.name in retained:
+            try:
+                container.stop(timeout=5)
+            except Exception as error:
+                logger.warning("Could not stop retained workspace %s: %s", container.name, error)
+            continue
         try:
             container.remove(force=True)
             removed += 1

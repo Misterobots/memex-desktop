@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { SandboxGate } from "./components/shared/SandboxSetup";
 import { AppShell } from "./components/layout/AppShell";
 import { CommandPalette } from "./components/shared/CommandPalette";
 import { SetupWizard } from "./components/onboarding/SetupWizard";
@@ -7,6 +8,7 @@ import { checkHealth } from "./lib/memex-client";
 import { desktop, isDesktop } from "./lib/desktop";
 import { initRuntimeUrls } from "./lib/runtime-urls";
 import { fetchRemoteSessions } from "./lib/conv-sync";
+import { recoverTerminalRuns } from "./lib/run-recovery";
 
 export default function App() {
   const {
@@ -29,12 +31,17 @@ export default function App() {
     if (wizardDone !== true) return;
     // Load active profile URLs before any requests fire, then resume sessions
     // from the backend (cross-device / fresh-install continuity).
-    initRuntimeUrls().then(() => {
+    initRuntimeUrls().then(async () => {
       if (!isDesktop()) return;
-      fetchRemoteSessions().then((remote) => {
-        if (remote.length) useStore.getState().mergeRemoteSessions(remote);
-      });
-    }).finally(() => setRuntimeReady(true));
+      const remote = await fetchRemoteSessions();
+      if (remote.length) useStore.getState().mergeRemoteSessions(remote);
+      const bridge = desktop();
+      if (bridge?.runs) {
+        const runs = await bridge.runs.getRecent(1000);
+        const sessions = await recoverTerminalRuns(useStore.getState().sessions, runs, (id) => bridge.runs.getEvents(id));
+        useStore.setState({ sessions });
+      }
+    }).catch(() => {}).finally(() => setRuntimeReady(true));
 
     // Health status — prefer native push events in Electron, fall back to JS polling
     let id: ReturnType<typeof setInterval> | undefined;
@@ -134,6 +141,7 @@ export default function App() {
       {wizardDone ? <>
         <AppShell />
         {commandPaletteOpen && <CommandPalette />}
+        <SandboxGate />
       </> : <SetupWizard onComplete={handleWizardComplete} />}
     </>
   );

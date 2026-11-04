@@ -13,12 +13,13 @@ describe("buildHarnessEnv", () => {
       { agentRuntime: "http://127.0.0.1:8008/", mempalace: "http://127.0.0.1:9000", ollama: "http://127.0.0.1:11434/",
         localServices: { comfyUi: "http://127.0.0.1:8188" } },
       { memoryDir: "C:/data/memory", modelsDir: "C:/data/models", extractModel: " qwen3:14b ", openDesignUrl: "http://127.0.0.1:7456",
-        secondaryOllamaUrl: "http://example.test:11434" },
+        secondaryOllamaUrl: "http://example.test:11434", sessionSandboxNetwork: " bridge " },
     );
     expect(env).toEqual({
       OLLAMA_HOST: "http://127.0.0.1:11434", SECONDARY_OLLAMA_HOST: "http://example.test:11434", MEMEX_EXTRACT_HOST: "http://127.0.0.1:11434",
       MEMEX_EXTRACT_MODEL: "qwen3:14b", MEMPALACE_API_URL: "http://127.0.0.1:9000", MEMEX_HARNESS_PORT: "8008",
       COMFYUI_HOST: "http://127.0.0.1:8188", OPEN_DESIGN_URL: "http://127.0.0.1:7456", MEMEX_MEMORY_DIR: "C:/data/memory", MEMEX_MODELS_DIR: "C:/data/models",
+      SESSION_SANDBOX_NETWORK: "bridge",
     });
   });
 
@@ -30,6 +31,11 @@ describe("buildHarnessEnv", () => {
   it("chooses the harness port only when the harness is on this machine", () => {
     expect(buildHarnessEnv({ ...base, agentRuntime: "http://localhost:8123" }).MEMEX_HARNESS_PORT).toBe("8123");
     expect(buildHarnessEnv({ ...base, agentRuntime: "http://harness.example.test:8008" })).not.toHaveProperty("MEMEX_HARNESS_PORT");
+  });
+
+  it("only configures a host sandbox network when one is explicitly supplied", () => {
+    expect(buildHarnessEnv({ agentRuntime: "", mempalace: "" })).not.toHaveProperty("SESSION_SANDBOX_NETWORK");
+    expect(buildHarnessEnv({ agentRuntime: "", mempalace: "" }, { sessionSandboxNetwork: "bridge" }).SESSION_SANDBOX_NETWORK).toBe("bridge");
   });
 
   it("drops values that are not http(s) addresses instead of passing junk through", () => {

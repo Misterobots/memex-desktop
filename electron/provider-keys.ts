@@ -40,6 +40,9 @@ export interface ProviderModel {
    * binding — OpenRouter carries `openai/gpt-4o`, GitHub owns it. `undefined` means
    * the runtime did not say, which renders as unknown and never as available. */
   routesHere?: boolean;
+  /** USD per million tokens, as the provider's own model list states it. Absent when the
+   * provider does not publish prices there (most do not); never estimated. */
+  pricing?: { inputPerM: number; outputPerM: number };
 }
 
 export interface ProviderCatalogState {

@@ -80,11 +80,13 @@ def _get_container():
     (agents/coordination/sandbox_identity.py), falling back to the shared
     SANDBOX_CONTAINER env constant for any caller that hasn't set one.
     """
-    from coordination.sandbox_identity import get_current_container
+    from coordination.sandbox_identity import get_current_container, host_readonly_root
     name = get_current_container(SANDBOX_CONTAINER)
+    if host_readonly_root(name) is not None:
+        raise RuntimeError(HOST_READONLY_REFUSAL.format(tool="this operation"))
     try:
-        import docker
-        client = docker.from_env()
+        from coordination.session_sandbox import engine_client
+        client = engine_client()
         container = client.containers.get(name)
         if container.status != "running":
             raise RuntimeError(
@@ -394,11 +396,48 @@ TOOL_DISPATCH: dict[str, callable] = {
 READ_ONLY_TOOLS: frozenset[str] = frozenset({"read_file", "list_directory", "glob", "grep"})
 
 
+HOST_READONLY_REFUSAL = (
+    "Refused: {tool} needs a sandbox container, and no container engine is running. "
+    "This run can read, list and search the linked project folder only. "
+    "Start Docker to let agents write files or run commands."
+)
+
+
+def _host_readonly_root() -> Optional[str]:
+    from coordination.sandbox_identity import get_current_container, host_readonly_root
+    return host_readonly_root(get_current_container(""))
+
+
+def _execute_host_readonly(root: str, name: str, arguments: dict) -> str:
+    """Serve read-only tools from the linked host folder; refuse everything else."""
+    from tools import host_readonly as ro
+    if name not in READ_ONLY_TOOLS:
+        return HOST_READONLY_REFUSAL.format(tool=name)
+    try:
+        if name == "read_file":
+            return ro.read_file(root, arguments["path"])
+        if name == "list_directory":
+            return ro.list_dir(root, arguments.get("path", "."))
+        if name == "glob":
+            return ro.glob(root, arguments["pattern"])
+        return ro.grep(root, arguments["pattern"], arguments.get("path", "."),
+                       arguments.get("ignore_case", False), arguments.get("glob"))
+    except ValueError as e:
+        return f"Error: {e}"
+    except KeyError as e:
+        return f"Missing required argument {e} for tool {name!r}"
+    except OSError as e:
+        return f"Error: {e}"
+
+
 def execute_tool(name: str, arguments: dict) -> str:
     """Dispatch a named tool call to the appropriate sandbox function."""
     handler = TOOL_DISPATCH.get(name)
     if not handler:
         return f"Unknown tool: {name!r}. Available: {', '.join(TOOL_DISPATCH)}"
+    host_root = _host_readonly_root()
+    if host_root is not None:
+        return _execute_host_readonly(host_root, name, arguments)
     try:
         return handler(arguments)
     except RuntimeError as e:

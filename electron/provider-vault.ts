@@ -151,9 +151,76 @@ export function parseImportedModels(sourceId: string, payload: unknown): Provide
   if (Array.isArray(root.data)) {
     for (const m of root.data as Record<string, unknown>[]) {
       push(str(m?.id), str(m?.display_name) || str(m?.name), num(m?.context_length) || num(m?.context_window));
+      const pricing = perMillion(m?.pricing);
+      if (pricing && out.length > 0 && out[out.length - 1].id === str(m?.id)) out[out.length - 1].pricing = pricing;
     }
   }
   return out;
+}
+
+/** OpenRouter-style `pricing: {prompt, completion}` (USD per token, as strings) to USD
+ * per million tokens. Anything unreadable or negative (OpenRouter uses -1 for "varies")
+ * yields nothing rather than a wrong number. */
+export function perMillion(raw: unknown): { inputPerM: number; outputPerM: number } | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const r = raw as Record<string, unknown>;
+  const read = (v: unknown) => { const n = typeof v === "number" ? v : typeof v === "string" ? Number(v) : NaN; return Number.isFinite(n) && n >= 0 ? n : null; };
+  const input = read(r.prompt), output = read(r.completion);
+  if (input === null || output === null) return undefined;
+  const round = (n: number) => Math.round(n * 1e6 * 1e4) / 1e4;
+  return { inputPerM: round(input), outputPerM: round(output) };
+}
+
+/** Spend against a provider account, as that provider reports it. */
+export interface ProviderUsage {
+  id: string;
+  /** False when the provider exposes no usage to an ordinary key; `detail` says why. */
+  supported: boolean;
+  /** USD spent in the window the provider reports (OpenRouter: lifetime of the key). */
+  used?: number;
+  /** USD cap: the key's own limit, else the account's purchased credits. Null = no cap. */
+  limit?: number | null;
+  detail: string;
+}
+
+const USAGE_UNSUPPORTED: Record<string, string> = {
+  openai: "OpenAI reports usage only to organisation admin keys.",
+  anthropic: "Anthropic reports usage only to admin keys.",
+  google: "Gemini API keys have no usage endpoint; see Google AI Studio.",
+  nvidia: "NVIDIA NIM does not report usage through the API.",
+  custom: "This endpoint has no known usage report.",
+};
+
+/** Read what the provider says has been spent. Only OpenRouter answers an ordinary key. */
+export async function readUsage(source: ImportSource, apiKey: string, fetchFn: FetchLike = fetch): Promise<ProviderUsage> {
+  if (source.id !== "openrouter") {
+    return { id: source.id, supported: false, detail: USAGE_UNSUPPORTED[source.id] ?? (source.kind === "tool" ? `${source.label} keeps its own usage; open it to see your plan limits.` : "No usage report.") };
+  }
+  const headers = authHeaders(source, apiKey.trim());
+  try {
+    const keyRes = await fetchFn(`${source.baseUrl}/key`, { headers, signal: AbortSignal.timeout(10000) });
+    if (!keyRes.ok) return { id: source.id, supported: true, detail: `OpenRouter answered ${keyRes.status} for usage.` };
+    const key = ((await keyRes.json()) as { data?: Record<string, unknown> })?.data ?? {};
+    const used = num(key.usage);
+    let limit: number | null = typeof key.limit === "number" ? key.limit : null;
+    let detail = limit === null ? "Spent on this key" : "Spent of this key's limit";
+    if (limit === null) {
+      // No per-key cap: measure against the account's credit balance instead.
+      try {
+        const cr = await fetchFn(`${source.baseUrl}/credits`, { headers, signal: AbortSignal.timeout(10000) });
+        if (cr.ok) {
+          const c = ((await cr.json()) as { data?: Record<string, unknown> })?.data ?? {};
+          if (typeof c.total_credits === "number" && c.total_credits > 0) {
+            return { id: source.id, supported: true, used: num(c.total_usage), limit: c.total_credits, detail: "Account credits used" };
+          }
+        }
+      } catch { /* fall through to the key's own figure */ }
+      detail = "Spent on this key (no limit set)";
+    }
+    return { id: source.id, supported: true, used, limit, detail };
+  } catch (error) {
+    return { id: source.id, supported: true, detail: `Could not reach OpenRouter: ${str(error instanceof Error ? error.message : String(error))}` };
+  }
 }
 
 export interface ImportResult {

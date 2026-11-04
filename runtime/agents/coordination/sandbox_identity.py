@@ -34,3 +34,20 @@ def set_current_container(name: str | None) -> None:
 def get_current_container(fallback: str) -> str:
     """Return the container name set for this thread, or `fallback` if unset."""
     return getattr(_current, "name", None) or fallback
+
+
+# A run linked to a host folder, with no container engine reachable, targets the
+# folder itself, read-only (tools/host_readonly.py). Carried in the same slot as a
+# container name so it reaches every tool through the existing funnel unchanged.
+HOST_READONLY_PREFIX = "host-ro:"
+
+
+def host_readonly_marker(host_path: str) -> str:
+    return HOST_READONLY_PREFIX + host_path
+
+
+def host_readonly_root(name: str | None) -> str | None:
+    """The linked folder when `name` is a read-only host target, else None."""
+    if name and name.startswith(HOST_READONLY_PREFIX):
+        return name[len(HOST_READONLY_PREFIX):] or None
+    return None

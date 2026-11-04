@@ -88,6 +88,30 @@ def handle_pending_context(
         return  # fall through
 
     # -----------------------------------------------------------------------
+    # 3a. sandbox_fallback (no container engine; continue read-only or stop)
+    # -----------------------------------------------------------------------
+    if ctx_type == "sandbox_fallback":
+        from brooks import clear_context
+        clear_context(session_id=session_id, owner_id=owner_id)
+        answer = (user_input or "").strip().lower()
+        if answer in ("fallback:continue", "continue", "continue read-only", "yes"):
+            result["user_input"] = pending_ctx.get("prompt", "") or user_input
+            result["readonly_fallback_ok"] = True
+            yield {"type": "log", "content": "[Context Manager] Continuing read-only on the linked folder."}
+            return  # fall through to the coordinator with consent recorded
+        if answer in ("fallback:stop", "stop", "no"):
+            result["handled"] = True
+            yield {
+                "type": "response",
+                "content": (
+                    "Stopped. Nothing was read or changed. Start the sandbox (or Docker) and send "
+                    "the request again, and it will run in a container as usual."
+                ),
+            }
+            return
+        return  # anything else is a new request; the card is simply dropped
+
+    # -----------------------------------------------------------------------
     # 3b. swarm_steering (nuance direction selection)
     # -----------------------------------------------------------------------
     # The orchestrator saves type="swarm_steering" when nuance_detected=True and
@@ -389,6 +413,8 @@ def handle_pending_context(
             logger.info("[Router] Dev project: plan-only mode, routing as external.")
             yield {"type": "log", "content": "[Context Manager] Plan-only mode — research and plan without code changes."}
             result["user_input"] = original_prompt
+            result["plan_mode"] = True
+            result["gauntlet_bar"] = pending_ctx.get("gauntlet_bar")
             return  # fall through
 
     # -----------------------------------------------------------------------

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { IMPORT_SOURCES, ProviderVault, codexConfiguredModel, detectTool, importModels, importSource, keyIssuer, parseImportedModels, syncVaultToRuntime } from "../provider-vault";
+import { IMPORT_SOURCES, ProviderVault, codexConfiguredModel, detectTool, importModels, importSource, keyIssuer, parseImportedModels, perMillion, readUsage, syncVaultToRuntime } from "../provider-vault";
 
 const json = (body: unknown, status = 200) =>
   ({ ok: status < 400, status, json: async () => body, text: async () => JSON.stringify(body) }) as never;
@@ -188,5 +188,40 @@ describe("key checks on import", () => {
     expect(keyIssuer("gsk_x")).toBeNull();
     const fetchFn = (async () => json(catalogue)) as never;
     expect((await importModels(importSource("custom")!, "sk-proj-x", "https://example.test/v1", fetchFn)).ok).toBe(true);
+  });
+});
+
+describe("rates and usage", () => {
+  it("keeps published per-token prices as USD per million, and drops unreadable ones", () => {
+    const rows = parseImportedModels("openrouter", { data: [
+      { id: "a/x", name: "X", pricing: { prompt: "0.0000002", completion: "0.0000008" } },
+      { id: "a/y", name: "Y", pricing: { prompt: "-1", completion: "-1" } },
+      { id: "a/z", name: "Z" },
+    ] });
+    expect(rows[0].pricing).toEqual({ inputPerM: 0.2, outputPerM: 0.8 });
+    expect(rows[1].pricing).toBeUndefined();
+    expect(rows[2].pricing).toBeUndefined();
+    expect(perMillion({ prompt: "0", completion: "0" })).toEqual({ inputPerM: 0, outputPerM: 0 });
+  });
+
+  it("measures OpenRouter spend against the key's limit when it has one", async () => {
+    const fetchFn = (async (url: string) => url.endsWith("/key") ? json({ data: { usage: 2.5, limit: 10 } }) : json({}, 500)) as never;
+    expect(await readUsage(importSource("openrouter")!, "sk-or-v1-k", fetchFn)).toMatchObject({ supported: true, used: 2.5, limit: 10 });
+  });
+
+  it("falls back to account credits when the key has no limit", async () => {
+    const fetchFn = (async (url: string) => url.endsWith("/key")
+      ? json({ data: { usage: 1, limit: null } })
+      : json({ data: { total_credits: 20, total_usage: 6 } })) as never;
+    expect(await readUsage(importSource("openrouter")!, "sk-or-v1-k", fetchFn)).toMatchObject({ used: 6, limit: 20, detail: "Account credits used" });
+  });
+
+  it("says plainly when a provider reports no usage to an ordinary key, without calling it", async () => {
+    let called = false;
+    const fetchFn = (async () => { called = true; return json({}); }) as never;
+    const u = await readUsage(importSource("openai")!, "sk-proj-x", fetchFn);
+    expect(u.supported).toBe(false);
+    expect(u.detail).toContain("admin");
+    expect(called).toBe(false);
   });
 });

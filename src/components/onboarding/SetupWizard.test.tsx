@@ -183,6 +183,58 @@ describe("SetupWizard step 0", () => {
     expect(screen.getByText("not installed · configurable")).toBeTruthy();
   });
 
+  it("reports the managed harness as connected when its supervisor is ready, independent of the saved 8008 profile", async () => {
+    const user = userEvent.setup();
+    mount({ harnessState: "ready", scanned: inspection() });
+    render(<SetupWizard onComplete={vi.fn()} />);
+
+    await screen.findByText("running");
+    await user.click(screen.getByRole("button", { name: "Advanced: edit service addresses" }));
+    const status = await screen.findByText("Local Memex harness");
+    expect(status.parentElement?.textContent).toContain("connected");
+  });
+
+  it("reports a stopped managed harness as unavailable", async () => {
+    const user = userEvent.setup();
+    mount({ harnessState: "stopped", scanned: inspection() });
+    render(<SetupWizard onComplete={vi.fn()} />);
+
+    await screen.findByText("running");
+    await user.click(screen.getByRole("button", { name: "Advanced: edit service addresses" }));
+    const status = await screen.findByText("Local Memex harness");
+    expect(status.parentElement?.textContent).toContain("not reachable");
+  });
+
+  it("updates the status line when the supervisor reports ready after starting", async () => {
+    const user = userEvent.setup();
+    const harness = mount({ harnessState: "starting", scanned: inspection() });
+    render(<SetupWizard onComplete={vi.fn()} />);
+
+    await screen.findByText("running");
+    await user.click(screen.getByRole("button", { name: "Advanced: edit service addresses" }));
+    const status = await screen.findByText("Local Memex harness");
+    expect(status.parentElement?.textContent).toContain("starting");
+    harness.emitHarnessStatus({ state: "ready", baseUrl: "http://127.0.0.1:50217" });
+    await waitFor(() => expect(status.parentElement?.textContent).toContain("connected"));
+  });
+
+  it("shows per-GPU identity and live telemetry without implying role placement", async () => {
+    mount({ scanned: inspection({
+      gpus: [
+        { name: "NVIDIA GeForce RTX 5060 Ti", index: 0, id: "nvidia:GPU-aaaa", selectionSupported: true, vramGb: 15.9, memoryUsedGb: 7.5, utilizationPercent: 12 },
+        { name: "NVIDIA GeForce RTX 5060 Ti", index: 1, id: "nvidia:GPU-bbbb", selectionSupported: true, vramGb: 15.9, memoryUsedGb: 15.2, utilizationPercent: 98 },
+      ],
+    }) });
+    render(<SetupWizard onComplete={vi.fn()} />);
+
+    const inventory = await screen.findByTestId("local-gpu-inventory");
+    expect(inventory.textContent).toContain("nvidia:GPU-aaaa");
+    expect(inventory.textContent).toContain("7.5/15.9 GB VRAM · 12% active · stable ID available");
+    expect(inventory.textContent).toContain("nvidia:GPU-bbbb");
+    expect(inventory.textContent).toContain("15.2/15.9 GB VRAM · 98% active · stable ID available");
+    expect(inventory.textContent).not.toContain("targetable");
+  });
+
   it("proposes a run style from the hardware and refuses to confirm until the user answers", async () => {
     mount();
     render(<SetupWizard onComplete={vi.fn()} />);
@@ -234,6 +286,26 @@ describe("SetupWizard step 0", () => {
     // And the wizard moved on — to the assignment step, which is the other half of
     // what this wizard produces (decision 5: topology *plus* assignments).
     expect(await screen.findByRole("heading", { name: "Assign models to roles" })).toBeTruthy();
+  });
+
+  it("stores a runtime-reachable Ollama address separately from the desktop service address", async () => {
+    const { written } = mount();
+    const user = userEvent.setup();
+    render(<SetupWizard onComplete={vi.fn()} />);
+
+    expect(await screen.findByText(/No memory service is configured/)).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: /Advanced: edit service addresses/ }));
+    await user.type(screen.getByLabelText("Ollama URL reachable from the runtime (optional)"), "http://ollama:11434");
+    await user.click(await styleButton(/Multi-model/));
+    await user.selectOptions(screen.getByRole("combobox"), "qwen3:14b");
+    await user.click(confirm());
+
+    await waitFor(() => expect(written).toHaveLength(1));
+    expect(written[0].engines.ollama).toMatchObject({
+      baseUrl: "http://[::1]:11434",
+      runtimeBaseUrl: "http://ollama:11434",
+    });
+    expect(validateRouting(written[0])).toEqual([]);
   });
 
   it("moves the pinnedModel with the choice in single, so the flatten cannot override it", async () => {
@@ -399,9 +471,9 @@ describe("SetupWizard step 1 — assignments", () => {
     // D1c invalidated the sentence this test used to assert ("Not on the wire yet: the
     // runtime does not accept a client-supplied role map") and the check stayed green,
     // because it matched only the leading words. Now an assigned role *does* travel as
-    // `role_models`, an unassigned one still keeps the host's own defaults, and which
-    // host loads a model is still the runtime's choice — asserted together so a stale
-    // claim cannot come back disguised as a passing test.
+    // `role_routes`, an unassigned one still keeps the runtime defaults, and a
+    // managed route carries its enforced UUID — asserted together so stale copy
+    // cannot come back disguised as a passing test.
     // Matched on the paragraph itself: the sentence contains an inline
     // <span class="font-mono">role_models</span>, which splits its text across nodes,
     // and the default matcher skips elements that have element children.
@@ -409,8 +481,9 @@ describe("SetupWizard step 1 — assignments", () => {
       (_content, element) => element?.tagName === "P"
         && (element.textContent ?? "").includes("travels to the runtime as"),
     );
-    expect(wire.textContent).toContain("stays the runtime's choice");
-    expect(wire.textContent).toContain("does not send a lane");
+    expect(wire.textContent).toContain("engine address and model");
+    expect(wire.textContent).toContain("enforced device UUID");
+    expect(wire.textContent).toContain("Unassigned roles use the runtime defaults");
     expect(screen.queryByText(/Not on the wire yet/)).toBeNull();
   });
 

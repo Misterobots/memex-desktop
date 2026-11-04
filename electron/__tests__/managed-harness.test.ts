@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyStatusToConfig, authorizeWebSocketUrl, environmentForHarness, resolveManagedHarness, webSocketUrl, type ResolveInput } from "../managed-harness";
+import { applyStatusToConfig, authorizeWebSocketUrl, environmentForHarness, resolveManagedHarness, shouldProvisionManagedRuntime, webSocketUrl, type ResolveInput } from "../managed-harness";
 import { loadOrCreateHarnessKey, newFernetKey, type KeyFiles, type KeyStorage } from "../harness-key";
 
 const base = (over: Partial<ResolveInput> = {}, present: string[] = []): ResolveInput => ({
@@ -42,6 +42,20 @@ describe("resolveManagedHarness", () => {
   });
 });
 
+describe("managed runtime provisioning", () => {
+  it("refreshes the app-owned runtime when its Python already exists", () => {
+    const resolution = resolveManagedHarness(base({ settings: { managed: true } }, ["C:/ud/runtime/python/python.exe", "C:/app/runtime/agents/main.py"]));
+    expect(resolution).toMatchObject({ enabled: true, python: "C:/ud/runtime/python/python.exe" });
+    expect(shouldProvisionManagedRuntime({ resolution, env: {}, settings: { managed: true } })).toBe(true);
+  });
+
+  it("leaves explicit interpreters and disabled runtimes alone", () => {
+    const resolution = resolveManagedHarness(base({ settings: { managed: true, python: "C:/py/python.exe" } }, ["C:/py/python.exe", "C:/app/runtime/agents/main.py"]));
+    expect(shouldProvisionManagedRuntime({ resolution, env: {}, settings: { managed: true, python: "C:/py/python.exe" } })).toBe(false);
+    expect(shouldProvisionManagedRuntime({ resolution: { enabled: false }, env: {}, settings: {} })).toBe(false);
+  });
+});
+
 describe("environmentForHarness", () => {
   it("passes the folders, the model server and the key, and no memory address (the memory is built in)", () => {
     const env = environmentForHarness({ ollama: "http://127.0.0.1:11434", localServices: { comfyUi: "http://127.0.0.1:8188" } },
@@ -50,6 +64,22 @@ describe("environmentForHarness", () => {
                                 MEMEX_MEMORY_DIR: "C:/ud/memory", MEMEX_MODELS_DIR: "C:/ud/models", TOKEN_ENCRYPTION_KEY: "KEY" });
     expect(env).not.toHaveProperty("MEMPALACE_API_URL");
     expect(environmentForHarness({}, { dataDir: "d", memoryDir: "m", modelsDir: "x" }, null)).not.toHaveProperty("TOKEN_ENCRYPTION_KEY");
+  });
+
+  it("forwards enabled profile MCP servers to the managed runtime", () => {
+    const env = environmentForHarness({ externalMcpServers: [
+      { id: "fixture", name: "Fixture", transport: "stdio", command: "python", args: ["fixture.py"], enabled: true },
+      { id: "disabled", name: "Disabled", transport: "stdio", command: "python", args: ["unused.py"], enabled: false },
+    ] }, { dataDir: "d", memoryDir: "m", modelsDir: "x" }, null);
+
+    expect(JSON.parse(env.MEMEX_EXTERNAL_MCP_SERVERS!)).toEqual([
+      { id: "fixture", name: "Fixture", transport: "stdio", command: "python", args: ["fixture.py"], enabled: true },
+    ]);
+  });
+
+  it("forwards an explicit session-sandbox network to the managed runtime", () => {
+    const env = environmentForHarness({}, { dataDir: "d", memoryDir: "m", modelsDir: "x" }, null, undefined, "bridge");
+    expect(env.SESSION_SANDBOX_NETWORK).toBe("bridge");
   });
 });
 

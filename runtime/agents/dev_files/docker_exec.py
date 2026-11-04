@@ -44,11 +44,16 @@ def _get_container(container_name: Optional[str] = None):
     workspace_ops.checkout_local_project(), which must read the shared
     dev_sandbox even while a per-session container is already "current").
     """
-    from coordination.sandbox_identity import get_current_container
+    from coordination.sandbox_identity import get_current_container, host_readonly_root
     name = container_name or get_current_container(SANDBOX_CONTAINER)
+    if host_readonly_root(name) is not None:
+        raise RuntimeError(
+            "This needs a sandbox container, and no container engine is running; "
+            "the run can only read the linked project folder. Start Docker to enable it."
+        )
     try:
-        import docker
-        client = docker.from_env()
+        from coordination.session_sandbox import engine_client
+        client = engine_client()
         container = client.containers.get(name)
         if container.status != "running":
             raise RuntimeError(

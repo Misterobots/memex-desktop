@@ -10,73 +10,23 @@
  *
  * Nothing here runs unless the user confirmed in the Decomp pane.
  */
-import { execFile, spawn } from "node:child_process";
-import { createHash, randomBytes } from "node:crypto";
-import { createWriteStream } from "node:fs";
+import { randomBytes } from "node:crypto";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
-import { Readable } from "node:stream";
-import { pipeline } from "node:stream/promises";
 import {
-  DECOMP_SETUP_SCRIPTS, DECOMP_WEB, DECOMP_WSL_DISTRO, RUN_INSTALL_SCRIPT, decodeWslOutput, pickDebianImage,
+  DECOMP_SETUP_SCRIPTS, DECOMP_WEB, DECOMP_WSL_DISTRO, RUN_INSTALL_SCRIPT, pickDebianImage,
   toLf, toWslPath, wslListHasDecomp, type DecompSetupResult,
 } from "./decomp-pure";
+import { download as downloadAs, elevatedWslInstall, wsl } from "./wsl-exec";
 
 const UA = "memex-desktop-decomp-setup (+https://github.com/Misterobots/memex-desktop)";
 const DISTRIBUTION_INFO = "https://raw.githubusercontent.com/microsoft/WSL/master/distributions/DistributionInfo.json";
-const WSL_ENV = { ...process.env, WSL_UTF8: "1" };
-
 let running = false;
-
-function wsl(args: string[], opts: { timeoutMs?: number; onLine?: (line: string) => void } = {}): Promise<{ code: number; output: string }> {
-  return new Promise((resolve) => {
-    const child = spawn("wsl.exe", args, { windowsHide: true, env: WSL_ENV, stdio: ["ignore", "pipe", "pipe"] });
-    const chunks: Buffer[] = [];
-    let pending = "";
-    const feed = (d: Buffer) => {
-      chunks.push(d);
-      if (!opts.onLine) return;
-      pending += decodeWslOutput(d);
-      const lines = pending.split(/\r?\n/);
-      pending = lines.pop() ?? "";
-      for (const l of lines) if (l.trim()) opts.onLine(l);
-    };
-    child.stdout.on("data", feed);
-    child.stderr.on("data", feed);
-    const timer = opts.timeoutMs ? setTimeout(() => child.kill(), opts.timeoutMs) : null;
-    child.on("error", () => { if (timer) clearTimeout(timer); resolve({ code: -1, output: "" }); });
-    child.on("close", (code) => {
-      if (timer) clearTimeout(timer);
-      if (pending.trim()) opts.onLine?.(pending);
-      resolve({ code: code ?? -1, output: decodeWslOutput(Buffer.concat(chunks)).trim() });
-    });
-  });
-}
 
 async function distroPresent(): Promise<boolean> {
   const r = await wsl(["--list", "--quiet"], { timeoutMs: 30_000 });
   return r.code === 0 && wslListHasDecomp(r.output);
-}
-
-function elevatedWslInstall(): Promise<number> {
-  return new Promise((resolve) => {
-    const ps = "$p = Start-Process -FilePath wsl.exe -ArgumentList '--install','--no-distribution' -Verb RunAs -Wait -PassThru; exit $p.ExitCode";
-    execFile("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", ps], { windowsHide: true }, (err) => {
-      resolve(err ? ((err as { code?: number }).code ?? 1) : 0);
-    });
-  });
-}
-
-async function download(url: string, dest: string): Promise<string> {
-  const res = await fetch(url, { headers: { "User-Agent": UA } });
-  if (!res.ok || !res.body) throw new Error(`download failed (${res.status}) for ${new URL(url).host}`);
-  const hash = createHash("sha256");
-  const out = createWriteStream(dest);
-  const source = Readable.fromWeb(res.body as never);
-  source.on("data", (c: Buffer) => hash.update(c));
-  await pipeline(source, out);
-  return hash.digest("hex");
 }
 
 /** Run the full setup. `log` receives short progress lines for the Decomp pane. */
@@ -113,7 +63,7 @@ export async function setupDecomp(log: (line: string) => void): Promise<DecompSe
         const image = pickDebianImage(info);
         if (image) {
           const file = path.join(base, "debian.tar.gz");
-          const sum = await download(image.url, file);
+          const sum = await downloadAs(image.url, file, UA);
           if (sum === image.sha256) {
             made = (await wsl(["--import", DECOMP_WSL_DISTRO, path.join(base, "wsl"), file, "--version", "2"], { onLine: log })).code === 0;
           } else {

@@ -26,6 +26,7 @@
  * *plus* an assignment set, not a model dropdown.
  */
 import { useCallback, useEffect, useState } from "react";
+import { SandboxExplainer, SandboxSetup } from "../shared/SandboxSetup";
 import { desktop } from "../../lib/desktop";
 import { useStore } from "../../lib/store";
 import type {
@@ -550,6 +551,7 @@ export function SetupWizard({ onComplete }: Props) {
     // its memory as disconnected for a reason nobody could see.
     mempalaceUrl: "",
     ollamaUrl: "http://[::1]:11434",
+    runtimeOllamaUrl: "",
     llamaCppUrl: "",
     openWebUiUrl: "http://127.0.0.1:3000",
     comfyUiUrl: "http://127.0.0.1:8188",
@@ -567,7 +569,11 @@ export function SetupWizard({ onComplete }: Props) {
     // install always has a derived `runStyle: "multi"` in config.json, and treating
     // that as the user's decision would be exactly the silent default C1 forbids.
     if (bridge.routing) {
-      void bridge.routing.get().then((state) => setStoredRouting(state.routing))
+      void bridge.routing.get().then((state) => {
+        setStoredRouting(state.routing);
+        const existingRuntimeUrl = Object.values(state.routing.engines ?? {}).find((engine) => engine.runtimeBaseUrl)?.runtimeBaseUrl;
+        if (existingRuntimeUrl) setLocalUrls((urls) => ({ ...urls, runtimeOllamaUrl: urls.runtimeOllamaUrl || existingRuntimeUrl }));
+      })
         .catch(() => { /* no table yet; the proposal below is what the user sees */ });
     }
   }, [bridge]);
@@ -674,7 +680,10 @@ export function SetupWizard({ onComplete }: Props) {
   const ollamaBaseUrl = localUrls.ollamaUrl.trim() || discovered("ollama")?.baseUrl || localInspection?.ollama.url || "";
   const llamaCppBaseUrl = localUrls.llamaCppUrl.trim() || discovered("llama.cpp")?.baseUrl || "";
   const setupEngines: Record<string, EngineConfig> = {
-    [DEFAULT_ENGINE_IDS.ollama]: { kind: "ollama", baseUrl: ollamaBaseUrl, label: "Ollama" },
+    [DEFAULT_ENGINE_IDS.ollama]: {
+      kind: "ollama", baseUrl: ollamaBaseUrl, label: "Ollama",
+      ...(localUrls.runtimeOllamaUrl.trim() ? { runtimeBaseUrl: localUrls.runtimeOllamaUrl.trim() } : {}),
+    },
   };
   if (llamaCppBaseUrl) setupEngines[DEFAULT_ENGINE_IDS["llama.cpp"]] = { kind: "llama.cpp", baseUrl: llamaCppBaseUrl, label: "llama.cpp" };
   const selectionEngine = ollamaBaseUrl || !llamaCppBaseUrl ? DEFAULT_ENGINE_IDS.ollama : DEFAULT_ENGINE_IDS["llama.cpp"];
@@ -882,7 +891,17 @@ export function SetupWizard({ onComplete }: Props) {
                   </button>
                 </div>
                 {localInspection && <>
-                  <div className="text-xs text-muted">{localInspection.systemRamGb} GB RAM · {localInspection.gpus.length ? localInspection.gpus.map((gpu) => gpu.vramGb ? `${gpu.name} (${gpu.vramGb} GB)` : `${gpu.name} (memory unknown)`).join(", ") : "GPU details unavailable"}</div>
+                  <div className="space-y-1" data-testid="local-gpu-inventory">
+                    <div className="text-xs text-muted">{localInspection.systemRamGb} GB RAM · {localInspection.gpus.length ? `${localInspection.gpus.length} GPU${localInspection.gpus.length === 1 ? "" : "s"} detected` : "GPU details unavailable"}</div>
+                    {localInspection.gpus.map((gpu, gpuPosition) => (
+                      <div key={gpu.id ?? `${gpu.name}-${gpu.index ?? gpuPosition}`} className="text-[11px] text-muted font-mono">
+                        {gpu.name}{gpu.index !== undefined ? ` · device ${gpu.index}` : ""}{gpu.id ? ` · ${gpu.id}` : " · no stable device ID"}
+                        {gpu.vramGb ? ` · ${gpu.memoryUsedGb === undefined ? `${gpu.vramGb} GB VRAM` : `${gpu.memoryUsedGb}/${gpu.vramGb} GB VRAM`}` : " · memory unknown"}
+                        {gpu.utilizationPercent === undefined ? " · utilization unknown" : ` · ${gpu.utilizationPercent}% active`}
+                        {gpu.selectionSupported ? " · stable ID available" : " · not directly targetable"}
+                      </div>
+                    ))}
+                  </div>
 
                   {/* 1. What was found, and how it was known */}
                   <div className="space-y-1.5">
@@ -976,6 +995,7 @@ export function SetupWizard({ onComplete }: Props) {
                           {([
                             ["harnessUrl", "Memex harness"], ["mempalaceUrl", "Memory service (no default)"],
                             ["ollamaUrl", "Ollama"], ["llamaCppUrl", "llama.cpp / llama-server (optional)"],
+                            ["runtimeOllamaUrl", "Ollama URL reachable from the runtime (optional)"],
                             ["openWebUiUrl", "Open WebUI (optional)"], ["comfyUiUrl", "ComfyUI (optional)"],
                           ] as const).map(([key, label]) => (
                             <label key={key} className="text-[11px] text-muted">{label}
@@ -984,6 +1004,7 @@ export function SetupWizard({ onComplete }: Props) {
                             </label>
                           ))}
                         </div>
+                        <p className="text-[11px] text-muted">Only set the runtime URL when the runtime runs in a different network namespace (for example, a Docker DNS name such as http://ollama:11434). It is stored separately from the Windows service address. The default local Ollama endpoint on port 11434 maps to the runtime's configured OLLAMA_HOST.</p>
                         <div className="space-y-1 rounded-lg bg-canvas/40 p-2">
                           <StatusLine
                             label="Local Memex harness"
@@ -1096,10 +1117,9 @@ export function SetupWizard({ onComplete }: Props) {
                   defaults — this desktop cannot override them.
                 </p>
                 <p className="text-[11px] text-muted">
-                  A role assigned here travels to the runtime as <span className="font-mono">role_models</span> on
-                  every turn (plan D1c); one left unassigned keeps reading its own host environment. Which host
-                  actually loads a model stays the runtime&apos;s choice — it resolves that from the model itself,
-                  and this desktop does not send a lane with it (plan D5).
+                  An assignment travels to the runtime as <span className="font-mono">role_routes</span> with its
+                  engine address and model. Managed GPU lanes also carry the enforced device UUID; other engines
+                  keep their own device-selection behavior. Unassigned roles use the runtime defaults.
                 </p>
               </div>
             )}
@@ -1211,6 +1231,15 @@ export function SetupWizard({ onComplete }: Props) {
                 </button>
               ))}
             </div>
+            {enableCode && (
+              <div data-sandbox-setup className="space-y-3 px-4 py-3 rounded-xl border border-border/40 bg-surface2/40">
+                <SandboxExplainer />
+                <SandboxSetup />
+                <p className="text-[11px] text-faint">
+                  You can continue while it sets up, or skip it now and set it up when you first open Code.
+                </p>
+              </div>
+            )}
           </Step>
         )}
 
