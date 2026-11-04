@@ -59,3 +59,10 @@ __pycache__/
 # Harness run output: coordinator scratch dumps and generated TTS audio
 /runtime/agents/scratchpad/
 /runtime/agents/output_*.wav
+
+# Local build caches and Gauntlet test profiles
+.cache/
+.electron-cache/
+.electron-cache-*/
+.gauntlet-*-profile/
+.gauntlet-test-*/
