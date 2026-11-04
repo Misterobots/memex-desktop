@@ -19,7 +19,9 @@ dev branch so the existing approval wiring keeps working unchanged.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
+import re
 import time
 from typing import Awaitable, Callable
 
@@ -28,6 +30,16 @@ from dev_harness.history import History, StreamChunk, ToolResult
 logger = logging.getLogger("dev_harness.loop")
 
 _STREAM_CHUNK_SIZE = 80
+_SYNTHESIS_LEVELS = {"off": None, "conservative": 3, "balanced": 2, "aggressive": 1}
+
+
+def _tool_output_failed(output: str) -> bool:
+    return bool(re.search(r"\b(error|failed|not found|cannot|could not|timed out|denied)\b", output[:300], re.I))
+
+
+def _evidence_fingerprint(output: str) -> str:
+    normalized = " ".join(output.split())[:4000]
+    return hashlib.sha256(normalized.encode("utf-8", errors="replace")).hexdigest()
 
 
 def _checkpoint_call(call, order_index: int) -> dict:
@@ -62,8 +74,11 @@ ToolExecutor = Callable[[str, str, dict], Awaitable[str]]
 
 
 class DevHarness:
-    def __init__(self, max_iterations: int = 12):
+    def __init__(self, max_iterations: int = 12, synthesis_level: str = "balanced"):
         self.max_iterations = max_iterations
+        self.synthesis_level = synthesis_level.strip().lower()
+        if self.synthesis_level not in _SYNTHESIS_LEVELS:
+            raise ValueError(f"Unknown synthesis level: {synthesis_level}")
 
     async def run(
         self,
@@ -98,15 +113,60 @@ class DevHarness:
 
         state = HarnessState()
         event_loop = asyncio.get_event_loop()
+        force_final_next = False
+        stalled_tool_batches = 0
+        seen_evidence: set[str] = set()
+        empty_completion_retries = 0
+        pending_todos = []
+        plan_continuations = 0
 
         for _ in range(self.max_iterations):
             state.turn += 1
 
             # --- one model turn (blocking call + escalation, off the event loop) ---
-            try:
-                result, notices = await event_loop.run_in_executor(
-                    None, router.complete, history, tools, state
+            final_turn = force_final_next or state.turn == self.max_iterations
+            force_final_next = False
+            model_history = history
+            if final_turn:
+                model_history = History(system=history.system, turns=list(history.turns))
+                model_history.add_user(
+                    "This is the final response turn. Do not request tools. Use the "
+                    "evidence and tool results already available to give the best "
+                    "concise answer, state any remaining uncertainty, and stop."
                 )
+                yield StreamChunk(type="status", content="Using the reserved turn to synthesize the findings.")
+            model_tools = [] if final_turn else tools
+            try:
+                streaming = getattr(router, "complete_stream", None)
+                if streaming:
+                    queue = asyncio.Queue()
+                    accepting = True
+                    def emit(chunk):
+                        if not accepting:
+                            raise asyncio.CancelledError()
+                        event_loop.call_soon_threadsafe(queue.put_nowait, chunk)
+                    def complete():
+                        try:
+                            return streaming(model_history, model_tools, state, emit)
+                        finally:
+                            if accepting and not event_loop.is_closed():
+                                event_loop.call_soon_threadsafe(queue.put_nowait, None)
+                    future = event_loop.run_in_executor(None, complete)
+                    try:
+                        while True:
+                            chunk = await queue.get()
+                            if chunk is None:
+                                break
+                            yield chunk
+                        result, notices = await future
+                    finally:
+                        accepting = False
+                        # A cancelled consumer must never continue into tool execution.
+                        future.cancel()
+                else:
+                    result, notices = await event_loop.run_in_executor(
+                        None, router.complete, model_history, model_tools, state
+                    )
             except Exception as e:  # transport/HTTP failure with no escalation path
                 logger.error("[dev_harness] model call failed (turn %d): %s", state.turn, e, exc_info=True)
                 if checkpoint is not None:
@@ -117,6 +177,37 @@ class DevHarness:
             for notice in notices:
                 yield notice
 
+            completion = getattr(result, "provider_metadata", {}) or {}
+            incomplete = completion.get("stream_complete") is False or completion.get("done_reason") == "length"
+            if incomplete:
+                if result.text:
+                    yield StreamChunk(type="content", content=result.text)
+                reason = "output token limit reached" if completion.get("done_reason") == "length" else "provider stream ended without a completion packet"
+                if checkpoint is not None:
+                    await checkpoint("failed", state.turn, [], reason)
+                yield StreamChunk(type="model_metadata", data=completion)
+                yield StreamChunk(type="error", content=f"Incomplete model output: {reason}. Partial output is preserved; the task is not complete.")
+                return
+
+            if final_turn and result.tool_calls:
+                logger.warning("[dev_harness] model requested tools on reserved final turn; suppressing them")
+                result.tool_calls = []
+
+            if not result.text.strip() and not result.tool_calls:
+                if empty_completion_retries == 0 and state.turn < self.max_iterations:
+                    empty_completion_retries += 1
+                    history.add_assistant("")
+                    history.add_user(
+                        "Your previous turn produced internal reasoning but no user-facing answer. "
+                        "Now provide a concise answer using the evidence already gathered. "
+                        "If the evidence is insufficient, say what is missing. Do not call tools."
+                    )
+                    force_final_next = True
+                    yield StreamChunk(type="status", content="No answer text arrived; retrying once with the gathered evidence.")
+                    continue
+                yield StreamChunk(type="error", content="The model completed without producing an answer. Please retry the request.")
+                return
+
             metadata = getattr(result, "provider_metadata", {}) or {}
             if metadata:
                 yield StreamChunk(type="model_metadata", data=metadata)
@@ -124,11 +215,13 @@ class DevHarness:
             # Record the assistant turn (text + any tool calls) on the neutral history.
             history.add_assistant(result.text, result.tool_calls)
 
+
             pending_tools = [
                 _checkpoint_call(call, index)
                 for index, call in enumerate(result.tool_calls)
             ]
-            checkpoint_status = "awaiting_tools" if pending_tools else "completed"
+            continue_plan = bool(pending_todos) and not result.tool_calls and not final_turn and plan_continuations < 2
+            checkpoint_status = "awaiting_tools" if pending_tools else "running" if continue_plan else "needs_input" if pending_todos else "completed"
             if checkpoint is not None and not await checkpoint(
                 checkpoint_status, state.turn, pending_tools, ""
             ):
@@ -144,10 +237,20 @@ class DevHarness:
                     yield StreamChunk(type="content", content=result.text[i : i + _STREAM_CHUNK_SIZE])
 
             if not result.tool_calls:
-                return  # model is done
+                if continue_plan:
+                    plan_continuations += 1
+                    history.add_user("The task plan still contains unfinished items: " + "; ".join(pending_todos)
+                        + ". Continue the authorized work with tools and update TodoWrite as work completes. If blocked or awaiting a user decision, explain the blocker explicitly.")
+                    yield StreamChunk(type="status", content="Continuing unfinished task-plan items.")
+                    continue
+                if pending_todos:
+                    yield StreamChunk(type="status", content="This response leaves unfinished task-plan items.", data={"type": "task_incomplete", "pending": pending_todos})
+                return
 
             # --- execute tool calls ---
             tool_results: list[ToolResult] = []
+            batch_added_evidence = False
+            batch_only_failures = True
             for call_index, call in enumerate(result.tool_calls):
                 if checkpoint is not None and not await checkpoint(
                     "recovery_required",
@@ -185,6 +288,9 @@ class DevHarness:
                 # approve/deny card), THEN await the decision.  Never block before
                 # yielding, or the event can't reach the client.
                 if approval is not None and approval.needs(call.name):
+                    prepare = getattr(approval, "prepare", None)
+                    if prepare is not None:
+                        prepare(call.call_id, call.name, call.args)
                     yield StreamChunk(
                         type="tool_approval_needed",
                         content=f"Approval required: {call.name}",
@@ -218,6 +324,8 @@ class DevHarness:
                 else:
                     output, extra_chunks = raw, ()
                 for ec in extra_chunks:
+                    if ec.type == "todo" and isinstance(ec.data, dict):
+                        pending_todos = [str(item.get("content", "")) for item in ec.data.get("todos", []) if isinstance(item, dict) and item.get("status") != "completed"]
                     yield ec
                 yield StreamChunk(
                     type="tool_result",
@@ -226,10 +334,28 @@ class DevHarness:
                     tool_call_id=call.call_id,
                 )
                 tool_results.append(
-                    ToolResult(call_id=call.call_id, name=call.name, output=output)
+                    ToolResult(call_id=call.call_id, name=call.name, output=output,
+                               is_error=_tool_output_failed(output))
                 )
+                failed = _tool_output_failed(output)
+                batch_only_failures = batch_only_failures and failed
+                if not failed and call.name not in {"TodoWrite", "todo_write"}:
+                    fingerprint = _evidence_fingerprint(output)
+                    if fingerprint not in seen_evidence:
+                        seen_evidence.add(fingerprint)
+                        batch_added_evidence = True
 
             history.add_tool_results(tool_results)
+            no_progress = batch_only_failures or not batch_added_evidence
+            stalled_tool_batches = stalled_tool_batches + 1 if no_progress else 0
+            threshold = _SYNTHESIS_LEVELS[self.synthesis_level]
+            if threshold is not None and stalled_tool_batches >= threshold and state.turn < self.max_iterations:
+                force_final_next = True
+                yield StreamChunk(
+                    type="synthesis_triggered",
+                    content="Recent tool calls added no new evidence; synthesizing the findings next.",
+                    data={"level": self.synthesis_level, "reason": "diminishing_returns", "stalled_batches": stalled_tool_batches},
+                )
             if checkpoint is not None and not await checkpoint("running", state.turn, [], ""):
                 yield StreamChunk(
                     type="error",

@@ -365,7 +365,7 @@ class CapabilityValidator:
     """
     
     def __init__(self):
-        from security.token_issuer import get_token_validator
+        from .token_issuer import get_token_validator
         self.validator = get_token_validator()
     
     def check_capability(

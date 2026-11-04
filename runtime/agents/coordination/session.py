@@ -15,8 +15,14 @@ from coordination.pioneers import _pioneer_for_role, _pick_unique_pioneer
 from role_model_resolver import (
     RoleModelBinding, RoleModelSnapshot, canonical_role, snapshot_role_models,
 )
+from memex_db.paths import data_dir
 
-SCRATCHPAD_ROOT = Path(__file__).parent.parent / "scratchpad"
+# Scratchpad contents are run data, not packaged application resources. The
+# installed Windows harness lives below Program Files, so writing beside this
+# module fails for non-admin users. Share the same per-user data root as the
+# harness databases; standalone deployments retain memex_db.paths' user-home
+# default.
+SCRATCHPAD_ROOT = data_dir() / "scratchpad"
 
 # Live registry of in-flight coordination sessions, keyed by coordination_id.
 # WeakValueDictionary: an entry auto-drops as soon as the session object is
@@ -34,6 +40,26 @@ class WorkerState(Enum):
     COMPLETED = "completed"
     FAILED = "failed"
     CANCELLED = "cancelled"
+
+
+def worker_lifecycle_event(
+    worker_id: str, role: str, pioneer_name: str, state: str, content: str,
+    *, error: str | None = None,
+) -> dict:
+    """Build the typed lifecycle payload consumed by the desktop Pioneer roster."""
+    if state not in {WorkerState.COMPLETED.value, WorkerState.FAILED.value, WorkerState.CANCELLED.value}:
+        raise ValueError(f"Not a terminal worker state: {state}")
+    payload = {
+        "type": f"swarm_worker_{state}",
+        "worker_id": worker_id,
+        "role": role,
+        "pioneer_name": pioneer_name,
+        "state": state,
+        "content": content,
+    }
+    if error:
+        payload["error"] = error[:300]
+    return payload
 
 
 class WorkerInfo:
@@ -67,7 +93,8 @@ class CoordinatorSession:
 
     def __init__(self, session_id: str, owner_id: str = None, coordination_id: str = None,
                  context_profile: str | None = None, selected_model: str | None = None,
-                 team_builder_roles: bool = False, role_models: dict | None = None):
+                 team_builder_roles: bool = False, role_models: dict | None = None,
+                 role_routes: dict | None = None):
         self.session_id = session_id
         self.owner_id = owner_id
         # Per-run model source, decided by the user at send time. False (the
@@ -79,6 +106,7 @@ class CoordinatorSession:
         # Explicit role→model map from the desktop's routing table. Wins over
         # both sources above when the request carries one.
         self.role_models = dict(role_models) if role_models else {}
+        self.role_routes = dict(role_routes) if role_routes else {}
         # The one directory every worker is told is the project, established by
         # Phase 0 before any worker runs. Without it each worker invents its own
         # root, and the verifier then reads a tree nobody wrote to.
@@ -103,6 +131,14 @@ class CoordinatorSession:
         # session-sandbox mechanism is off, or this run has no linked repo yet).
         self.container_name: str | None = None
         self.workers: dict[str, WorkerInfo] = {}
+        self.recovery_contract: dict = {}
+        self.restored_worker_ids = set()
+        self.claimed_worker_ids = set()
+        self.replay_worker_ids = set()
+        self.recovery_status = "running"
+        self.recovery_actions = {}
+        self.verification_history = []
+        self._checkpoint_lock = threading.RLock()
         self.scratchpad_dir = SCRATCHPAD_ROOT / session_id / self.coordination_id
         self.scratchpad_dir.mkdir(parents=True, exist_ok=True)
         self.created_at = time.time()
@@ -124,6 +160,71 @@ class CoordinatorSession:
             _ACTIVE_SESSIONS[self.coordination_id] = self
         except Exception:
             pass
+
+    def restore_checkpoint(self, state, replay_worker_ids=()):
+        self.recovery_contract = state["contract"]
+        self.recovery_actions = {item["id"]: item for item in state.get("actions", [])}
+        self.project_root = state.get("project_root")
+        self.container_name = state.get("container_name")
+        self.run_mode = state.get("run_mode", "")
+        self.deliverable = state.get("deliverable", "artifact")
+        self.role_snapshot = RoleModelSnapshot.from_dict(state["role_snapshot"])
+        self.context_profile = self.role_snapshot.context_profile
+        self.replay_worker_ids = set(replay_worker_ids)
+        self.verification_history = list(state.get("verification_history", []))
+        for item in state.get("workers", []):
+            if item["phase"] == "verification":
+                self.verification_history.append(item)
+                continue
+            worker = WorkerInfo(item["worker_id"], item["role"], item["task"], item["phase"],
+                                pioneer=item.get("pioneer"), model_binding=self.role_snapshot.for_role(item["role"]))
+            worker.state = WorkerState(item["state"])
+            worker.result = item.get("result")
+            worker.error = item.get("error")
+            worker.prompt = item.get("prompt")
+            worker.started_at = item.get("started_at")
+            worker.completed_at = item.get("completed_at")
+            self.workers[worker.worker_id] = worker
+            self.restored_worker_ids.add(worker.worker_id)
+
+    def record_action(self, worker_id, call_id, name, arguments, status, output=None):
+        with self._checkpoint_lock:
+            key = f"{worker_id}:{call_id}"
+            self.recovery_actions[key] = {
+                "id": key, "worker_id": worker_id, "tool_call_id": call_id,
+                "tool_name": name, "arguments": arguments, "status": status,
+                "output": output, "updated_at": time.time(),
+            }
+            self.checkpoint()
+
+    def checkpoint(self):
+        """Persist dispatch/result state; failure must stop further execution."""
+        from coordination.checkpoint_store import CheckpointStore
+        with self._checkpoint_lock:
+            state = {
+                "session_id": self.session_id,
+                "status": self.recovery_status,
+                "actions": list(self.recovery_actions.values()),
+                "verification_history": self.verification_history,
+                "contract": self.recovery_contract,
+                "project_root": self.project_root,
+                "container_name": self.container_name,
+                "run_mode": self.run_mode,
+                "deliverable": self.deliverable,
+                "role_snapshot": self.role_snapshot.to_dict(),
+                "workers": [{
+                    "worker_id": w.worker_id, "role": w.role, "task": w.task,
+                    "phase": w.phase, "pioneer": w.pioneer, "state": w.state.value,
+                    "result": w.result, "error": w.error,
+                    "prompt": getattr(w, "prompt", None),
+                    "started_at": w.started_at, "completed_at": w.completed_at,
+                    "model": w.model_binding.to_dict() if w.model_binding else None,
+                } for w in list(self.workers.values())],
+                "updated_at": time.time(),
+            }
+            CheckpointStore(data_dir() / "coordinator_checkpoints").save(
+                str(self.owner_id or "anonymous"), self.coordination_id, state,
+            )
 
     def _role_snapshot_path(self) -> Path:
         """Return an owner-keyed checkpoint path within this run's scratchpad."""
@@ -151,6 +252,7 @@ class CoordinatorSession:
             self.owner_id, requested_context_profile,
             selected_model=self.selected_model, team_builder_roles=self.team_builder_roles,
             role_models=self.role_models,
+            role_routes=self.role_routes,
         )
         try:
             path.write_text(json.dumps(snapshot.to_dict(), indent=2), encoding="utf-8")
@@ -167,10 +269,25 @@ class CoordinatorSession:
         # fallback into its new preset.
         return self.role_snapshot.for_role(role, default=default).requested_model
 
+    def host_for_role(self, role: str) -> str:
+        """Use an explicitly assigned engine lane; otherwise keep runtime placement."""
+        binding = self.role_snapshot.for_role(role)
+        if binding.base_url:
+            return binding.base_url
+        from utils.gpu_queue import get_swarm_worker_host
+        return get_swarm_worker_host(binding.requested_model)
+
     def model_metadata_for_role(self, role: str) -> dict[str, object]:
         return self.role_snapshot.for_role(role).to_dict()
 
     def register_worker(self, role: str, task: str, phase: str) -> str:
+        for wid in self.workers:
+            if wid not in self.restored_worker_ids or wid in self.claimed_worker_ids:
+                continue
+            worker = self.workers[wid]
+            if (worker.role, worker.task, worker.phase) == (role, task, phase) and phase != "verification":
+                self.claimed_worker_ids.add(wid)
+                return wid
         worker_id = f"w-{uuid.uuid4().hex[:6]}"
         used_names = {w.pioneer["name"] for w in self.workers.values()}
         pioneer = _pick_unique_pioneer(role, used_names)

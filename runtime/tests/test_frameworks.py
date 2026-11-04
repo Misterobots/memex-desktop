@@ -241,6 +241,19 @@ class TestAssignment:
     def test_empty_roster_is_not_an_error(self):
         assert fw.assign_frameworks([]) == []
 
+    @pytest.mark.unit
+    def test_structured_calls_honor_the_assigned_engine_lane(self):
+        client = MagicMock()
+        client.chat.return_value = {"message": {"content": '{"ok": true}'}}
+        with patch.object(fw, "Client", return_value=client) as make_client, \
+             patch.object(fw, "get_swarm_worker_host") as choose_host:
+            assert fw.structured_llm_call(
+                "prompt", {"type": "object"}, model_name="model-a",
+                host_url="http://gpu-lane-b:11434/",
+            ) == {"ok": True}
+        assert make_client.call_args.kwargs["host"] == "http://gpu-lane-b:11434"
+        choose_host.assert_not_called()
+
 
 # ---------------------------------------------------------------------------
 # Compliance audit

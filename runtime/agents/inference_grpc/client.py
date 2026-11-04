@@ -1,11 +1,11 @@
-﻿"""
+"""
 client.py — OpenClaude gRPC Client
 
 Provides a Python client for calling the OpenClaude gRPC server.
 Falls back to direct REST calls to Ollama if gRPC is unavailable.
 
 Usage:
-    from agents.grpc.client import get_grpc_client
+    from agents.inference_grpc.client import get_grpc_client
 
     client = get_grpc_client()
     result = client.infer("Write a Python function to sort a list")
@@ -33,8 +33,8 @@ GRPC_GATEWAY_ENABLED = os.getenv("GRPC_GATEWAY_ENABLED", "true").lower() in {"1"
 _PB2_AVAILABLE = False
 try:
     import grpc
-    from agents.grpc import openclaude_pb2 as pb2
-    from agents.grpc import openclaude_pb2_grpc as pb2_grpc
+    from . import openclaude_pb2 as pb2
+    from . import openclaude_pb2_grpc as pb2_grpc
     _PB2_AVAILABLE = True
 except ImportError:
     try:
@@ -94,7 +94,7 @@ class GrpcClient:
     def _get_fallback(self):
         """Lazy-initialize the local ModelRouter fallback."""
         if self._fallback_router is None:
-            from agents.grpc.model_router import get_model_router
+            from .model_router import get_model_router
             self._fallback_router = get_model_router()
         return self._fallback_router
 

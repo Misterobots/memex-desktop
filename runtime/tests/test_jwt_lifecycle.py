@@ -26,18 +26,6 @@ if AGENTS_DIR not in sys.path:
 TEST_JWT_SECRET = "test-secret-32-bytes-minimum-length!!"
 
 
-def build_workload_token(secret: str = TEST_JWT_SECRET) -> str:
-    payload = {
-        "iss": "spiffe://home-ai-lab/spire/server",
-        "sub": "spiffe://home-ai-lab/agent/runtime",
-        "aud": "home-ai-lab-agents",
-        "exp": 4102444800,
-        "iat": 1700000000,
-        "nbf": 1700000000,
-        "spiffe_id": "spiffe://home-ai-lab/agent/runtime",
-    }
-    return jwt.encode(payload, secret, algorithm="HS256")
-
 
 class TestTokenIssueAndValidate:
     """Test JWT token issue/validate cycle."""
@@ -46,8 +34,8 @@ class TestTokenIssueAndValidate:
         """Issue a token, then validate it — claims should match."""
         from agents.security.token_issuer import TokenIssuer, TokenValidator, EphemeralAgentCard
 
-        issuer = TokenIssuer(spire_enabled=False, jwt_secret=TEST_JWT_SECRET)
-        validator = TokenValidator(spire_enabled=False, jwt_secret=TEST_JWT_SECRET)
+        issuer = TokenIssuer(jwt_secret=TEST_JWT_SECRET)
+        validator = TokenValidator(jwt_secret=TEST_JWT_SECRET)
 
         card = EphemeralAgentCard(
             template_id="code_developer",
@@ -75,8 +63,8 @@ class TestTokenIssueAndValidate:
         """Token with empty capabilities should validate successfully."""
         from agents.security.token_issuer import TokenIssuer, TokenValidator, EphemeralAgentCard
 
-        issuer = TokenIssuer(spire_enabled=False, jwt_secret=TEST_JWT_SECRET)
-        validator = TokenValidator(spire_enabled=False, jwt_secret=TEST_JWT_SECRET)
+        issuer = TokenIssuer(jwt_secret=TEST_JWT_SECRET)
+        validator = TokenValidator(jwt_secret=TEST_JWT_SECRET)
 
         card = EphemeralAgentCard(
             template_id="default",
@@ -94,8 +82,8 @@ class TestTokenIssueAndValidate:
         """Standardized user_id claim should survive issue/validate cycle."""
         from agents.security.token_issuer import TokenIssuer, TokenValidator, EphemeralAgentCard
 
-        issuer = TokenIssuer(spire_enabled=False, jwt_secret=TEST_JWT_SECRET)
-        validator = TokenValidator(spire_enabled=False, jwt_secret=TEST_JWT_SECRET)
+        issuer = TokenIssuer(jwt_secret=TEST_JWT_SECRET)
+        validator = TokenValidator(jwt_secret=TEST_JWT_SECRET)
 
         card = EphemeralAgentCard(
             template_id="code_developer",
@@ -118,8 +106,8 @@ class TestTokenIssueAndValidate:
         import jwt as pyjwt
         from agents.security.token_issuer import TokenIssuer, TokenValidator, EphemeralAgentCard
 
-        issuer = TokenIssuer(spire_enabled=False, jwt_secret=TEST_JWT_SECRET)
-        validator = TokenValidator(spire_enabled=False, jwt_secret=TEST_JWT_SECRET)
+        issuer = TokenIssuer(jwt_secret=TEST_JWT_SECRET)
+        validator = TokenValidator(jwt_secret=TEST_JWT_SECRET)
 
         card = EphemeralAgentCard(
             template_id="expired_test",
@@ -140,7 +128,7 @@ class TestTokenIssueAndValidate:
         import jwt as pyjwt
         from agents.security.token_issuer import TokenValidator
 
-        validator = TokenValidator(spire_enabled=False, jwt_secret=TEST_JWT_SECRET)
+        validator = TokenValidator(jwt_secret=TEST_JWT_SECRET)
 
         with pytest.raises((pyjwt.InvalidTokenError, ValueError)):
             validator.validate_token("this-is-not-a-valid-jwt-token")
@@ -150,8 +138,8 @@ class TestTokenIssueAndValidate:
         import jwt as pyjwt
         from agents.security.token_issuer import TokenIssuer, TokenValidator, EphemeralAgentCard
 
-        issuer = TokenIssuer(spire_enabled=False, jwt_secret="secret-A-secret-A-secret-A-secret-A")
-        validator = TokenValidator(spire_enabled=False, jwt_secret="secret-B-secret-B-secret-B-secret-B")
+        issuer = TokenIssuer(jwt_secret="secret-A-secret-A-secret-A-secret-A")
+        validator = TokenValidator(jwt_secret="secret-B-secret-B-secret-B-secret-B")
 
         card = EphemeralAgentCard(
             template_id="test",
@@ -166,44 +154,6 @@ class TestTokenIssueAndValidate:
         with pytest.raises((pyjwt.InvalidTokenError, pyjwt.InvalidSignatureError)):
             validator.validate_token(token)
 
-    def test_validate_user_token_rejects_workload_claims(self):
-        import jwt as pyjwt
-        from agents.security.token_issuer import TokenValidator
-
-        validator = TokenValidator(spire_enabled=False, jwt_secret=TEST_JWT_SECRET)
-
-        with pytest.raises((pyjwt.InvalidTokenError, ValueError)):
-            validator.validate_user_token(build_workload_token())
-
-    def test_validate_workload_token_accepts_workload_claims(self):
-        from agents.security.token_issuer import TokenValidator
-
-        validator = TokenValidator(spire_enabled=False, jwt_secret=TEST_JWT_SECRET)
-        card = validator.validate_workload_token(build_workload_token())
-
-        assert card.agent_name == "spiffe://home-ai-lab/agent/runtime"
-        assert card.security_level == "L4_SYSTEM"
-        assert card.metadata["token_type"] == "workload"
-
-    def test_validate_workload_token_rejects_user_token(self):
-        import jwt as pyjwt
-        from agents.security.token_issuer import TokenIssuer, TokenValidator, EphemeralAgentCard
-
-        issuer = TokenIssuer(spire_enabled=False, jwt_secret=TEST_JWT_SECRET)
-        validator = TokenValidator(spire_enabled=False, jwt_secret=TEST_JWT_SECRET)
-
-        card = EphemeralAgentCard(
-            template_id="code_developer",
-            template_version="1.0",
-            agent_name="UserOnlyAgent",
-            activated_capabilities=["file_read"],
-            expiry_hours=1,
-        )
-
-        token = issuer.issue_token(card)
-
-        with pytest.raises((pyjwt.InvalidTokenError, ValueError)):
-            validator.validate_workload_token(token)
 
 
 class TestCapabilityCheck:
@@ -214,7 +164,7 @@ class TestCapabilityCheck:
         from agents.security.token_issuer import TokenIssuer, EphemeralAgentCard
         from agents.security.capability_gate import CapabilityValidator
 
-        issuer = TokenIssuer(spire_enabled=False, jwt_secret=TEST_JWT_SECRET)
+        issuer = TokenIssuer(jwt_secret=TEST_JWT_SECRET)
 
         card = EphemeralAgentCard(
             template_id="test",
@@ -226,7 +176,11 @@ class TestCapabilityCheck:
 
         token = issuer.issue_token(card)
 
-        # Patch the validator to use our test secret
+        # Isolate the cached validator from any earlier test's environment.
+        from agents.security.token_issuer import get_token_validator
+        get_token_validator.cache_clear()
+        from agents.security.token_issuer import get_token_validator
+        get_token_validator.cache_clear()
         with patch.dict(os.environ, {"EPHEMERAL_AGENT_JWT_SECRET": TEST_JWT_SECRET}):
             validator = CapabilityValidator()
             assert validator.check_capability(token, "file_read") is True
@@ -237,7 +191,7 @@ class TestCapabilityCheck:
         from agents.security.token_issuer import TokenIssuer, EphemeralAgentCard
         from agents.security.capability_gate import CapabilityValidator
 
-        issuer = TokenIssuer(spire_enabled=False, jwt_secret=TEST_JWT_SECRET)
+        issuer = TokenIssuer(jwt_secret=TEST_JWT_SECRET)
 
         card = EphemeralAgentCard(
             template_id="test",
@@ -249,6 +203,8 @@ class TestCapabilityCheck:
 
         token = issuer.issue_token(card)
 
+        from agents.security.token_issuer import get_token_validator
+        get_token_validator.cache_clear()
         with patch.dict(os.environ, {"EPHEMERAL_AGENT_JWT_SECRET": TEST_JWT_SECRET}):
             validator = CapabilityValidator()
             assert validator.check_capability(token, "file_write") is False
@@ -259,7 +215,7 @@ class TestCapabilityCheck:
         from agents.security.token_issuer import TokenIssuer, EphemeralAgentCard
         from agents.security.capability_gate import CapabilityValidator
 
-        issuer = TokenIssuer(spire_enabled=False, jwt_secret=TEST_JWT_SECRET)
+        issuer = TokenIssuer(jwt_secret=TEST_JWT_SECRET)
 
         card = EphemeralAgentCard(
             template_id="test",
@@ -271,6 +227,8 @@ class TestCapabilityCheck:
 
         token = issuer.issue_token(card)
 
+        from agents.security.token_issuer import get_token_validator
+        get_token_validator.cache_clear()
         with patch.dict(os.environ, {"EPHEMERAL_AGENT_JWT_SECRET": TEST_JWT_SECRET}):
             validator = CapabilityValidator()
             # db_write required, but db_admin is fallback

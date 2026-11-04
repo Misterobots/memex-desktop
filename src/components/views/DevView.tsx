@@ -14,29 +14,49 @@ import { ipc } from "../../lib/ipc";
 import { SessionList } from "../sidebar/SessionList";
 import { PrintWorkflowPanel } from "../dev/PrintWorkflowPanel";
 import { WorktreePanel } from "../dev/WorktreePanel";
+import { hasWorkerActivity } from "../../lib/workspace-outputs";
 
-import { PioneersView } from "../swarm/PioneersView";
+import { eventsForLatestAssistantRun, pioneerRunSummary, PioneersView } from "../swarm/PioneersView";
 import { ReviewPanel } from "../dev/ReviewPanel";
 
-type PrimaryPane = "chat" | "editor" | "tasks" | "print";
+import { readWorkspaceView, saveWorkspaceView, type PrimaryPane } from "./dev-workspace-state";
+import { renderedSideWidth, sideWidthForPointer } from "./dev-layout";
 
 export function DevView() {
+  const cwd = useStore(s => s.cwd);
+  return <ProjectDevView key={cwd || "unselected"} />;
+}
+
+function ProjectDevView() {
   const { cwd, setCwd, activeSession, streamingSessions, sidePanelTabs, activeSideTabId, sidePanelOpen, setSidePanelTabs, setActiveSideTabId, setSidePanelOpen } = useStore();
   const session    = activeSession("code", cwd || undefined);
   const empty      = !session || session.messages.length === 0;
   const folderName = cwd ? cwd.split(/[/\\]/).filter(Boolean).pop() : null;
 
-  const [primary, setPrimary]       = useState<PrimaryPane>("chat");
+  const [restored] = useState(() => readWorkspaceView(cwd || ""));
+  const [primary, setPrimary] = useState<PrimaryPane>(restored.primary);
   const [sideMenuOpen, setSideMenuOpen] = useState(false);
   const [terminalOpened, setTerminalOpened] = useState(false);
-  const [openFile, setOpenFile]     = useState<string | null>(null);
+  const [openFile, setOpenFile]     = useState<string | null>(restored.openFile);
   const [editorDirty, setEditorDirty] = useState(false);
   const [explorerWidth, setExplorerWidth] = useState(() => {
-    try { return Math.min(720, Math.max(200, Number(localStorage.getItem("memex.layout.explorerWidth:unselected")) || 340)); } catch { return 340; }
+    try { return Math.min(720, Math.max(200, Number(localStorage.getItem(`memex.layout.explorerWidth:${cwd || "unselected"}`)) || 340)); } catch { return 340; }
   });
   const [resizingExplorer, setResizingExplorer] = useState(false);
   const explorerRef = useRef<HTMLElement>(null);
-  const explorerScopeRef = useRef(cwd || "unselected");
+  const containerRef = useRef<HTMLDivElement>(null);
+  const [containerWidth, setContainerWidth] = useState(0);
+  const visibleSideWidth = renderedSideWidth(explorerWidth, containerWidth);
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+    const measure = () => setContainerWidth(container.getBoundingClientRect().width);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(container);
+    return () => observer.disconnect();
+  }, []);
+  useEffect(() => { saveWorkspaceView(cwd || "", { primary, openFile }); }, [cwd, primary, openFile]);
   const workspaceRef = useRef<HTMLDivElement>(null);
   const sideMenuRef = useRef<HTMLDivElement>(null);
   const poppedForMessageRef = useRef<string | null>(null);
@@ -45,13 +65,12 @@ export function DevView() {
 
   useEffect(() => {
     if (!resizingExplorer) {
-      try { localStorage.setItem(`memex.layout.explorerWidth:${explorerScopeRef.current}`, String(explorerWidth)); } catch {}
+      try { localStorage.setItem(`memex.layout.explorerWidth:${cwd || "unselected"}`, String(explorerWidth)); } catch {}
       return;
     }
     const onMove = (e: PointerEvent) => {
-      const maxWidth = Math.max(380, window.innerWidth - 300);
-      const newWidth = Math.max(200, Math.min(maxWidth, window.innerWidth - e.clientX));
-      setExplorerWidth(newWidth);
+      const bounds = containerRef.current?.getBoundingClientRect();
+      if (bounds) setExplorerWidth(sideWidthForPointer(e.clientX, bounds.right));
     };
     const onUp = () => setResizingExplorer(false);
     window.addEventListener("pointermove", onMove);
@@ -60,7 +79,7 @@ export function DevView() {
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
     };
-  }, [resizingExplorer, explorerWidth]);
+  }, [resizingExplorer, explorerWidth, cwd]);
 
   useEffect(() => {
     if (!sideMenuOpen) return;
@@ -117,7 +136,7 @@ export function DevView() {
 
   const confirmNavigation = useCallback(() => {
     if (!editorDirty) return true;
-    return window.confirm("This editor has unsaved changes. Continue navigation? Your in-memory draft will remain available if you return to the file.");
+    return window.confirm("This editor has unsaved changes. Continue navigation? Your draft remains available in this app session; check any recovery warning before restarting.");
   }, [editorDirty]);
   const changePrimary = useCallback((next: PrimaryPane) => {
     if (next === primary || confirmNavigation()) setPrimary(next);
@@ -144,10 +163,7 @@ export function DevView() {
     if (lastMsg && lastMsg.role === "assistant" && isStreaming) {
        const msgId = lastMsg.id || session.messages.length.toString();
        if (poppedForMessageRef.current !== msgId) {
-          const hasSwarmEvents = lastMsg.events?.some(e => {
-            const t = e.type as string;
-            return t === "agent_event" || t === "swarm_event" || t === "swarm_phase" || t === "agent_start" || t === "tool_call_start" || t === "tool_start";
-          });
+          const hasSwarmEvents = hasWorkerActivity(lastMsg.events ?? []);
          if (hasSwarmEvents) {
             poppedForMessageRef.current = msgId;
             if (!sidePanelOpen) setSidePanelOpen(true);
@@ -165,24 +181,11 @@ export function DevView() {
   useEffect(() => {
     window.dispatchEvent(new Event("memex:layout-change"));
   }, [primary, sidePanelOpen, activeSideTabId]);
-  useEffect(() => {
-    const scope = cwd || "unselected";
-    if (explorerScopeRef.current !== scope) {
-      explorerScopeRef.current = scope;
-      try {
-        const saved = Number(localStorage.getItem(`memex.layout.explorerWidth:${scope}`));
-        if (saved) setExplorerWidth(Math.min(720, Math.max(200, saved)));
-      } catch { /* storage unavailable */ }
-      return;
-    }
-    try {
-      localStorage.setItem(`memex.layout.explorerWidth:${scope}`, String(explorerWidth));
-    } catch { /* storage unavailable */ }
-  }, [cwd, explorerWidth]);
+
 
 
   return (
-    <div className="flex flex-1 min-h-0">
+    <div ref={containerRef} className="flex flex-1 min-h-0 min-w-0">
       {/* File explorer moved to the right */}
 
       {/* Main workspace */}
@@ -253,7 +256,7 @@ export function DevView() {
                       <h1 className="text-xl text-text font-medium mb-2">Code with Memex</h1>
                       <p className="text-muted text-sm max-w-sm mx-auto">
                         {cwd
-                          ? `Working in ${folderName}. One agent reads, edits, and runs the project, calling in Pioneers where the scope needs them.`
+                        ? `Working in ${folderName}. The coordinator assigns focused agents, checks their work, and returns the verified changes.`
                           : "Open a folder, then describe what you want to build or change."}
                       </p>
                     </div>
@@ -267,7 +270,7 @@ export function DevView() {
                   workspaceKey={cwd || undefined}
                   modeOptions={CODE_MODES}
                   defaultMode="code"
-                  extraFlags={{ dev_mode: true }}
+                  extraFlags={{ dev_mode: true, code_coordinator: true }}
                   disabledReason={cwd ? undefined : "Open a project folder to start coding"}
                   placeholder={cwd ? `Ask the agent to change ${folderName}…` : "Open a folder to start…"}
                 />
@@ -286,7 +289,7 @@ export function DevView() {
       
       {/* File explorer / Side panel */}
       {sidePanelOpen && (
-        <aside ref={explorerRef} style={{ width: explorerWidth, maxWidth: "calc(100% - 320px)" }} className="relative flex-shrink-0 border-l border-border/60 bg-surface flex flex-col">
+        <aside ref={explorerRef} style={{ width: visibleSideWidth }} className="relative flex-shrink-0 border-l border-border/60 bg-surface flex flex-col">
           <button
             type="button"
             aria-label="Resize panel"
@@ -300,9 +303,9 @@ export function DevView() {
             }}
             role="separator"
             aria-orientation="vertical"
-            aria-valuemin={200}
-            aria-valuemax={720}
-            aria-valuenow={explorerWidth}
+            aria-valuemin={Math.min(200, visibleSideWidth)}
+            aria-valuemax={renderedSideWidth(720, containerWidth)}
+            aria-valuenow={visibleSideWidth}
             className="absolute -left-1 top-0 z-10 h-full w-2 touch-none cursor-col-resize hover:bg-accent/20 focus:outline-none focus:bg-accent/20"
           />
           <div className="flex items-center px-2 h-9 border-b border-border/60 bg-surface flex-shrink-0 overflow-x-auto no-scrollbar">
@@ -474,7 +477,7 @@ export function DevView() {
                   <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
                     {session ? (
                       <PioneersView
-                        events={session.messages.flatMap((message) => message.events)}
+                        events={eventsForLatestAssistantRun(session.messages)}
                         active={Boolean(streamingSessions[session.id])}
                         workspaceKey={cwd || "unselected"}
                         embedded={true}
@@ -511,7 +514,7 @@ export function DevView() {
           </div>
         </aside>
       )}
-      {/* Reopen pill when side panel is closed but swarm is actively streaming */}
+      {/* Keep agent status visible during Code runs, even before the first worker event. */}
       {!sidePanelOpen && session && Boolean(streamingSessions[session.id]) && (
         <button
           onClick={() => {
@@ -521,7 +524,7 @@ export function DevView() {
           className="fixed bottom-[calc(var(--memex-composer-clearance,112px)+0.75rem)] right-3 z-30 flex items-center gap-2 rounded-full border border-accent/40 bg-surface/95 px-3 py-1.5 text-[10px] font-bold uppercase tracking-widest text-accent shadow-xl backdrop-blur hover:bg-accent/10 transition-colors"
         >
           <span className="h-2 w-2 rounded-full bg-accent animate-pulse" />
-          Pioneers Working
+          {pioneerRunSummary(eventsForLatestAssistantRun(session.messages), true)}
         </button>
       )}
     </div>

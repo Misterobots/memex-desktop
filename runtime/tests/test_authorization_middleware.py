@@ -47,6 +47,10 @@ def build_app(enforcement_mode: str) -> FastAPI:
     async def get_identity():
         return {"ok": True}
 
+    @app.get("/api/v1/provider-keys/providers")
+    async def provider_catalog():
+        return {"providers": []}
+
     @app.get("/v1/whoami")
     async def whoami(request: Request):
         return {
@@ -59,7 +63,7 @@ def build_app(enforcement_mode: str) -> FastAPI:
 
 
 def build_user_token(user_id: str | None = None) -> str:
-    issuer = TokenIssuer(spire_enabled=False, jwt_secret=TEST_JWT_SECRET)
+    issuer = TokenIssuer(jwt_secret=TEST_JWT_SECRET)
     card = EphemeralAgentCard(
         template_id="code_developer",
         template_version="1.0",
@@ -73,19 +77,6 @@ def build_user_token(user_id: str | None = None) -> str:
     return issuer.issue_token(card)
 
 
-def build_workload_token() -> str:
-    payload = {
-        "iss": "spiffe://home-ai-lab/spire/server",
-        "sub": "spiffe://home-ai-lab/agent/runtime",
-        "aud": "home-ai-lab-agents",
-        "exp": 4102444800,
-        "iat": 1700000000,
-        "nbf": 1700000000,
-        "spiffe_id": "spiffe://home-ai-lab/agent/runtime",
-    }
-    return jwt.encode(payload, TEST_JWT_SECRET, algorithm="HS256")
-
-
 def test_public_route_bypasses_auth_hard_mode():
     app = build_app("hard")
     client = TestClient(app)
@@ -93,6 +84,13 @@ def test_public_route_bypasses_auth_hard_mode():
     response = client.get("/v1/models")
 
     assert response.status_code == 200
+
+
+def test_provider_catalog_is_public_in_hard_mode():
+    app = build_app("hard")
+    response = TestClient(app).get("/api/v1/provider-keys/providers")
+    assert response.status_code == 200
+    assert response.json() == {"providers": []}
 
 
 def test_parse_mode_allows_missing_bearer_for_user_route():
@@ -149,32 +147,6 @@ def test_admin_endpoint_requires_admin_capability(monkeypatch):
 
     assert response.status_code == 403
     assert "Insufficient role/scope" in response.text
-
-
-def test_user_endpoint_rejects_workload_profile_in_hard_mode():
-    app = build_app("hard")
-    client = TestClient(app)
-
-    response = client.post(
-        "/v1/chat/completions",
-        headers={"Authorization": f"Bearer {build_workload_token()}"},
-    )
-
-    assert response.status_code == 401
-    assert response.json()["detail"] == "Token profile not allowed for endpoint class"
-
-
-def test_voice_endpoint_rejects_workload_profile_in_hard_mode():
-    app = build_app("hard")
-    client = TestClient(app)
-
-    response = client.post(
-        "/v1/voice/chat",
-        headers={"Authorization": f"Bearer {build_workload_token()}"},
-    )
-
-    assert response.status_code == 401
-    assert response.json()["detail"] == "Token profile not allowed for endpoint class"
 
 
 def test_identity_endpoint_allows_user_profile_in_hard_mode():

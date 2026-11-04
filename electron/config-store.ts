@@ -57,17 +57,50 @@ export interface RuntimeProfile {
   /** Optional local companion services configured by Local LLM setup. */
   localServices?: { openWebUi?: string; comfyUi?: string };
   apiKey?:      string;   // plaintext in memory/IPC; encrypted only in the persisted file
+  /** User-configured local MCP tool servers. These are launched directly without a shell. */
+  externalMcpServers?: ExternalMcpServer[];
   readonly?:    boolean; // seed profiles are read-only by convention (UI hint only)
 }
 
+export interface ExternalMcpServer {
+  id: string;
+  name: string;
+  transport: "stdio" | "streamable-http";
+  command?: string;
+  args?: string[];
+  url?: string;
+  headers?: Record<string, string>;
+  env?: Record<string, string>;
+  enabled: boolean;
+}
+
 // Internal-only persisted shape — apiKey is base64 ciphertext on disk, never plaintext.
-type PersistedProfile = Omit<RuntimeProfile, "apiKey"> & { apiKey?: string };
+type PersistedMcpServer = Omit<ExternalMcpServer, "headers" | "env"> & {
+  headers?: Record<string, string> | string;
+  env?: Record<string, string> | string;
+};
+type PersistedProfile = Omit<RuntimeProfile, "apiKey" | "externalMcpServers"> & {
+  apiKey?: string;
+  externalMcpServers?: PersistedMcpServer[];
+};
 
 function encryptProfilesForDisk(profiles: RuntimeProfile[]): PersistedProfile[] {
   return profiles.map((p) => {
-    if (!p.apiKey) return { ...p, apiKey: undefined };
-    if (!safeStorage.isEncryptionAvailable()) return p; // best effort — no OS keychain available
-    return { ...p, apiKey: safeStorage.encryptString(p.apiKey).toString("base64") };
+    const servers = p.externalMcpServers?.map(server => {
+      const { headers, env, ...plain } = server;
+      if (!headers && !env) return plain;
+      // Never write credentials in plaintext, including when a later unrelated
+      // config save happens while the OS secure store is unavailable.
+      if (!safeStorage.isEncryptionAvailable()) return plain;
+      return {
+        ...plain,
+        ...(headers ? { headers: `enc:${safeStorage.encryptString(JSON.stringify(headers)).toString("base64")}` } : {}),
+        ...(env ? { env: `enc:${safeStorage.encryptString(JSON.stringify(env)).toString("base64")}` } : {}),
+      };
+    });
+    const profile = { ...p, externalMcpServers: servers };
+    if (!p.apiKey || !safeStorage.isEncryptionAvailable()) return profile;
+    return { ...profile, apiKey: safeStorage.encryptString(p.apiKey).toString("base64") };
   });
 }
 
@@ -77,12 +110,18 @@ type LegacyPersistedProfile = Omit<PersistedProfile, "providerType"> & { provide
 function decryptProfilesFromDisk(profiles: LegacyPersistedProfile[]): RuntimeProfile[] {
   return profiles.map((p) => {
     const migrated: PersistedProfile = { providerType: "internal", ...p };
-    if (!migrated.apiKey || !safeStorage.isEncryptionAvailable()) return migrated as RuntimeProfile;
-    try {
-      return { ...migrated, apiKey: safeStorage.decryptString(Buffer.from(migrated.apiKey, "base64")) };
-    } catch {
-      return { ...migrated, apiKey: undefined }; // undecryptable (e.g. moved machines) — drop, don't expose garbage
-    }
+    const externalMcpServers = (migrated.externalMcpServers ?? []).map(server => {
+      const restore = (value: unknown) => {
+        if (typeof value !== "string" || !value.startsWith("enc:")) return value;
+        if (!safeStorage.isEncryptionAvailable()) return undefined;
+        try { return JSON.parse(safeStorage.decryptString(Buffer.from(value.slice(4), "base64"))); } catch { return undefined; }
+      };
+      return { ...server, headers: restore(server.headers), env: restore(server.env) } as ExternalMcpServer;
+    });
+    let result = { ...migrated, externalMcpServers } as RuntimeProfile;
+    if (!migrated.apiKey || !safeStorage.isEncryptionAvailable()) return result;
+    try { return { ...result, apiKey: safeStorage.decryptString(Buffer.from(migrated.apiKey, "base64")) }; }
+    catch { result = { ...result, apiKey: undefined }; return result; }
   });
 }
 
@@ -115,6 +154,8 @@ export interface AppConfig {
   allowedExtensionIds: string[]; // Chrome extension IDs for the browser bridge
   unrealEngine?: UnrealEngineConfig;
   wizardComplete?:     boolean;
+  /** Installer marker version whose required setup pass this user completed. */
+  completedSetupMarkerVersion?: string;
   shortcuts?:          Partial<ShortcutConfig>;
   trayHintShown?:      boolean;
   /** D2 routing block — see electron/routing-config.ts for the schema and the
@@ -204,6 +245,7 @@ function reason(e: unknown): string {
 export class ConfigStore {
   private configPath: string;
   private config:     AppConfig;
+  private pendingSetupMarkerVersion: string | null = null;
   /** Why the file on disk could not be read, when it could not. See `persist()`. */
   private fileError:  string | null = null;
   /** What is wrong with the stored routing block, as reported on load. Never repaired. */
@@ -305,12 +347,23 @@ export class ConfigStore {
 
   getAll(): RuntimeProfile[] { return this.config.profiles; }
 
+  /** Profiles returned to the renderer never include external MCP credentials. */
+  getAllPublic(): RuntimeProfile[] { return this.config.profiles.map(p => this.publicProfile(p)); }
+
+  private publicProfile(profile: RuntimeProfile): RuntimeProfile {
+    return { ...profile, externalMcpServers: profile.externalMcpServers?.map(({ env: _env, headers: _headers, ...server }) => server) };
+  }
+
   getActive(): RuntimeProfile {
     return (
       this.config.profiles.find((p) => p.id === this.config.activeProfileId) ??
       this.config.profiles[0]!
     );
   }
+
+  getActivePublic(): RuntimeProfile { return this.publicProfile(this.getActive()); }
+
+  getEffectiveActivePublic(): RuntimeProfile { return this.publicProfile(this.getEffectiveActive()); }
 
   getActiveId(): string { return this.config.activeProfileId; }
 
@@ -351,17 +404,72 @@ export class ConfigStore {
     return true;
   }
 
+  setExternalMcpServers(profileId: string, value: unknown): ExternalMcpServer[] {
+    if (!Array.isArray(value) || value.length > 16) throw new Error("Add at most 16 MCP servers.");
+    const ids = new Set<string>();
+    const servers = value.map((entry, index): ExternalMcpServer => {
+      if (!entry || typeof entry !== "object" || Array.isArray(entry)) throw new Error(`MCP server ${index + 1} is invalid.`);
+      const item = entry as Record<string, unknown>;
+      const id = typeof item.id === "string" ? item.id.trim() : "";
+      const name = typeof item.name === "string" ? item.name.trim() : "";
+      const command = typeof item.command === "string" ? item.command.trim() : "";
+      const transport = item.transport === "streamable-http" ? "streamable-http" : item.transport === "stdio" || item.transport === undefined ? "stdio" : null;
+      if (!/^[a-z0-9][a-z0-9_-]{0,39}$/i.test(id) || ids.has(id)) throw new Error(`MCP server ${index + 1} needs a unique, simple ID.`);
+      if (!name || name.length > 80) throw new Error(`MCP server ${index + 1} needs a name up to 80 characters.`);
+      if (!transport) throw new Error(`MCP server ${name} has an unsupported transport.`);
+      if (transport === "stdio" && (!command || command.length > 512 || /[\r\n\0]/.test(command))) throw new Error(`MCP server ${index + 1} needs a valid executable command.`);
+      const args = item.args ?? [];
+      if (!Array.isArray(args) || args.length > 80 || args.some(a => typeof a !== "string" || a.length > 2048 || /[\r\n\0]/.test(a))) throw new Error(`MCP server ${name} arguments must be a list of up to 80 strings.`);
+      const url = typeof item.url === "string" ? item.url.trim() : "";
+      if (transport === "streamable-http") {
+        let parsed: URL | null = null;
+        try { parsed = new URL(url); } catch { /* validated below */ }
+        if (!parsed || !["http:", "https:"].includes(parsed.protocol) || !parsed.hostname || parsed.username || parsed.password || parsed.search || parsed.hash || url.length > 2048) {
+          throw new Error(`MCP server ${name} needs a valid HTTP(S) endpoint. Put credentials in the headers field, not the URL.`);
+        }
+      }
+      const cleanSecrets = (v: unknown, label: string) => {
+        if (v === undefined) return undefined;
+        if (!v || typeof v !== "object" || Array.isArray(v)) throw new Error(`${label} must be a string map.`);
+        const pairs = Object.entries(v as Record<string, unknown>);
+        if (pairs.length > 32 || pairs.some(([k, val]) => !/^[A-Za-z_][A-Za-z0-9_-]{0,63}$/.test(k) || typeof val !== "string" || val.length > 4096 || /[\r\n\0]/.test(val))) throw new Error(`${label} has an invalid key or value.`);
+        return Object.fromEntries(pairs as Array<[string, string]>);
+      };
+      if (typeof item.enabled !== "boolean") throw new Error(`MCP server ${name} must have an enabled state.`);
+      ids.add(id);
+      const previous = this.config.profiles.find(p => p.id === profileId)?.externalMcpServers?.find(s => s.id === id);
+      const headers = cleanSecrets(item.headers ?? previous?.headers, `${name} headers`);
+      const env = cleanSecrets(item.env ?? previous?.env, `${name} environment`);
+      if ((headers || env) && !safeStorage.isEncryptionAvailable()) throw new Error(`Secure storage is unavailable; ${name} credentials were not saved.`);
+      return { id, name, transport, ...(command ? { command } : {}), args: args as string[], ...(url ? { url } : {}), ...(headers ? { headers } : {}), ...(env ? { env } : {}), enabled: item.enabled };
+    });
+    const index = this.config.profiles.findIndex(p => p.id === profileId);
+    if (index < 0) throw new Error("The selected profile no longer exists.");
+    this.config.profiles[index] = { ...this.config.profiles[index]!, externalMcpServers: servers };
+    this.save();
+    return servers.map(({ headers: _headers, env: _env, ...server }) => server);
+  }
+
   saveProfile(profile: RuntimeProfile): RuntimeProfile {
     if (!profile.id) profile = { ...profile, id: randomUUID() };
     if (!profile.providerType) profile = { ...profile, providerType: "internal" };
     const idx = this.config.profiles.findIndex((p) => p.id === profile.id);
     if (idx >= 0) {
+      const previous = this.config.profiles[idx]!;
+      const currentServers = new Map((previous.externalMcpServers ?? []).map(server => [server.id, server]));
+      profile = {
+        ...profile,
+        externalMcpServers: (profile.externalMcpServers ?? previous.externalMcpServers)?.map(server => {
+          const saved = currentServers.get(server.id);
+          return { ...server, ...(server.env ? {} : saved?.env ? { env: saved.env } : {}), ...(server.headers ? {} : saved?.headers ? { headers: saved.headers } : {}) };
+        }),
+      };
       this.config.profiles[idx] = profile;
     } else {
       this.config.profiles.push(profile);
     }
     this.save();
-    return profile;
+    return this.publicProfile(profile);
   }
 
   deleteProfile(id: string): boolean {
@@ -385,7 +493,23 @@ export class ConfigStore {
 
   // Setup wizard completion
   getWizardComplete(): boolean { return this.config.wizardComplete ?? false; }
-  setWizardComplete(): void    { this.config.wizardComplete = true; this.save(); }
+  hasCompletedSetupForMarker(version: string): boolean {
+    return this.config.wizardComplete === true && this.config.completedSetupMarkerVersion === version;
+  }
+  requireWizardForMarker(version: string): boolean {
+    if (this.hasCompletedSetupForMarker(version)) return false;
+    this.pendingSetupMarkerVersion = version;
+    this.requireWizard();
+    return true;
+  }
+  setWizardComplete(): void {
+    this.config.wizardComplete = true;
+    if (this.pendingSetupMarkerVersion) {
+      this.config.completedSetupMarkerVersion = this.pendingSetupMarkerVersion;
+      this.pendingSetupMarkerVersion = null;
+    }
+    this.save();
+  }
   requireWizard(): void        { this.config.wizardComplete = false; this.save(); }
 
   // One-time "still running in the tray" notification, shown the first time

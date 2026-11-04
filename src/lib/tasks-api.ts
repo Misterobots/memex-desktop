@@ -159,21 +159,25 @@ export function taskEventsToMessageEvents(events: TaskEvent[]): MessageEvent[] {
     });
 }
 
-export async function getTaskEvents(id: string, afterSeq = -1): Promise<TaskEvent[]> {
+export async function getTaskEventsDetailed(id: string, afterSeq = -1): Promise<{ events: TaskEvent[]; ok: boolean; status: number }> {
   try {
     const r = await apiFetch(
       `${getAgentRuntime()}/v1/tasks/${encodeURIComponent(id)}/events?after_seq=${afterSeq}`,
       { signal: AbortSignal.timeout(8000) },
     );
-    if (!r.ok) return [];
+    if (!r.ok) return { events: [], ok: false, status: r.status };
     const data = await r.json();
-    return Array.isArray(data?.events) ? data.events.filter((event: unknown): event is TaskEvent =>
+    const events = Array.isArray(data?.events) ? data.events.filter((event: unknown): event is TaskEvent =>
       !!event && typeof event === "object" && typeof (event as TaskEvent).run_id === "string" &&
       typeof (event as TaskEvent).seq === "number" && typeof (event as TaskEvent).type === "string"
     ) : [];
-  } catch {
-    return [];
-  }
+    return { events, ok: true, status: r.status };
+  } catch { return { events: [], ok: false, status: 0 }; }
+}
+
+/** Backwards-compatible helper for consumers that intentionally treat unavailable history as empty. */
+export async function getTaskEvents(id: string, afterSeq = -1): Promise<TaskEvent[]> {
+  return (await getTaskEventsDetailed(id, afterSeq)).events;
 }
 
 /** Update mutable task metadata/prompt without changing its approval state. */

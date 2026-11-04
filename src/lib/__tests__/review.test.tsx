@@ -5,7 +5,7 @@ import { buildReviewPrompt } from "../review-prompt";
 import { useStore } from "../store";
 
 const streamChat = vi.fn();
-vi.mock("../sse-stream", () => ({ streamChat: (...a: unknown[]) => streamChat(...a), runRoleModels: async () => ({}) }));
+vi.mock("../sse-stream", () => ({ streamChat: (...a: unknown[]) => streamChat(...a), runRoleModels: async () => ({}), runRoleRoutes: async () => ({}) }));
 vi.mock("../../components/views/PullRequestsView", () => ({ PullRequestsView: () => <div>PR LIST</div> }));
 import { ReviewView } from "../../components/views/ReviewView";
 

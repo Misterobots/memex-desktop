@@ -1,6 +1,9 @@
+import { ModelThinking, thinkingText } from "../chat/ModelThinking";
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { MessageEvent } from "../../types/memex";
+import type { ChatMessage, MessageEvent } from "../../types/memex";
 import { composerClearanceForViewport, dockHeightForPointer, dockWidthForPointer } from "./pioneers-layout";
+import { activityPresentation, isPrivateThought } from "../../lib/workspace-outputs";
+import { ToolPayload } from "../chat/LiveActivity";
 
 export type PioneerState = "pending" | "running" | "completed" | "failed" | "cancelled";
 
@@ -9,6 +12,7 @@ export interface PioneerActivity {
   text: string;
   kind: "status" | "tool" | "thought" | "result";
   at: number;
+  event?: MessageEvent;
 }
 
 export interface PioneerWorker {
@@ -99,7 +103,11 @@ export function pioneersFromEvents(events: MessageEvent[]): PioneerWorker[] {
       pioneer_motto: str(candidate.pioneer_motto ?? candidate.pioneerMotto) ?? prior?.pioneer_motto,
       task: str(candidate.task ?? candidate.current_task ?? candidate.description) ?? prior?.task ?? "Awaiting assignment",
       phase: str(candidate.phase ?? candidate.phase_name ?? candidate.phaseName) ?? prior?.phase ?? "1",
-      state: stateFor(candidate.state ?? candidate.status ?? candidate.event_type ?? prior?.state ?? "running"),
+      // event_type labels activity (tool/thinking/result), not worker lifecycle.
+      // Falling back to it here let a late tool trace resurrect a completed
+      // worker as running and inflated the active total.
+      state: prior && ["completed", "failed", "cancelled"].includes(prior.state)
+        ? prior.state : stateFor(candidate.state ?? candidate.status ?? prior?.state ?? "running"),
       parent_worker_id: str(candidate.parent_worker_id ?? candidate.parentWorkerId ?? candidate.parent_id) ?? prior?.parent_worker_id,
       depth: typeof candidate.depth === "number" ? candidate.depth : prior?.depth,
       output: str(candidate.output ?? candidate.result) ?? prior?.output,
@@ -112,16 +120,29 @@ export function pioneersFromEvents(events: MessageEvent[]): PioneerWorker[] {
     return worker;
   };
   const append = (worker: PioneerWorker, event: MessageEvent, type: string) => {
-    const text = event.content?.trim();
-    if (!text) return;
+    const thinking = thinkingText(event);
+    if (thinking === undefined && isPrivateThought(event)) return;
+    const payload = object(event.data);
+    const eventType = str(payload.event_type ?? payload.kind);
+    const isTool = ["tool_start", "tool_progress", "tool_result", "tool_approval_needed"].includes(type) || event.type === "tool_call_start" || event.type === "tool_call_result" || ["tool", "tool_use", "tool_result", "tool_progress", "tool_approval_needed"].includes(eventType ?? "");
+    const text = (thinking ?? event.content?.trim())
+      || (isTool ? `${String(payload.tool_name ?? "Tool")} ${type === "tool_result" || event.type === "tool_call_result" ? "result" : "call"}` : "");
+    if (!text && !isTool) return;
     const activity: PioneerActivity = {
       id: `${event.receivedAt ?? Date.now()}-${worker.worker_id}-${worker.activities.length}`,
       text: text.length > 240 ? `${text.slice(0, 237)}…` : text,
-      kind: activityKind(type, str(event.data?.event_type)),
+      kind: thinking !== undefined ? "thought" : activityKind(type, eventType),
       at: event.receivedAt ?? Date.now(),
+      event,
     };
-    const next = worker.activities.filter((item) => item.text !== activity.text).slice(-39);
-    workers.set(worker.worker_id, { ...worker, activities: [...next, activity] });
+    const previous = worker.activities.at(-1);
+    if (thinking !== undefined && previous?.event && thinkingText(previous.event) !== undefined) {
+      const combined = thinkingText(previous.event)! + thinking;
+      const merged = { ...previous, text: combined, event: { ...event, data: { ...event.data, type: "generation_delta", channel: "thinking", text: combined } } };
+      workers.set(worker.worker_id, { ...worker, activities: [...worker.activities.slice(0, -1), merged] });
+    } else {
+      workers.set(worker.worker_id, { ...worker, activities: [...worker.activities, activity] });
+    }
   };
 
   for (const event of events) {
@@ -143,7 +164,14 @@ export function pioneersFromEvents(events: MessageEvent[]): PioneerWorker[] {
     const worker = ensure({ ...data, worker_id: aliasId ?? knownWorker }, event);
     if (!worker) continue;
     const nextState = data.state ?? data.status ?? (type.includes("completed") || type.includes("failed") ? type : undefined);
-    if (nextState) workers.set(worker.worker_id, { ...workers.get(worker.worker_id)!, state: stateFor(nextState) });
+    if (nextState) {
+      const current = workers.get(worker.worker_id)!;
+      const terminal = ["completed", "failed", "cancelled"].includes(current.state);
+      const next = stateFor(nextState);
+      if (!terminal || !["running", "pending"].includes(next)) {
+        workers.set(worker.worker_id, { ...current, state: next });
+      }
+    }
     if (str(data.output ?? data.result)) workers.set(worker.worker_id, { ...workers.get(worker.worker_id)!, output: str(data.output ?? data.result) });
     append(workers.get(worker.worker_id)!, event, type);
   }
@@ -157,6 +185,22 @@ function phaseLabel(phase: string, workers: PioneerWorker[]) {
   if (workers.every((worker) => worker.state === "completed")) return "Reviewing pioneer findings";
   if (workers.some((worker) => worker.state === "failed")) return "Recovering from pioneer failure";
   return `Phase ${phase} · assembling Rost`;
+}
+
+/** Summarize worker lifecycle separately from the overall assistant run. */
+export function pioneerRunSummary(events: MessageEvent[], active: boolean): string {
+  const workers = pioneersFromEvents(events);
+  if (!workers.length) return active ? "No agents reported yet" : "No agents recorded";
+  const running = workers.filter((worker) => worker.state === "running").length;
+  const waiting = workers.filter((worker) => worker.state === "pending").length;
+  const completed = workers.filter((worker) => worker.state === "completed").length;
+  const failed = workers.filter((worker) => worker.state === "failed").length;
+  const cancelled = workers.filter((worker) => worker.state === "cancelled").length;
+  if (running) return `${running} agent${running === 1 ? "" : "s"} working${waiting ? ` · ${waiting} waiting` : ""}`;
+  if (waiting) return `${waiting} agent${waiting === 1 ? "" : "s"} waiting`;
+  if (active && completed + failed + cancelled === workers.length) return "Agents finished · coordinator still working";
+  const parts = [completed && `${completed} completed`, failed && `${failed} failed`, cancelled && `${cancelled} cancelled`].filter(Boolean);
+  return parts.join(" · ") || "No agents working";
 }
 
 function Portrait({ worker, large = false }: { worker: PioneerWorker; large?: boolean }) {
@@ -190,7 +234,33 @@ function Badge({ worker, selected, onClick }: { worker: PioneerWorker; selected:
 
 function Detail({ worker, onClose }: { worker: PioneerWorker; onClose: () => void }) {
   const accent = color(worker.role);
-  return <div className="flex h-full min-w-0 flex-col border-l border-border/60 bg-surface"><div className="flex items-center justify-between border-b border-border/60 px-3 py-2"><span className="text-[10px] font-bold uppercase tracking-widest" style={{ color: accent }}>{worker.role}</span><button onClick={onClose} className="text-faint hover:text-text" aria-label="Close pioneer details">×</button></div><div className="overflow-y-auto"><div className="flex flex-col items-center border-b border-border/60 px-3 py-4" style={{ background: `${accent}0d` }}><Portrait worker={worker} large /><div className="mt-2 text-center text-sm font-black text-text">{worker.pioneer_full_name ?? worker.pioneer_name}</div><div className="mt-1 text-[9px] uppercase tracking-widest text-faint">{worker.state}</div>{worker.pioneer_motto && <div className="mt-2 text-center text-[10px] italic text-muted">“{worker.pioneer_motto}”</div>}</div><div className="border-b border-border/60 px-3 py-3"><div className="mb-1 text-[9px] font-black uppercase tracking-widest text-faint">Task</div><div className="text-[11px] leading-5 text-text">{worker.task}</div></div><div className="px-3 py-3"><div className="mb-2 text-[9px] font-black uppercase tracking-widest text-faint">Activity</div>{worker.activities.length ? <ol className="space-y-2">{worker.activities.slice(-20).map((activity) => <li key={activity.id} className="border-l-2 pl-2 text-[10px] leading-4 text-muted" style={{ borderColor: `${accent}70` }}><span className="mr-1 text-[8px] uppercase tracking-widest" style={{ color: accent }}>{activity.kind}</span>{activity.text}</li>)}</ol> : <div className="text-[10px] text-faint">Waiting for the first update…</div>}</div>{worker.output && <div className="border-t border-border/60 px-3 py-3"><div className="mb-1 text-[9px] font-black uppercase tracking-widest text-faint">Findings</div><div className="whitespace-pre-wrap text-[10px] leading-4 text-muted">{worker.output}</div></div>}</div></div>;
+  const [visibleActivityCount, setVisibleActivityCount] = useState(20);
+  useEffect(() => setVisibleActivityCount(20), [worker.worker_id]);
+  const visibleActivities = worker.activities.slice(-visibleActivityCount);
+  return <div className="flex h-full min-w-0 flex-col border-l border-border/60 bg-surface">
+    <div className="flex items-center justify-between border-b border-border/60 px-3 py-2"><span className="text-[10px] font-bold uppercase tracking-widest" style={{ color: accent }}>{worker.role}</span><button onClick={onClose} className="text-faint hover:text-text" aria-label="Close pioneer details">×</button></div>
+    <div className="overflow-y-auto">
+      <div className="flex flex-col items-center border-b border-border/60 px-3 py-4" style={{ background: `${accent}0d` }}><Portrait worker={worker} large /><div className="mt-2 text-center text-sm font-black text-text">{worker.pioneer_full_name ?? worker.pioneer_name}</div><div className="mt-1 text-[9px] uppercase tracking-widest text-faint">{worker.state}</div>{worker.pioneer_motto && <div className="mt-2 text-center text-[10px] italic text-muted">“{worker.pioneer_motto}”</div>}</div>
+      <div className="border-b border-border/60 px-3 py-3"><div className="mb-1 text-[9px] font-black uppercase tracking-widest text-faint">Task</div><div className="text-[11px] leading-5 text-text">{worker.task}</div></div>
+      <div className="px-3 py-3"><div className="mb-2 text-[9px] font-black uppercase tracking-widest text-faint">Activity</div>{worker.activities.length ? <>
+        {worker.activities.length > visibleActivities.length && <button type="button" onClick={() => setVisibleActivityCount((count) => count + 20)} className="mb-2 text-[10px] text-accent hover:underline">Show {worker.activities.length - visibleActivities.length} earlier updates</button>}
+        <ol className="space-y-2">{visibleActivities.map((activity) => {
+        const tool = activity.event ? activityPresentation(activity.event) : undefined;
+        const isTool = tool?.tone === "tool";
+        return <li key={activity.id} className="border-l-2 pl-2 text-[10px] leading-4 text-muted" style={{ borderColor: `${accent}70` }}>
+          <span className="mr-1 text-[8px] uppercase tracking-widest" style={{ color: accent }}>{activity.kind}</span>
+          {activity.event && thinkingText(activity.event) !== undefined ? <ModelThinking events={[activity.event]} /> : isTool && tool ? <details className="mt-0.5 rounded-md border border-border/60 bg-surface2/40 px-2 py-1">
+            <summary className="cursor-pointer">{activity.text}</summary>
+            {tool.input ? <ToolPayload label="Input" value={tool.input} /> : tool.command && <ToolPayload label="Input" value={tool.command} />}
+            {tool.output && <ToolPayload label="Output" value={tool.output} />}
+            {tool.detail && tool.detail !== "Tool output" && <p className="mt-1">{tool.detail}</p>}
+          </details> : activity.text}
+        </li>;
+      })}</ol>
+      </> : <div className="text-[10px] text-faint">Waiting for the first update…</div>}</div>
+      {worker.output && <div className="border-t border-border/60 px-3 py-3"><div className="mb-1 text-[9px] font-black uppercase tracking-widest text-faint">Findings</div><div className="whitespace-pre-wrap text-[10px] leading-4 text-muted">{worker.output}</div></div>}
+    </div>
+  </div>;
 }
 
 function OrgCard({ label, detail, accent, live, selected, onClick }: { label: string; detail: string; accent: string; live?: boolean; selected?: boolean; onClick?: () => void }) {
@@ -199,13 +269,20 @@ function OrgCard({ label, detail, accent, live, selected, onClick }: { label: st
 
 const CONTROL_IDS = { coordinator: "__coordinator", system: "__system" } as const;
 
+/** Keep the dock scoped to the latest assistant run instead of reviving workers
+ * from an earlier Collective when a later Code or Chat run has no worker events. */
+export function eventsForLatestAssistantRun(messages: Pick<ChatMessage, "role" | "events">[]): MessageEvent[] {
+  const latestAssistant = [...messages].reverse().find((message) => message.role === "assistant");
+  return latestAssistant?.events ?? [];
+}
+
 export function controlActivitiesFromEvents(events: MessageEvent[], control: keyof typeof CONTROL_IDS): PioneerActivity[] {
   const isCoordinator = control === "coordinator";
   return events.flatMap((event, index) => {
     const actor = String(event.agent_name ?? event.pioneer_name ?? event.data?.agent_name ?? event.data?.pioneer_name ?? "");
     const belongs = isCoordinator
       ? /coordinator/i.test(actor)
-      : /system/i.test(actor) || (!actor && rawType(event) === "status");
+      : /system/i.test(actor) || (!actor && (rawType(event) === "status" || rawType(event) === "stream_complete" || rawType(event) === "cancelled"));
     if (!belongs || !event.content?.trim()) return [];
     return [{
       id: `${event.receivedAt ?? index}-${control}-${index}`,
@@ -233,7 +310,7 @@ function WorkerTree({ workers, selected, onSelect, parentId, depth = 0 }: {
     if (parentId) return parent === parentId;
     return !parent || !ids.has(parent);
   });
-  return <>{children.map((worker) => <div key={worker.worker_id} className={depth > 0 ? "border-l border-border/60 pl-2" : ""} style={depth > 0 ? { marginLeft: Math.min(depth, 4) * 8 } : undefined}>
+  return <>{children.map((worker) => <div key={worker.worker_id} data-worker-id={worker.worker_id} data-parent-worker-id={worker.parent_worker_id} className={depth > 0 ? "border-l border-border/60 pl-2" : ""} style={depth > 0 ? { marginLeft: Math.min(depth, 4) * 8 } : undefined}>
     <Badge worker={worker} selected={selected === worker.worker_id} onClick={() => onSelect(worker.worker_id)} />
     <WorkerTree workers={workers} selected={selected} onSelect={onSelect} parentId={worker.worker_id} depth={depth + 1} />
   </div>)}</>;
@@ -396,14 +473,18 @@ export function PioneersView({
   }, [workspaceKey, events.length]);
 
   if (!workers.length && !coordinatorActivities.length && !systemActivities.length) {
+    const status = active
+      ? "Run active · no agent workers reported yet"
+      : "No agent activity recorded for this run";
     if (embedded) {
       return (
-        <div className="flex flex-1 flex-col items-center justify-center p-8 text-center text-xs text-muted">
-          <p className="font-medium text-text">No active pioneers</p>
-          <p className="mt-1 text-[11px] text-faint">When a swarm task runs, pioneer hierarchy and live activity appear here.</p>
+        <div className="flex flex-1 flex-col items-center justify-center p-8 text-center text-xs text-muted" role="status">
+          <p className="font-medium text-text">{status}</p>
+          <p className="mt-1 text-[11px] text-faint">Agent activity appears here when the coordinator dispatches workers.</p>
         </div>
       );
     }
+    if (active) return <div className="p-4 text-center text-xs text-muted" role="status">{status}</div>;
     return null;
   }
 
@@ -422,8 +503,10 @@ export function PioneersView({
   const queuedWorkers = workers.filter((worker) => worker.state === "pending");
   const finishedWorkers = workers.filter((worker) => worker.state === "completed" || worker.state === "failed" || worker.state === "cancelled");
   const latestFor = (predicate: (event: MessageEvent) => boolean) => [...events].reverse().find((event) => predicate(event) && event.content?.trim())?.content.trim();
-  const coordinatorDetail = latestFor((event) => /coordinator/i.test(String(event.agent_name ?? event.pioneer_name ?? event.data?.agent_name ?? ""))) ?? "Orchestrating the current run";
-  const systemDetail = latestFor((event) => /system/i.test(String(event.agent_name ?? event.data?.agent_name ?? "")) || rawType(event) === "status") ?? "Runtime connected";
+  const terminal = [...events].reverse().find((event) => event.data?.type === "stream_complete" || event.data?.type === "cancelled");
+  const terminalDetail = !active ? terminal?.content : undefined;
+  const coordinatorDetail = terminalDetail ?? latestFor((event) => /coordinator/i.test(String(event.agent_name ?? event.pioneer_name ?? event.data?.agent_name ?? ""))) ?? (active ? "Orchestrating the current run" : "No active run");
+  const systemDetail = terminalDetail ?? latestFor((event) => /system/i.test(String(event.agent_name ?? event.data?.agent_name ?? "")) || rawType(event) === "status") ?? "Runtime connected";
 
   if (!visible && !embedded) {
     return (
@@ -478,7 +561,7 @@ export function PioneersView({
           <span className="truncate text-[10px] text-faint">{phaseLabel(phase, workers)}</span>
         </div>
         <div className="flex items-center gap-2 shrink-0">
-          <span className="text-[10px] text-faint">{activeCount} active · {workers.length} total</span>
+          <span className="text-[10px] text-faint">{activeCount} active · {queuedWorkers.length} queued · {finishedWorkers.length} finished · {workers.length} total</span>
           <button type="button" onClick={() => setDockMode(true)} className="rounded border border-accent/40 bg-accent/10 px-2 py-0.5 text-[9px] font-bold uppercase tracking-widest text-accent hover:bg-accent/20">
             Agent Dock
           </button>
@@ -501,20 +584,7 @@ export function PioneersView({
           <div className="border-b border-border/60 px-3 py-1.5 text-[9px] font-black uppercase tracking-[0.25em] text-faint">
             Rost · Pioneer hierarchy
           </div>
-          {queuedWorkers.length > 0 && (
-            <div className="border-b border-border/60 px-3 py-1.5 text-[9px] font-bold uppercase tracking-widest text-faint">
-              Queued · {queuedWorkers.length}
-            </div>
-          )}
-          <WorkerTree workers={[...queuedWorkers, ...liveWorkers]} selected={selected} onSelect={(id) => setSelected(selected === id ? null : id)} />
-          {finishedWorkers.length > 0 && (
-            <details className="border-b border-border/60">
-              <summary className="cursor-pointer list-none px-3 py-1.5 text-[9px] font-bold uppercase tracking-widest text-faint hover:text-text">
-                Completed / failed · {finishedWorkers.length}
-              </summary>
-              <WorkerTree workers={finishedWorkers} selected={selected} onSelect={(id) => setSelected(selected === id ? null : id)} />
-            </details>
-          )}
+          <WorkerTree workers={workers} selected={selected} onSelect={(id) => setSelected(selected === id ? null : id)} />
         </div>
         {selectedWorker && (
           <div className="w-[48%] min-w-0 overflow-y-auto">

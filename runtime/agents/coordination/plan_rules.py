@@ -17,6 +17,7 @@ scope='external' as "no code changes". A mode that only holds when the model com
 not a mode. These are the rules that hold when it does not.
 """
 from __future__ import annotations
+import re
 
 CODEBASE = "codebase"
 EXTERNAL = "external"
@@ -182,9 +183,97 @@ _MODE_DELIVERABLE = {
 }
 
 
+def parse_explicit_perspectives(user_input: str) -> list[dict[str, str]]:
+    """Read explicitly numbered/lettered perspective requests without inventing lenses.
+
+    Accepts one lens per line in forms such as ``Perspective A: ownership clarity``.
+    The parser intentionally ignores unstructured mentions of perspectives.
+    """
+    pattern = re.compile(
+        r"^\s*perspective\s+([A-Z0-9]+)\s*[:—-]\s*(.+?)\s*$",
+        re.IGNORECASE | re.MULTILINE,
+    )
+    perspectives = []
+    seen = set()
+    for match in pattern.finditer(user_input or ""):
+        key = match.group(1).upper()
+        description = match.group(2).strip().rstrip(".;")
+        if not description or key in seen:
+            continue
+        seen.add(key)
+        perspectives.append({
+            "role": "researcher",
+            "perspective_label": f"Perspective {key} — {description}",
+            "task": user_input,
+            "lens_description": description,
+        })
+    # Also accept a conventional numbered/bulleted list when the prompt explicitly
+    # introduces it as the requested perspective/lens list. This avoids relying on
+    # one exact punctuation style while avoiding accidental capture of ordinary steps.
+    if not perspectives:
+        lines = (user_input or "").splitlines()
+        list_item = re.compile(r"^\s*(?:[-*•]|(?:\d+|[A-Z])[.)])\s+(.+?)\s*$")
+        for index, line in enumerate(lines):
+            if not re.search(r"\b(?:perspectives?|lenses|angles)\b", line, re.I):
+                continue
+            list_index = index + 1
+            while list_index < len(lines) and not lines[list_index].strip():
+                list_index += 1
+            while list_index < len(lines):
+                match = list_item.match(lines[list_index])
+                if not match:
+                    break
+                description = match.group(1).strip().rstrip(".;")
+                if description:
+                    number = len(perspectives) + 1
+                    perspectives.append({
+                        "role": "researcher",
+                        "perspective_label": f"Perspective {number} — {description}",
+                        "task": user_input,
+                        "lens_description": description,
+                    })
+                list_index += 1
+            if perspectives:
+                break
+    # Also accept an explicitly introduced, inline enumerated list such as
+    # "run exactly two perspectives: (1) Operations, focused on ownership; (2) QA,
+    # focused on test evidence." This is a common composer form and must not fall
+    # through to model-selected default lenses merely because the list shares a line.
+    if not perspectives:
+        inline_intro = re.search(
+            r"\b(?:perspectives?|lenses|angles)\b[^:\n]*:\s*",
+            user_input or "",
+            re.IGNORECASE,
+        )
+        if inline_intro:
+            tail = (user_input or "")[inline_intro.end():]
+            tail = re.split(r"\b(?:question|prompt|task)\s*:", tail, maxsplit=1, flags=re.IGNORECASE)[0]
+            item_pattern = re.compile(
+                r"\(\s*(\d+|[A-Z])\s*\)\s*(.*?)(?=;\s*\(\s*(?:\d+|[A-Z])\s*\)|$)",
+                re.IGNORECASE | re.DOTALL,
+            )
+            for index, match in enumerate(item_pattern.finditer(tail), start=1):
+                item = re.sub(r"\s+", " ", match.group(2)).strip().rstrip(".;")
+                if not item:
+                    continue
+                if "," in item:
+                    label, description = item.split(",", 1)
+                    label, description = label.strip(), description.strip()
+                else:
+                    label, description = item, item
+                perspectives.append({
+                    "role": "researcher",
+                    "perspective_label": label or f"Perspective {index}",
+                    "task": user_input,
+                    "lens_description": description or label,
+                })
+    return perspectives
+
+
 def decide_deliverable(user_input: str, *, scope: str = UNKNOWN, has_repo: bool = False,
                        research_mode: bool = False, plan_mode: bool = False,
-                       debate_mode: bool = False, run_mode: str = "") -> tuple[str, str]:
+                       debate_mode: bool = False, run_mode: str = "",
+                       gauntlet_contract: bool = False) -> tuple[str, str]:
     """What this run promises to produce: an answer, or a software artifact.
 
     Returns `(deliverable, reason)`. The reason names **where the decision came from** —
@@ -201,6 +290,8 @@ def decide_deliverable(user_input: str, *, scope: str = UNKNOWN, has_repo: bool 
     and wrong for a forecast, and a rule repeated at five call sites is a rule that gets
     forgotten at the sixth.
     """
+    if run_mode == GAUNTLET and plan_mode and not gauntlet_contract:
+        return ANSWER, "declared Gauntlet plan-only continuation: answer without creating an artifact"
     if run_mode in _MODE_DELIVERABLE:
         value, why = _MODE_DELIVERABLE[run_mode]
         return value, f"declared mode {run_mode!r}: {why}"
@@ -219,4 +310,23 @@ def decide_deliverable(user_input: str, *, scope: str = UNKNOWN, has_repo: bool 
     if has_repo and scope == CODEBASE:
         return ARTIFACT, "inferred: a repository is attached and the ask is scoped to it"
     return ANSWER, "inferred: no declared mode and no build signal in the prompt"
+
+
+def should_prompt_project_routing(*, scope: str, deliverable: str, dev_mode: bool,
+                                  research_mode: bool, skip_project_gate: bool,
+                                  plan_mode: bool, debate_mode: bool,
+                                  selected_host_project: bool) -> bool:
+    """Ask where to work only when no project folder is already selected."""
+    should_gate = (
+        scope == CODEBASE
+        or (scope == UNKNOWN and not dev_mode and not research_mode)
+    )
+    return (
+        should_gate
+        and deliverable != ANSWER
+        and not skip_project_gate
+        and not plan_mode
+        and not debate_mode
+        and not selected_host_project
+    )
 

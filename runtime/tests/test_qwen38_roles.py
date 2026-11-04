@@ -1,6 +1,7 @@
 """Focused tests for the Qwen 3.8 role snapshot contract."""
 
 from types import SimpleNamespace
+import importlib
 
 import pytest
 
@@ -50,7 +51,7 @@ def test_role_snapshot_checkpoint_survives_team_builder_change(monkeypatch, tmp_
     monkeypatch.setattr(
         session_module, "snapshot_role_models",
         lambda uid, context_profile=None, selected_model=None, team_builder_roles=False,
-               role_models=None: next(calls),
+               role_models=None, role_routes=None: next(calls),
     )
 
     session1 = CoordinatorSession(
@@ -85,7 +86,7 @@ def test_same_coordination_id_cannot_restore_another_owner_checkpoint(monkeypatc
     monkeypatch.setattr(
         session_module, "snapshot_role_models",
         lambda uid, context_profile=None, selected_model=None, team_builder_roles=False,
-               role_models=None: next(snapshots),
+               role_models=None, role_routes=None: next(snapshots),
     )
 
     first = CoordinatorSession("session-a", "owner-a", coordination_id="shared-id", context_profile="long")
@@ -201,13 +202,133 @@ def test_desktop_source_survives_the_checkpoint_round_trip():
     assert restored.selected_model == "qwen3.8:27b"
 
 
+def test_desktop_role_routes_bind_model_and_engine_lane_and_survive_restore():
+    snapshot = resolver.snapshot_role_models(
+        "owner-a", selected_model="qwen3:8b",
+        role_models={"researcher": "qwen3:8b"},
+        role_routes={
+            "researcher": {
+                "engine_id": "ollama-gpu-1", "engine_kind": "ollama",
+                "base_url": "http://127.0.0.1:11435/",
+                "runtime_base_url": "http://ollama-gpu-1:11434/", "model": "qwen3:14b",
+                "gpu_uuid": "GPU-0236956d-3c81-9ccd-d1f5-c12e0745366e",
+            },
+        },
+    )
+    binding = snapshot.for_role("researcher")
+    assert binding.requested_model == "qwen3:14b"
+    assert binding.engine_id == "ollama-gpu-1"
+    assert binding.base_url == "http://ollama-gpu-1:11434"
+    assert binding.gpu_uuid == "GPU-0236956d-3c81-9ccd-d1f5-c12e0745366e"
+    assert snapshot.for_role("coder").requested_model == "qwen3:8b"
+
+    restored = resolver.RoleModelSnapshot.from_dict(snapshot.to_dict())
+    assert restored.for_role("researcher").to_dict() == binding.to_dict()
+
+
+def test_session_uses_explicit_lane_without_consulting_round_robin(monkeypatch, tmp_path):
+    monkeypatch.setattr(session_module, "SCRATCHPAD_ROOT", tmp_path)
+    snapshot = resolver.snapshot_role_models(
+        "owner-a", selected_model="qwen3:8b",
+        role_routes={"researcher": {
+            "engine_id": "ollama-gpu-1", "engine_kind": "ollama",
+            "base_url": "http://127.0.0.1:11435",
+            "runtime_base_url": "http://ollama-gpu-1:11434", "model": "qwen3:14b",
+            "gpu_uuid": "GPU-0236956d-3c81-9ccd-d1f5-c12e0745366e",
+        }},
+    )
+    monkeypatch.setattr(session_module, "snapshot_role_models", lambda *args, **kwargs: snapshot)
+    session = CoordinatorSession("session-a", "owner-a", coordination_id="route-host")
+    gpu_queue = importlib.import_module("utils.gpu_queue")
+    monkeypatch.setattr(
+        gpu_queue, "get_swarm_worker_host",
+        lambda model: pytest.fail(f"assigned role unexpectedly consulted round-robin for {model}"),
+    )
+    assert session.host_for_role("researcher") == "http://ollama-gpu-1:11434"
+    assert session.model_metadata_for_role("researcher")["gpu_uuid"] == "GPU-0236956d-3c81-9ccd-d1f5-c12e0745366e"
+
+
+def test_default_loopback_route_resolves_to_runtime_ollama_host(monkeypatch):
+    gpu_queue = importlib.import_module("utils.gpu_queue")
+    monkeypatch.setattr(gpu_queue, "OLLAMA_HOST", "http://ollama:11434")
+    snapshot = resolver.snapshot_role_models(
+        "owner-a", selected_model="qwen3:8b",
+        role_routes={"researcher": {
+            "engine_id": "ollama", "engine_kind": "ollama",
+            "base_url": "http://[::1]:11434", "model": "qwen3:14b",
+        }},
+    )
+    assert snapshot.for_role("researcher").base_url == "http://ollama:11434"
+
+
+def test_nondefault_loopback_requires_runtime_reachable_endpoint():
+    with pytest.raises(ValueError, match="runtime_base_url is required"):
+        resolver.snapshot_role_models(
+            "owner-a", selected_model="qwen3:8b",
+            role_routes={"researcher": {
+                "engine_id": "ollama-gpu-1", "engine_kind": "ollama",
+                "base_url": "http://127.0.0.1:11435", "model": "qwen3:14b",
+            }},
+        )
+
+
+def test_gpu_pinned_route_requires_valid_uuid_and_runtime_endpoint():
+    route = {
+        "engine_id": "ollama-gpu-1", "engine_kind": "ollama",
+        "base_url": "http://127.0.0.1:11435", "model": "qwen3:14b",
+        "gpu_uuid": "GPU-0236956d-3c81-9ccd-d1f5-c12e0745366e",
+    }
+    with pytest.raises(ValueError, match="runtime_base_url is required"):
+        resolver.snapshot_role_models("owner-a", role_routes={"researcher": route})
+    with pytest.raises(ValueError, match="stable NVIDIA GPU UUID"):
+        resolver.snapshot_role_models("owner-a", role_routes={"researcher": {
+            **route, "gpu_uuid": "index-0", "runtime_base_url": "http://host.docker.internal:11435",
+        }})
+    with pytest.raises(ValueError, match="gpu_uuid is empty"):
+        resolver.snapshot_role_models("owner-a", role_routes={"researcher": {
+            **route, "gpu_uuid": "", "runtime_base_url": "http://host.docker.internal:11435",
+        }})
+
+
+def test_explicitly_blank_runtime_endpoint_is_rejected_instead_of_defaulting():
+    with pytest.raises(ValueError, match="runtime_base_url is empty"):
+        resolver.snapshot_role_models(
+            "owner-a", selected_model="qwen3:8b",
+            role_routes={"researcher": {
+                "engine_id": "ollama-gpu-1", "engine_kind": "ollama",
+                "base_url": "http://127.0.0.1:11435", "runtime_base_url": "", "model": "qwen3:14b",
+            }},
+        )
+
+
+def test_role_route_rejects_unsupported_or_malformed_lane_instead_of_falling_back():
+    with pytest.raises(ValueError, match="unsupported engine kind"):
+        resolver.snapshot_role_models(
+            "owner-a", selected_model="qwen3:8b",
+            role_routes={"coder": {
+                "engine_id": "llama", "engine_kind": "llama.cpp",
+                "base_url": "http://127.0.0.1:8080", "model": "coder",
+            }},
+        )
+
+    with pytest.raises(ValueError, match=r"plain HTTP\(S\)"):
+        resolver.snapshot_role_models(
+            "owner-a", selected_model="qwen3:8b",
+            role_routes={"coder": {
+                "engine_id": "bad", "engine_kind": "ollama",
+                "base_url": "http://user:pass@127.0.0.1:11434/api", "model": "qwen3:14b",
+            }},
+        )
+
+
 def test_session_forwards_the_desktop_map_into_the_snapshot(monkeypatch, tmp_path):
     monkeypatch.setattr(session_module, "SCRATCHPAD_ROOT", tmp_path)
     captured = {}
 
     def fake_snapshot(uid, context_profile=None, selected_model=None,
-                      team_builder_roles=False, role_models=None):
+                      team_builder_roles=False, role_models=None, role_routes=None):
         captured["role_models"] = role_models
+        captured["role_routes"] = role_routes
         return resolver.RoleModelSnapshot(
             "owner-a",
             {"coder": resolver.RoleModelBinding("qwen3-coder:30b", "qwen3-coder:30b")},
@@ -218,6 +339,8 @@ def test_session_forwards_the_desktop_map_into_the_snapshot(monkeypatch, tmp_pat
     CoordinatorSession(
         "session-a", "owner-a", coordination_id="coord-map",
         role_models={"coder": "qwen3-coder:30b"},
+        role_routes={"researcher": {"engine_id": "gpu1", "engine_kind": "ollama", "base_url": "http://127.0.0.1:11435", "runtime_base_url": "http://gpu1:11434", "model": "qwen3:14b"}},
     )
 
     assert captured["role_models"] == {"coder": "qwen3-coder:30b"}
+    assert captured["role_routes"]["researcher"]["engine_id"] == "gpu1"

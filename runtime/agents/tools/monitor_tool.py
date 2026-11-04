@@ -24,7 +24,6 @@ def _control_plane_services() -> list:
     if HOPPER_IP:
         out += [
             {"name": "PostgreSQL", "check": lambda: _tcp_check(HOPPER_IP, 5432)},
-            {"name": "SPIRE Server", "check": lambda: _tcp_check(HOPPER_IP, 8081)},
             {"name": "MinIO API", "check": lambda: _http_check(f"http://{HOPPER_IP}:9190/minio/health/live")},
         ]
     return out
@@ -54,7 +53,6 @@ def _http_check(url: str, timeout: float = 3.0) -> bool:
 
 def check_control_plane() -> str:
     """
-    Check control-plane service health (Langfuse, PostgreSQL, SPIRE, MinIO).
 
     Returns:
         JSON string with service health status.

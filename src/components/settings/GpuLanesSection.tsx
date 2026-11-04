@@ -1,0 +1,228 @@
+import { useCallback, useEffect, useState } from "react";
+import { ROUTING_ROWS, type RoutingConfig } from "../../../electron/routing-config";
+import { desktop, type EngineDescriptor, type EngineModel, type GpuLane } from "../../lib/desktop";
+
+type LaneResult = { ok: boolean; error?: string; lane?: GpuLane & { runtimeBaseUrl: string } };
+
+export function GpuLanesSection() {
+  const bridge = desktop();
+  const [lanes, setLanes] = useState<GpuLane[]>([]);
+  const [routing, setRouting] = useState<RoutingConfig | null>(null);
+  const [engines, setEngines] = useState<EngineDescriptor[]>([]);
+  const [models, setModels] = useState<Record<string, EngineModel[]>>({});
+  const [runtimeHost, setRuntimeHost] = useState("http://127.0.0.1");
+  const [modelToPull, setModelToPull] = useState("qwen3:14b");
+  const [busy, setBusy] = useState<string | null>(null);
+  const [notice, setNotice] = useState("");
+
+  const refresh = useCallback(async () => {
+    if (!bridge) return;
+    const [laneRows, routeState, engineRows] = await Promise.all([
+      bridge.gpuLanes.list(), bridge.routing.get(), bridge.engines.list(),
+    ]);
+    setLanes(laneRows);
+    setRouting(routeState.routing);
+    setEngines(engineRows);
+    const catalogues = await Promise.all(engineRows.map(async (engine) => {
+      try { return [engine.id, await bridge.engines.models(engine.id)] as const; }
+      catch { return [engine.id, []] as const; }
+    }));
+    setModels(Object.fromEntries(catalogues));
+  }, [bridge]);
+
+  useEffect(() => { void refresh().catch((error) => setNotice(error instanceof Error ? error.message : "Could not read GPU lanes")); }, [refresh]);
+
+  const startLane = async (uuid: string) => {
+    if (!bridge) return;
+    setBusy(uuid); setNotice("");
+    try {
+      const result = await bridge.gpuLanes.start(uuid, runtimeHost) as LaneResult;
+      if (!result.ok) throw new Error(result.error ?? "Could not start lane");
+      await refresh();
+      setNotice(`${result.lane?.gpuName ?? "GPU lane"} is running and registered as ${result.lane?.engineId}.`);
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "Could not start GPU lane");
+    } finally { setBusy(null); }
+  };
+
+  const stopLane = async (uuid: string) => {
+    if (!bridge) return;
+    setBusy(uuid); setNotice("");
+    try {
+      const result = await bridge.gpuLanes.stop(uuid);
+      if (!result.ok) throw new Error(result.error ?? "Could not stop lane");
+      await refresh();
+      setNotice("GPU lane stopped. Its model cache and routing entry were kept.");
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "Could not stop GPU lane");
+    } finally { setBusy(null); }
+  };
+
+  const updateRole = async (key: string, engineId: string, model: string) => {
+    if (!bridge || !routing || !engineId || !model) return;
+    setBusy(key); setNotice("");
+    const next: RoutingConfig = {
+      ...routing,
+      routing: { ...routing.routing, [key]: { engine: engineId, model } },
+    };
+    try {
+      const result = await bridge.routing.set(next);
+      if (!result.ok) throw new Error(result.issues.map((issue) => issue.message).join("; ") || "Could not save role assignment");
+      setRouting(result.routing);
+      setNotice(`${key} now uses ${model} on ${engineId}.`);
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "Could not save role assignment");
+    } finally { setBusy(null); }
+  };
+
+  const clearRole = async (key: string) => {
+    if (!bridge || !routing) return;
+    setBusy(key); setNotice("");
+    const nextRouting = { ...routing.routing };
+    delete nextRouting[key];
+    try {
+      const result = await bridge.routing.set({ ...routing, routing: nextRouting });
+      if (!result.ok) throw new Error(result.issues.map((issue) => issue.message).join("; ") || "Could not clear role assignment");
+      setRouting(result.routing);
+      setNotice(`${key} is unassigned and will use the runtime default.`);
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "Could not clear role assignment");
+    } finally { setBusy(null); }
+  };
+
+  const enableMultiModel = async () => {
+    if (!bridge || !routing) return;
+    setBusy("run-style"); setNotice("");
+    try {
+      const result = await bridge.routing.set({ ...routing, runStyle: "multi" });
+      if (!result.ok) throw new Error(result.issues.map((issue) => issue.message).join("; ") || "Could not enable multi-model routing");
+      setRouting(result.routing);
+      setNotice("Multi-model routing is enabled. Role assignments can now select separate lanes.");
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "Could not enable multi-model routing");
+    } finally { setBusy(null); }
+  };
+
+  const pullModel = async (engineId: string) => {
+    if (!bridge || !modelToPull.trim()) return;
+    const jobId = `gpu-lane-pull-${engineId}-${Date.now()}`;
+    setBusy(jobId); setNotice("");
+    try {
+      const result = await bridge.engines.pull({ id: engineId, model: modelToPull.trim(), jobId });
+      if (!result.ok) throw new Error(result.error ?? "Model pull failed");
+      await refresh();
+      setNotice(`${modelToPull.trim()} is available on ${engineId}. Each GPU lane keeps its own model copy.`);
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "Model pull failed");
+    } finally { setBusy(null); }
+  };
+
+  if (!bridge?.gpuLanes) return null;
+  const ollama = engines.filter((engine) => engine.kind === "ollama");
+  const assignableRows = ROUTING_ROWS.filter((row) => row.role && row.perRoleBindable);
+
+  return (
+    <section id="settings-gpu-lanes" className="border border-border/60 rounded-xl overflow-hidden">
+      <div className="px-4 py-2.5 bg-surface2/60 border-b border-border/40">
+        <h3 className="text-xs font-semibold uppercase tracking-wider text-muted">GPU lanes</h3>
+      </div>
+      <div className="p-4 space-y-4">
+        <p className="text-xs text-muted">
+          A managed lane runs a separate Ollama container constrained to one stable NVIDIA UUID. Starting it creates a container and model volume and may pull the Ollama image if Docker does not have it; your existing Ollama service is left alone. Pull each model needed by a lane into that lane.
+        </p>
+        <label className="block text-[11px] text-muted">Host address the harness can use to reach this machine
+          <input aria-label="GPU lane runtime host" value={runtimeHost} onChange={(event) => setRuntimeHost(event.target.value)}
+            className="mt-1 w-full px-2 py-1.5 rounded-lg bg-canvas border border-border/60 text-xs text-text font-mono" />
+        </label>
+        <p className="text-[11px] text-muted">The lane’s allocated port is added automatically. A harness in Docker may need `http://host.docker.internal`; use it only when that runtime can reach the published host port.</p>
+        <p className="text-[11px] text-muted">The lane container is pinned to one UUID, but other applications and containers can still use that same GPU. Check existing GPU workloads before assigning a model.</p>
+
+        {lanes.length === 0 && <p className="text-xs text-muted">No NVIDIA GPU with a stable UUID was found, or NVIDIA tooling is unavailable.</p>}
+        <div className="space-y-2">
+          {lanes.map((lane) => (
+            <div key={lane.gpuUuid} className="rounded-lg border border-border/50 bg-canvas/40 p-3 space-y-2">
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="text-sm font-medium text-text">{lane.gpuName}</div>
+                  <div className="text-[10px] text-muted font-mono break-all">{lane.gpuUuid}</div>
+                  <div className="text-[11px] text-muted">
+                    {lane.memoryUsedGb === undefined ? "VRAM use unknown" : `${lane.memoryUsedGb.toFixed(1)} / ${lane.vramGb.toFixed(1)} GB VRAM`}
+                    {lane.utilizationPercent === undefined ? " · utilization unknown" : ` · ${lane.utilizationPercent}% GPU`}
+                  </div>
+                  <div className="text-[11px] text-muted">{lane.state}{lane.enforcedGpuUuid ? ` · pinned to ${lane.enforcedGpuUuid}` : ""}</div>
+                  {lane.error && <div role="alert" className="text-[11px] text-red-400">{lane.error}</div>}
+                </div>
+                {lane.state === "running" ? (
+                  <button type="button" disabled={busy !== null} onClick={() => void stopLane(lane.gpuUuid)}
+                    className="px-2.5 py-1 rounded-md border border-border/60 text-xs text-text disabled:opacity-50">
+                    {busy === lane.gpuUuid ? "Stopping…" : "Stop lane"}
+                  </button>
+                ) : (
+                  <button type="button" disabled={busy !== null || lane.state === "unavailable" || !runtimeHost.trim()}
+                    onClick={() => void startLane(lane.gpuUuid)}
+                    className="px-2.5 py-1 rounded-md bg-accent text-xs text-black disabled:opacity-50">
+                    {busy === lane.gpuUuid ? "Starting…" : "Start pinned lane"}
+                  </button>
+                )}
+              </div>
+              {lane.state === "running" && (
+                <div className="flex items-center gap-2">
+                  <input aria-label={`Model to pull for ${lane.gpuName}`} value={modelToPull} onChange={(event) => setModelToPull(event.target.value)}
+                    placeholder="qwen3:14b" className="min-w-0 flex-1 px-2 py-1 rounded-md bg-canvas border border-border/60 text-xs font-mono text-text" />
+                  <button type="button" disabled={busy !== null || !modelToPull.trim()} onClick={() => void pullModel(lane.engineId)}
+                    className="px-2.5 py-1 rounded-md border border-border/60 text-xs text-text disabled:opacity-50">Pull model</button>
+                  <span className="text-[10px] text-muted">{(models[lane.engineId] ?? []).map((model) => model.model).join(", ") || "no models"}</span>
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+
+        <div className="border-t border-border/50 pt-3 space-y-2">
+          <div className="text-sm font-medium text-text">Role assignments</div>
+          {routing?.runStyle === "single" ? (
+            <div className="space-y-2">
+              <p className="text-xs text-muted">This profile is in one-pinned-model mode, so per-role lanes are intentionally ignored. Change run style to Multi-model before assigning roles.</p>
+              <button type="button" disabled={busy !== null} onClick={() => void enableMultiModel()} className="px-2.5 py-1 rounded-md border border-border/60 text-xs text-text disabled:opacity-50">Enable multi-model role routing</button>
+            </div>
+          ) : assignableRows.map((row) => {
+            const assigned = routing?.routing[row.key];
+            const currentEngine = assigned?.engine ?? "";
+            const candidates = models[currentEngine] ?? [];
+            return (
+              <div key={row.key} className="grid grid-cols-[minmax(100px,1fr)_minmax(120px,1.2fr)_minmax(130px,1.4fr)_auto] items-center gap-2">
+                <span className="text-xs text-text">{row.label}</span>
+                <select aria-label={`${row.label} engine`} value={currentEngine} disabled={busy !== null}
+                  onChange={(event) => {
+                    const nextEngine = event.target.value;
+                    const firstModel = (models[nextEngine] ?? [])[0]?.model;
+                    if (nextEngine && firstModel) void updateRole(row.key, nextEngine, firstModel);
+                  }}
+                  className="min-w-0 px-2 py-1 rounded-md bg-canvas border border-border/60 text-xs text-text">
+                  <option value="">Unassigned</option>
+                  {ollama.map((engine) => <option key={engine.id} value={engine.id}>
+                    {engine.managedGpuLane && engine.gpuUuid
+                      ? `${engine.label ?? engine.id} — ${engine.gpuUuid}`
+                      : engine.label ?? engine.id}
+                  </option>)}
+                </select>
+                <select aria-label={`${row.label} model`} value={assigned?.model ?? ""} disabled={busy !== null || !currentEngine}
+                  onChange={(event) => void updateRole(row.key, currentEngine, event.target.value)}
+                  className="min-w-0 px-2 py-1 rounded-md bg-canvas border border-border/60 text-xs font-mono text-text">
+                  <option value="">Choose model</option>
+                  {assigned?.model && !candidates.some((model) => model.model === assigned.model) && <option value={assigned.model}>{assigned.model} (not listed)</option>}
+                  {candidates.map((model) => <option key={model.model} value={model.model}>{model.model}</option>)}
+                </select>
+                {assigned && <button type="button" disabled={busy !== null} onClick={() => void clearRole(row.key)} className="text-[10px] text-muted hover:text-text disabled:opacity-50">Clear</button>}
+              </div>
+            );
+          })}
+          {routing?.runStyle === "multi" && <p className="text-[11px] text-muted">Explicit assignments travel as role→engine→model, and managed GPU lanes include the selected UUID. Unassigned roles keep runtime defaults.</p>}
+        </div>
+
+        {notice && <p role="status" className="text-xs text-accent">{notice}</p>}
+        <button type="button" onClick={() => void refresh()} disabled={busy !== null} className="text-[11px] text-muted hover:text-text disabled:opacity-50">Refresh GPU lane status</button>
+      </div>
+    </section>
+  );
+}

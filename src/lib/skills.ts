@@ -9,11 +9,9 @@ export function skillScanRoots(cwd: string, home: string): SkillScanRoot[] {
   return [
     { path: `${cwd}/.agents/skills`, scope: "project" },
     { path: `${cwd}/.claude/skills`, scope: "project" },
-    { path: `${cwd}/.claude`, scope: "project" },
     { path: `${cwd}/.codex/skills`, scope: "project" },
     { path: `${home}/.agents/skills`, scope: "user" },
     { path: `${home}/.claude/skills`, scope: "user" },
-    { path: `${home}/.claude`, scope: "user" },
     { path: `${home}/.codex/skills`, scope: "user" },
   ];
 }

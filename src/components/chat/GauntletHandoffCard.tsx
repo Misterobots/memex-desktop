@@ -2,6 +2,17 @@ import { useCallback, useEffect, useState } from "react";
 import { desktop, type GauntletHandoff } from "../../lib/desktop";
 import { getAgentRuntime } from "../../lib/runtime-urls";
 
+export function coordinatorNextAction(remoteStatus: string, error: string | undefined, fallback: string): string {
+  if (remoteStatus === "running" || remoteStatus === "queued") {
+    return "Coordinator is active. Status refreshes automatically while it works.";
+  }
+  if (remoteStatus !== "needs_input") return fallback;
+  if (/runtime restarted/i.test(error || "")) {
+    return "The runtime restarted. Resume from this preserved Gauntlet checkpoint; its goal, bar, effort policy, and prior critic evidence stay intact.";
+  }
+  return error?.trim() || "Coordinator is waiting for input. Review the preserved run and add the needed context before resuming.";
+}
+
 function resumeText(packet: GauntletHandoff): string {
   return [
     `Resume Gauntlet checkpoint ${packet.id}.`,
@@ -54,19 +65,14 @@ export function GauntletHandoffCard({ handoffId }: { handoffId: string }) {
       const remotePhase = task.run?.phase || packet.phase;
       const phase = ["scope", "build", "critic", "compare", "repair", "verify", "final_review"].includes(remotePhase)
         ? remotePhase as GauntletHandoff["phase"] : packet.phase;
-      setCoordinatorNote(`Coordinator is ${remoteStatus} in ${phase}; ${events.events?.length ?? 0} retained activity events.`);
+      const runtimeError = task.run?.error?.trim() || "";
+      setCoordinatorNote(`Coordinator is ${remoteStatus} in ${phase}; ${events.events?.length ?? 0} retained activity events.${remoteStatus === "needs_input" && runtimeError ? ` Reason: ${runtimeError}` : ""}`);
       const status = remoteStatus === "completed" ? "completed"
         : remoteStatus === "cancelled" ? "cancelled"
         : remoteStatus === "failed" || remoteStatus === "denied" ? "blocked"
         : remoteStatus === "needs_input" ? "needs_input"
         : packet.status;
-      const nextAction = remoteStatus === "running" || remoteStatus === "queued"
-        ? "Coordinator is active. Status refreshes automatically while it works."
-        : remoteStatus === "needs_input" && /runtime restarted/i.test(task.run?.error || "")
-          ? "The runtime restarted. Resume from this preserved Gauntlet checkpoint; its goal, bar, effort policy, and prior critic evidence stay intact."
-        : remoteStatus === "needs_input"
-          ? "Coordinator needs a project decision before it can create a builder handoff."
-          : packet.nextAction;
+      const nextAction = coordinatorNextAction(remoteStatus, task.run?.error, packet.nextAction);
       if (status !== packet.status || phase !== packet.phase || nextAction !== packet.nextAction) {
         const updated = await bridge.gauntlet?.patch(packet.id, { status, phase, nextAction });
         if (updated) setPacket(updated);
@@ -108,6 +114,7 @@ export function GauntletHandoffCard({ handoffId }: { handoffId: string }) {
     </button>
     {(packet.status === "blocked" || packet.status === "cancelled" || packet.status === "needs_input") && <button onClick={resume} className="text-accent hover:underline">Resume preserved Gauntlet</button>}
     {packet.status === "cancelled" && <button onClick={() => window.dispatchEvent(new CustomEvent("chat:prefill", { detail: "Start fresh: " }))} className="hover:text-text">Start fresh</button>}
-    {coordinatorNote && <span className="basis-full text-[11px] text-muted" role="status">{coordinatorNote}</span>}
+    {packet.status === "needs_input" && packet.nextAction && <span className="basis-full text-[11px] text-muted" role="status">{packet.nextAction}</span>}
+    {coordinatorNote && <span className="basis-full text-[11px] text-muted">{coordinatorNote}</span>}
   </section>;
 }

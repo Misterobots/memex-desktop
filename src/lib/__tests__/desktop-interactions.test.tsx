@@ -13,8 +13,8 @@ import { useStore } from "../store";
 import { streamChat, type StreamOptions } from "../sse-stream";
 import { createTrigger, listTriggers, resumeTrigger } from "../trigger-api";
 
-vi.mock("../sse-stream", () => ({ streamChat: vi.fn(), runRoleModels: async () => ({}) }));
-vi.mock("../conv-sync", () => ({ pushSession: vi.fn(), deleteRemoteSession: vi.fn() }));
+vi.mock("../sse-stream", () => ({ streamChat: vi.fn(), runRoleModels: async () => ({}), runRoleRoutes: async () => ({}) }));
+vi.mock("../conv-sync", () => ({ pushSession: vi.fn(), deleteRemoteSession: vi.fn(), archiveRemoteSession: vi.fn().mockResolvedValue(undefined) }));
 vi.mock("../../components/layout/ModelPickerPopover", () => ({ ModelPickerPopover: () => null }));
 vi.mock("../../components/layout/ContextMeter", () => ({ ContextMeter: () => null }));
 vi.mock("../trigger-api", () => ({ listTriggers: vi.fn(), createTrigger: vi.fn(), pauseTrigger: vi.fn(), resumeTrigger: vi.fn(), deleteTrigger: vi.fn() }));
@@ -37,7 +37,7 @@ describe("desktop parity interaction contracts (mocked runtime)", () => {
     render(<InputBar lockMode="swarm" experience="code" workspaceKey="C:/alpha" />);
     expect(screen.getByText("Collective")).toBeTruthy();
     await user.selectOptions(screen.getByRole("combobox", { name: "Output detail" }), "high");
-    await user.selectOptions(screen.getByRole("combobox", { name: "Reasoning summary" }), "detailed");
+    await user.selectOptions(screen.getByRole("combobox", { name: "Work history detail" }), "detailed");
     await user.selectOptions(screen.getByRole("combobox", { name: "Reasoning effort" }), "high");
     await user.type(screen.getByRole("textbox"), "Build a local example{enter}");
     const request = vi.mocked(streamChat).mock.calls[0][0];
@@ -175,6 +175,25 @@ describe("desktop parity interaction contracts (mocked runtime)", () => {
     expect(screen.getByRole("textbox")).toHaveProperty("value", "");
     view.rerender(<InputBar experience="code" workspaceKey="C:/alpha" />);
     await waitFor(() => expect(screen.getByRole("textbox")).toHaveProperty("value", "alpha draft"));
+  });
+
+  it("restores the Gauntlet request and quality bar with its project scope", async () => {
+    const user = userEvent.setup();
+    const view = render(<InputBar experience="code" workspaceKey="C:/alpha" modeOptions={CODE_MODES} defaultMode="code" />);
+    await user.click(screen.getByTitle("Select mode"));
+    await user.click(screen.getByText("Pioneer builders and critics iterate against a quality bar"));
+    await user.type(screen.getByPlaceholderText("Message Memex…"), "Build the acceptance panel");
+    await user.type(screen.getByRole("textbox", { name: "Gauntlet quality bar" }), "No overlap at 900 x 600");
+
+    view.rerender(<InputBar experience="code" workspaceKey="C:/beta" modeOptions={CODE_MODES} defaultMode="code" />);
+    expect(screen.getByPlaceholderText("Message Memex…")).toHaveProperty("value", "");
+    view.rerender(<InputBar experience="code" workspaceKey="C:/alpha" modeOptions={CODE_MODES} defaultMode="code" />);
+
+    await waitFor(() => {
+      expect(screen.getByPlaceholderText("Message Memex…")).toHaveProperty("value", "Build the acceptance panel");
+      expect(screen.getByRole("textbox", { name: "Gauntlet quality bar" })).toHaveProperty("value", "No overlap at 900 x 600");
+    });
+    expect(vi.mocked(streamChat)).not.toHaveBeenCalled();
   });
 
   it("sends only the remaining bounded text attachments and records safe message metadata", async () => {

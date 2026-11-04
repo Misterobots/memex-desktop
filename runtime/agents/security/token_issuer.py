@@ -3,7 +3,7 @@ JWT-ACE (Agent Card Embedded JWT) Token Issuer
 =============================================
 
 Issues JWT tokens to ephemeral agents with embedded capability claims.
-Tokens are cryptographically signed by SPIRE for non-forgeable verification.
+Tokens are signed with the application's configured JWT secret.
 
 Usage:
     issuer = TokenIssuer()
@@ -84,7 +84,7 @@ class EphemeralAgentCard:
     def from_dict(cls, data: Dict[str, Any]) -> "EphemeralAgentCard":
         """Reconstruct from JWT payload."""
         # Remove JWT reserved claims before creating object
-        jwt_claims = {k: v for k, v in data.items() if k not in ['exp', 'iat', 'sub', 'iss', 'aud']}
+        jwt_claims = {k: v for k, v in data.items() if k not in ['exp', 'iat', 'sub', 'iss', 'aud', 'token_type']}
         if 'issued_at' in jwt_claims and isinstance(jwt_claims['issued_at'], str):
             jwt_claims['issued_at'] = datetime.fromisoformat(jwt_claims['issued_at'])
         return cls(**jwt_claims)
@@ -189,7 +189,7 @@ def derive_child_card(
 
 class TokenIssuer:
     """
-    Issues JWT tokens signed by SPIRE for ephemeral agents.
+    Issues app-signed JWT tokens for ephemeral agents.
     
     Token Structure:
     {
@@ -209,33 +209,19 @@ class TokenIssuer:
     }
     """
     
-    def __init__(self, spire_enabled: bool = True, jwt_secret: Optional[str] = None):
+    def __init__(self, jwt_secret: Optional[str] = None):
         """
         Initialize token issuer.
         
         Args:
-            spire_enabled: Use SPIRE for signing (production). Default True.
-            jwt_secret: Fallback secret key (for non-SPIRE env). 
+            jwt_secret: Secret key used to sign app-managed tokens.
                        Defaults to env var EPHEMERAL_AGENT_JWT_SECRET.
         """
-        self.spire_enabled = spire_enabled
         self.jwt_secret = jwt_secret or os.getenv(
             "EPHEMERAL_AGENT_JWT_SECRET",
             "dev-insecure-secret-key-change-in-production"
         )
         
-        # Initialize SPIRE client if available
-        self.spire_client = None
-        if spire_enabled:
-            try:
-                from security.spiffe_auth import SpiffeAuth
-                self.spire_client = SpiffeAuth()
-                if self.spire_client.is_available:
-                    logger.info("[TokenIssuer] SPIRE signing enabled")
-                else:
-                    logger.warning("[TokenIssuer] SPIRE not available, falling back to JWT secret")
-            except ImportError as e:
-                logger.warning(f"[TokenIssuer] SPIRE client not available: {e}")
     
     def issue_token(self, card: EphemeralAgentCard) -> str:
         """
@@ -275,15 +261,11 @@ class TokenIssuer:
         )
         
         try:
-            # Sign with SPIRE if available, otherwise use JWT secret
-            if self.spire_client and self.spire_client.is_available:
-                return self._sign_with_spire(payload)
-            else:
-                return self._sign_with_secret(payload)
+            return self._sign_with_secret(payload)
         except Exception as e:
             logger.error(f"[TokenIssuer] Failed to issue token: {e}")
             raise ValueError(f"Token issuance failed: {e}")
-    
+
     def _sign_with_secret(self, payload: Dict[str, Any]) -> str:
         """Sign JWT with secret key (fallback for dev/testing)."""
         try:
@@ -298,34 +280,6 @@ class TokenIssuer:
             logger.error(f"[TokenIssuer] JWT encoding failed: {e}")
             raise
     
-    def _sign_with_spire(self, payload: Dict[str, Any]) -> str:
-        """Sign JWT with SPIRE identity (production)."""
-        try:
-            # Get JWT-SVID from SPIRE
-            jwt_svid = self.spire_client.get_jwt_token(
-                audience="home-ai-lab-agents"
-            )
-            
-            if not jwt_svid:
-                logger.warning("[TokenIssuer] SPIRE JWT unavailable, falling back to secret")
-                return self._sign_with_secret(payload)
-            
-            # SPIRE signs the JWT with workload's private key
-            # The returned jwt_svid is already a valid JWT
-            # We need to create our own JWT with SPIRE signing
-            
-            token = jwt.encode(
-                payload,
-                self.spire_client._client._identity.private_key,  # SPIRE workload private key
-                algorithm='RS256'  # SPIRE uses RSA
-            )
-            logger.debug("[TokenIssuer] Token signed with SPIRE key")
-            return token
-        except Exception as e:
-            logger.warning(f"[TokenIssuer] SPIRE signing failed: {e}, using fallback")
-            return self._sign_with_secret(payload)
-
-
 # ============================================================================
 # TOKEN VALIDATOR
 # ============================================================================
@@ -342,16 +296,14 @@ class TokenValidator:
     _CACHE_MAX = 128
     _CACHE_TTL_S = 60
     
-    def __init__(self, spire_enabled: bool = True, jwt_secret: Optional[str] = None):
+    def __init__(self, jwt_secret: Optional[str] = None):
         """
         Initialize token validator.
         
         Args:
-            spire_enabled: Verify SPIRE signatures. Default True.
-            jwt_secret: Fallback secret key for validation.
+            jwt_secret: Secret key used to validate app-managed tokens.
                        Defaults to env var EPHEMERAL_AGENT_JWT_SECRET.
         """
-        self.spire_enabled = spire_enabled
         self.jwt_secret = jwt_secret or os.getenv(
             "EPHEMERAL_AGENT_JWT_SECRET",
             "dev-insecure-secret-key-change-in-production"
@@ -360,16 +312,6 @@ class TokenValidator:
         # Validation cache: token_hash → (EphemeralAgentCard, cached_at)
         self._cache: Dict[str, tuple] = {}
         
-        # Initialize SPIRE client
-        self.spire_client = None
-        if spire_enabled:
-            try:
-                from security.spiffe_auth import SpiffeAuth
-                self.spire_client = SpiffeAuth()
-                if self.spire_client.is_available:
-                    logger.info("[TokenValidator] SPIRE verification enabled")
-            except ImportError as e:
-                logger.warning(f"[TokenValidator] SPIRE client not available: {e}")
     
     # ------------------------------------------------------------------
     # Cache helpers
@@ -441,41 +383,6 @@ class TokenValidator:
             logger.error(f"[TokenValidator] User token validation failed: {e}")
             raise ValueError(f"User token validation failed: {e}")
 
-    def validate_workload_token(self, token: str) -> EphemeralAgentCard:
-        """Validate a workload identity token and normalize it into an ephemeral card."""
-        logger.debug("[TokenValidator] Validating workload token...")
-
-        try:
-            claims = None
-            if self.spire_client and self.spire_client.is_available:
-                try:
-                    claims = self.spire_client.verify_jwt_token(token, "home-ai-lab-agents")
-                    if claims:
-                        logger.info("[TokenValidator] Workload token verified with SPIFFE client")
-                except Exception as e:
-                    logger.warning(f"[TokenValidator] SPIFFE workload verification failed: {e}, trying fallback")
-
-            if claims is None:
-                claims = self._verify_workload_fallback(token)
-
-            self._validate_workload_claims(claims)
-            card = self._build_workload_card(claims)
-            logger.info(
-                f"[TokenValidator] Valid workload token for {card.agent_name} "
-                f"(security_level: {card.security_level})"
-            )
-            return card
-
-        except jwt.ExpiredSignatureError:
-            logger.warning("[TokenValidator] Workload token has expired")
-            raise
-        except jwt.InvalidTokenError as e:
-            logger.error(f"[TokenValidator] Invalid workload token: {e}")
-            raise
-        except Exception as e:
-            logger.error(f"[TokenValidator] Workload token validation failed: {e}")
-            raise ValueError(f"Workload token validation failed: {e}")
-
     def _validate_user_claims(self, claims: Dict[str, Any]) -> None:
         """Enforce user-token-specific claim requirements."""
         if claims.get("iss") != "home-ai-lab-token-issuer":
@@ -487,47 +394,6 @@ class TokenValidator:
         if not claims.get("user_id") and not (claims.get("metadata") or {}).get("user_id"):
             logger.warning("[TokenValidator] User token missing explicit user_id claim; using fallback owner derivation")
 
-    def _validate_workload_claims(self, claims: Dict[str, Any]) -> None:
-        """Enforce workload-token-specific claim requirements."""
-        subject = str(claims.get("sub", ""))
-        spiffe_id = str(claims.get("spiffe_id", ""))
-        issuer = str(claims.get("iss", ""))
-
-        if not (subject.startswith("spiffe://") or spiffe_id.startswith("spiffe://")):
-            if "spiffe" not in issuer.lower() and "spire" not in issuer.lower():
-                raise jwt.InvalidTokenError("Workload token missing SPIFFE identity claims")
-
-    def _build_workload_card(self, claims: Dict[str, Any]) -> EphemeralAgentCard:
-        """Normalize workload claims into EphemeralAgentCard for middleware consumers."""
-        workload_id = str(claims.get("spiffe_id") or claims.get("sub") or "unknown-workload")
-        return EphemeralAgentCard(
-            template_id="spiffe_workload",
-            template_version="1.0",
-            agent_name=workload_id,
-            agent_instance_id=workload_id,
-            activated_capabilities=["internal_service"],
-            security_level="L4_SYSTEM",
-            user_id=None,
-            session_id=None,
-            metadata={"token_type": "workload", "claims": claims},
-            expiry_hours=1,
-        )
-
-    def _verify_workload_fallback(self, token: str) -> Dict[str, Any]:
-        """Fallback workload verification path for environments without active SPIFFE verification."""
-        try:
-            claims = jwt.decode(
-                token,
-                self.jwt_secret,
-                algorithms=['HS256', 'RS256'],
-                audience='home-ai-lab-agents'
-            )
-            logger.debug("[TokenValidator] Workload token verified via fallback JWT path")
-            return claims
-        except jwt.InvalidTokenError as e:
-            logger.error(f"[TokenValidator] Workload fallback verification failed: {e}")
-            raise
-    
     def _verify_with_secret(self, token: str) -> Dict[str, Any]:
         """Verify JWT with secret key."""
         try:
@@ -543,24 +409,6 @@ class TokenValidator:
             logger.error(f"[TokenValidator] JWT verification failed: {e}")
             raise
     
-    def _verify_with_spire(self, token: str) -> Dict[str, Any]:
-        """Verify JWT with SPIRE public key."""
-        try:
-            # In production, SPIRE public key would be fetched from SPIRE Server
-            # For now, use JWT library with SPIRE verification
-            claims = jwt.decode(
-                token,
-                self.spire_client._client._identity.public_key if self.spire_client._client else self.jwt_secret,
-                algorithms=['RS256', 'HS256'],
-                audience='home-ai-lab-agents'
-            )
-            logger.debug("[TokenValidator] JWT verified with SPIRE")
-            return claims
-        except jwt.InvalidTokenError as e:
-            logger.error(f"[TokenValidator] SPIRE verification failed: {e}")
-            raise
-
-
 # ============================================================================
 # SINGLETON INSTANCES
 # ============================================================================
@@ -568,10 +416,10 @@ class TokenValidator:
 @lru_cache(maxsize=1)
 def get_token_issuer() -> TokenIssuer:
     """Get singleton token issuer instance."""
-    return TokenIssuer(spire_enabled=True)
+    return TokenIssuer()
 
 
 @lru_cache(maxsize=1)
 def get_token_validator() -> TokenValidator:
     """Get singleton token validator instance."""
-    return TokenValidator(spire_enabled=True)
+    return TokenValidator()

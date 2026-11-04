@@ -52,7 +52,7 @@ describe("Studio", () => {
     render(<StudioView />);
     expect(screen.queryByRole("tab", { name: /3D/ })).toBeNull();
     expect(screen.queryByRole("tab", { name: "Print" })).toBeNull();
-    expect(screen.getByRole("tab", { name: "Open Design" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Open Design" })).toBeTruthy();
   });
 
   it("explains an Open Design that isn't running, lets the address change, and can retry", async () => {

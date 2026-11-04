@@ -8,7 +8,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "agents"))
 
 from conversation_compaction import compact_messages
 from dev_harness.base import ProviderResult
-from dev_harness.history import History, ToolCall
+from dev_harness.history import History, ToolCall, UserMessage
 from dev_harness.loop import DevHarness
 
 
@@ -37,6 +37,65 @@ class Approval:
 class Gate:
     def check(self, _name):
         return True, ""
+
+
+def test_repeated_evidence_forces_synthesis_before_iteration_cap():
+    class RepeatingRouter:
+        def __init__(self):
+            self.calls = 0
+
+        def complete(self, history, tools, _state):
+            self.calls += 1
+            if history.turns and isinstance(history.turns[-1], UserMessage) and "final response turn" in history.turns[-1].content.lower():
+                assert tools == []
+                return ProviderResult(text="Summary from collected evidence."), []
+            return ProviderResult(tool_calls=[ToolCall(
+                f"read-{self.calls}", "read_file", {"path": "same.txt"}
+            )]), []
+
+    router = RepeatingRouter()
+    async def execute(_call_id, _name, _args):
+        return "Same file evidence"
+
+    async def run():
+        return [chunk async for chunk in DevHarness(max_iterations=8).run(
+            History(), [], execute, router,
+        )]
+
+    chunks = asyncio.run(run())
+    assert router.calls == 4
+    assert any("no new evidence" in chunk.content for chunk in chunks if chunk.type == "synthesis_triggered")
+    assert any(chunk.content == "Summary from collected evidence." for chunk in chunks)
+
+
+def test_empty_model_turn_gets_one_answer_retry_then_error():
+    class EmptyThenAnswerRouter:
+        def __init__(self, always_empty=False):
+            self.calls = 0
+            self.always_empty = always_empty
+
+        def complete(self, *_args):
+            self.calls += 1
+            if self.always_empty or self.calls == 1:
+                return ProviderResult(), []
+            return ProviderResult(text="Answer from the guide."), []
+
+    async def execute(*_args):
+        raise AssertionError("No tool should execute")
+
+    async def run(router):
+        return [chunk async for chunk in DevHarness(max_iterations=4).run(History(), [], execute, router)]
+
+    router = EmptyThenAnswerRouter()
+    chunks = asyncio.run(run(router))
+    assert router.calls == 2
+    assert any(chunk.content == "Answer from the guide." for chunk in chunks)
+    assert not any(chunk.type == "error" for chunk in chunks)
+
+    empty_router = EmptyThenAnswerRouter(always_empty=True)
+    chunks = asyncio.run(run(empty_router))
+    assert empty_router.calls == 2
+    assert chunks[-1].type == "error"
 
 
 def test_approved_tool_checkpoint_resume_and_compaction_boundary():
@@ -87,3 +146,36 @@ def test_approved_tool_checkpoint_resume_and_compaction_boundary():
     assert restored.to_checkpoint() == history.to_checkpoint()
     assert compacted[0]["role"] == "system"
     assert compacted[-1]["content"] == "tail"
+
+
+def test_approval_is_registered_before_client_can_answer():
+    class ImmediateApproval:
+        def __init__(self):
+            self.registered = set()
+            self.decisions = {}
+
+        def needs(self, name):
+            return True
+
+        def prepare(self, call_id, name, arguments):
+            self.registered.add(call_id)
+
+        async def wait(self, call_id, name, arguments):
+            return self.decisions[call_id]
+
+    async def run():
+        approval = ImmediateApproval()
+        executed = []
+        async def execute(call_id, name, arguments):
+            assert approval.decisions[call_id] == "approved"
+            executed.append(call_id)
+            return "written"
+        async for chunk in DevHarness(max_iterations=3).run(
+            History(), [], execute, ScriptedRouter(), approval=approval,
+        ):
+            if chunk.type == "tool_approval_needed":
+                assert chunk.tool_call_id in approval.registered
+                assert not executed
+                approval.decisions[chunk.tool_call_id] = "approved"
+        assert executed == ["call-1"]
+    asyncio.run(run())

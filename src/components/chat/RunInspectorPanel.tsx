@@ -157,7 +157,7 @@ export function RunInspectorPanel({ runId, onClose }: Props) {
                 ["Profile", run.profile],
                 ["Started", fmt(run.startedAt)],
                 ["Duration", duration(run.startedAt, run.endedAt)],
-                ["Events",  String(run.eventCount)],
+                ["Events",  String(events.length)],
               ].map(([k, v]) => (
                 <div key={k} className="flex gap-1">
                   <span className="text-[11px] text-muted min-w-[52px]">{k}</span>

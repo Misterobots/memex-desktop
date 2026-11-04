@@ -60,6 +60,26 @@ describe("engine descriptors from the routing table", () => {
     ]);
   });
 
+  it("preserves the stable GPU identity needed to distinguish managed lane options", () => {
+    const gpuUuid = "GPU-b23f2137-ee9f-b8db-84fa-cdb6425d473e";
+    expect(engineDescriptors({
+      lane: {
+        kind: "ollama",
+        label: "RTX 5060 Ti · GPU lane",
+        baseUrl: "http://127.0.0.1:49154",
+        managedGpuLane: true,
+        gpuUuid,
+      },
+    })).toEqual([{
+      id: "lane",
+      kind: "ollama",
+      baseUrl: "http://127.0.0.1:49154",
+      label: "RTX 5060 Ti · GPU lane",
+      managedGpuLane: true,
+      gpuUuid,
+    }]);
+  });
+
   it("tolerates a hand-edited trailing slash and drops an entry with no usable address", () => {
     const descriptors = engineDescriptors({
       tidy:    { kind: "ollama", baseUrl: "http://192.168.2.101:11434/" },

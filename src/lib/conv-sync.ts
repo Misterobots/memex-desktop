@@ -61,7 +61,8 @@ function schedulePush(id: string, pending: PendingPush, delayMs: number): void {
   if (pending.timer) clearTimeout(pending.timer);
   pending.timer = setTimeout(() => {
     pending.timer = undefined;
-    const running = performPush(id, pending);
+    const previous = inFlightPushes.get(id);
+    const running = previous ? previous.catch(() => {}).then(() => performPush(id, pending)) : performPush(id, pending);
     inFlightPushes.set(id, running);
     void running.finally(() => {
       if (inFlightPushes.get(id) === running) inFlightPushes.delete(id);

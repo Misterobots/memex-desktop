@@ -9,9 +9,11 @@ interface Props {
   id: string;
   cwd?: string;
   className?: string;
+  initialCommand?: string;
+  stopOnUnmount?: boolean;
 }
 
-export function TerminalPane({ id, cwd, className = "" }: Props) {
+export function TerminalPane({ id, cwd, className = "", initialCommand, stopOnUnmount = false }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
   const termRef      = useRef<Terminal | null>(null);
   const fitRef       = useRef<FitAddon | null>(null);
@@ -29,6 +31,8 @@ export function TerminalPane({ id, cwd, className = "" }: Props) {
 
   useEffect(() => {
     if (!containerRef.current) return;
+    let active = true;
+    setProcessState("starting");
 
     const sessionMarker = `memex.terminal.session:${id}`;
     let previousSession: string | null = null;
@@ -68,30 +72,49 @@ export function TerminalPane({ id, cwd, className = "" }: Props) {
     term.loadAddon(linkAddon);
     term.open(containerRef.current);
 
-    if (previousSession === "active") {
-      term.write("\x1b[90m[previous terminal session ended when Memex Desktop closed; starting a new shell]\x1b[0m\r\n");
-    } else if (previousSession === "exited") {
-      term.write("\x1b[90m[previous terminal process exited; starting a new shell]\x1b[0m\r\n");
-    }
-
     termRef.current = term;
     fitRef.current  = fitAddon;
 
     // Slight delay to let the container settle before fitting
-    setTimeout(fit, 50);
+    const fitTimer = setTimeout(fit, 50);
 
     const bridge = desktop();
     if (bridge) {
-      bridge.pty.create(id, cwd).then(() => {
-        setProcessState("running");
-        const offData = bridge.pty.onData(id, (data: string) => term.write(data));
-        const offExit = bridge.pty.onExit(id, () => {
-          try { localStorage.setItem(sessionMarker, "exited"); } catch { /* storage unavailable */ }
-          setProcessState("exited");
-          term.write("\r\n\x1b[90m[process exited]\x1b[0m\r\n");
-        });
-        cleanupRef.current.push(offData, offExit);
+      let attached = false;
+      let exited = false;
+      let boundary = -1;
+      const pending: Array<{ data: string; sequence?: number }> = [];
+      const offData = bridge.pty.onData(id, (data, sequence) => {
+        if (!active) return;
+        if (!attached) pending.push({ data, sequence });
+        else if (sequence === undefined || sequence > boundary) term.write(data);
+      });
+      const offExit = bridge.pty.onExit(id, () => {
+        if (!active) return;
+        exited = true;
+        try { localStorage.setItem(sessionMarker, "exited"); } catch { /* storage unavailable */ }
+        setProcessState("exited");
+        term.write("\r\n\x1b[90m[process exited]\x1b[0m\r\n");
+      });
+      cleanupRef.current.push(offData, offExit);
+      bridge.pty.create(id, cwd).then((connection) => {
+        if (!active) { if (stopOnUnmount) void bridge.pty.kill(id); return; }
+        boundary = connection.sequence ?? -1;
+        if (connection.replay) term.write(connection.replay);
+        for (const event of pending) {
+          if (event.sequence === undefined || event.sequence > boundary) term.write(event.data);
+        }
+        pending.length = 0;
+        attached = true;
+        if (connection.reattached) {
+          term.write("\r\n\x1b[90m[reattached to running process]\x1b[0m\r\n");
+        } else if (previousSession) {
+          term.write("\x1b[90m[previous terminal is no longer running; started a new shell]\x1b[0m\r\n");
+        }
+        if (!exited) setProcessState("running");
+        if (initialCommand && !connection.reattached && !exited) void bridge.pty.write(id, `${initialCommand}\r`);
       }).catch(() => {
+        if (!active) return;
         setProcessState("unavailable");
         term.write("\r\n\x1b[31m[terminal could not start; check workspace permissions]\x1b[0m\r\n");
       });
@@ -109,13 +132,16 @@ export function TerminalPane({ id, cwd, className = "" }: Props) {
     cleanupRef.current.push(() => ro.disconnect());
 
     return () => {
+      active = false;
+      clearTimeout(fitTimer);
+      if (stopOnUnmount) void bridge?.pty.kill(id);
       cleanupRef.current.forEach((fn) => fn());
       cleanupRef.current = [];
       term.dispose();
       termRef.current = null;
       fitRef.current  = null;
     };
-  }, [id, cwd]);
+  }, [id, cwd, initialCommand, stopOnUnmount]);
 
   const stopProcess = () => {
     if (processState !== "running") return;

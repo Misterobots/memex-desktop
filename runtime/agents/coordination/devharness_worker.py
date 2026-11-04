@@ -125,18 +125,16 @@ _ROLE_SYSTEM: dict[str, str] = {
         "You are a verifier with fresh eyes reviewing the work product against the given criteria. "
         "Check for correctness, completeness, and consistency. "
         "Use read_file/glob/grep to examine the actual code and files. "
-        "Report issues clearly and give a PASS/FAIL verdict with reasoning."
+        "For each criterion report PASS, FAIL, or INCONCLUSIVE with concrete file and test evidence. "
+        "A proposed check is not an executed check. Missing evidence is INCONCLUSIVE. "
+        "Inspect the actual work independently of builder claims and identify actionable repairs. "
+        "End with exactly one standalone VERDICT: PASS, VERDICT: FAIL, or VERDICT: INCONCLUSIVE. "
+        "Only use PASS when every required criterion has supporting evidence."
     ),
 }
 
 _BRIEF_LEN = 80
 _MAX_WORKER_ITERS = 16
-
-# A tool-less worker still has to show something: drain its reasoning buffer on size or
-# on elapsed time, not only when a tool call happens to create a boundary.
-_THINK_FLUSH_CHARS = 240
-_THINK_FLUSH_SECS = 4.0
-
 
 class WorkerExecutionError(RuntimeError):
     """A worker's own run failed, and the run must not be reported as a completed step.
@@ -327,11 +325,13 @@ async def _run_async(
     model: str,
     tool_defs: list,
     prompt: str,
+    host_url: str | None = None,
     pioneer: dict | None = None,
     container_name: str | None = None,
     context_profile: str | None = None,
     task_mode: str = "project",
     worker_id: str = "",
+    action_recorder=None,
 ):
     """Async core: runs the DevHarness loop, publishing this worker's activity live.
 
@@ -356,6 +356,7 @@ async def _run_async(
     history = History(system=system_prompt, turns=[UserMessage(prompt)])
     provider_kwargs = {
         "model": model,
+        "host": host_url,
         # B's provider helper will consume these when integrated.  Signature
         # filtering keeps this branch compatible with the pre-helper provider.
         "task_mode": task_mode,
@@ -385,34 +386,11 @@ async def _run_async(
     _publish({"type": "agent_event", "content": f"Started [{role}]: {_brief(prompt, 120)}"},
              event_type="status")
     parts: list[str] = []
-    thinking: list[str] = []
-    think_state = {"chars": 0, "at": time.time()}
+    streamed_text_chars = 0
 
-    def _flush_thinking(force: bool = False) -> None:
-        """Publish what the worker said since the last flush, as one line.
-
-        Content arrives as token deltas; forwarding each one would bury the activity
-        log, and dropping them entirely (the old behaviour) left the Pioneer with no
-        visible reasoning at all.
-
-        Flushing only at tool boundaries — the first cut — still left a research or
-        perspective worker silent for its whole turn, because a worker that answers in
-        prose without ever calling a tool has no boundary to flush on. So the buffer
-        also drains on size and on elapsed time.
-        """
-        text = "".join(thinking).strip()
-        if not text:
-            return
-        if not force:
-            fresh = (len(text) < _THINK_FLUSH_CHARS
-                     and time.time() - think_state["at"] < _THINK_FLUSH_SECS)
-            if fresh:
-                return
-        thinking.clear()
-        think_state["chars"] = 0
-        think_state["at"] = time.time()
-        _publish({"type": "agent_event", "content": _brief(text, 240)},
-                 event_type="thinking")
+    def _publish_progress(text: str) -> None:
+        if text:
+            _publish({"type": "agent_event", "content": text}, event_type="progress")
 
     async def _exec(cid: str, tname: str, targs: dict):
         if tname == "TodoWrite":
@@ -432,16 +410,43 @@ async def _run_async(
             attribution,
         )
 
+    async def _exec_recorded(cid, tname, targs):
+        if action_recorder:
+            action_recorder(worker_id, cid, tname, targs, "running")
+        try:
+            result = await _exec(cid, tname, targs)
+        except BaseException:
+            if action_recorder:
+                action_recorder(worker_id, cid, tname, targs, "interrupted")
+            raise
+        if action_recorder:
+            output = result[0] if isinstance(result, tuple) else result
+            action_recorder(worker_id, cid, tname, targs, "completed", str(output))
+        return result
+
     try:
         async for ch in DevHarness(max_iterations=_MAX_WORKER_ITERS).run(
-            history, tool_defs, _exec, router
+            history, tool_defs, _exec_recorded, router
         ):
+            if ch.type == "generation_delta":
+                # Preserve the local provider channels separately for desktop rendering.
+                delta = ch.data if isinstance(ch.data, dict) else {}
+                channel = str(delta.get("channel") or "")
+                text = delta.get("text")
+                if channel == "text" and isinstance(text, str) and text:
+                    streamed_text_chars += len(text)
+                    _publish_progress(text)
+                elif channel == "thinking" and isinstance(text, str) and text:
+                    _publish({"type": "generation_delta", "channel": "thinking", "text": text})
+                continue
             if ch.type == "content":
                 parts.append(ch.content)
-                thinking.append(ch.content)
-                _flush_thinking()
+                duplicate = min(streamed_text_chars, len(ch.content))
+                streamed_text_chars -= duplicate
+                _publish_progress(ch.content[duplicate:])
                 continue
-            _flush_thinking(force=True)
+            if ch.type in ("tool_start", "tool_result"):
+                streamed_text_chars = 0
             d = _chunk_to_dict(ch)
             if d is None:
                 continue
@@ -450,14 +455,12 @@ async def _run_async(
             _publish(d)
     except Exception as e:
         logger.error(f"[devharness_worker] {role} worker failed: {e}", exc_info=True)
-        _flush_thinking(force=True)
         _publish({"type": "agent_event", "content": f"Worker error: {e}"},
                  event_type="error")
         raise WorkerExecutionError(
             f"Worker ({role}) failed: {e}", classify_worker_failure(e),
         ) from e
 
-    _flush_thinking(force=True)
     summary = "".join(parts).strip()
     if not summary:
         # No text means no work. Returning the placeholder instead — which is what this
@@ -483,6 +486,7 @@ def run_devharness_worker(
     all_tool_defs: list,
     container_name: str | None = None,
     model_name: str | None = None,
+    host_url: str | None = None,
     context_profile: str | None = None,
     task_mode: str = "project",
 ) -> str:
@@ -534,11 +538,13 @@ def run_devharness_worker(
             model,
             tool_defs,
             prompt,
+            host_url=host_url,
             pioneer=worker.pioneer,
             container_name=container_name,
             context_profile=context_profile,
             task_mode=task_mode,
             worker_id=worker_id,
+            action_recorder=session.record_action,
         ))
 
         worker.result = summary

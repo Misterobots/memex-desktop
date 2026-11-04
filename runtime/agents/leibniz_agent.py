@@ -24,13 +24,14 @@ def get_agent_storage():
     """Create persistent session storage only when an Architect is requested."""
     return agent_storage("architect_sessions")
 
-def get_architect_agent(session_id: Optional[str] = None, model_name: Optional[str] = None):
+def get_architect_agent(session_id: Optional[str] = None, model_name: Optional[str] = None,
+                        host_url: Optional[str] = None):
     """
     Returns an instance of the Architect Agent (MarsRL Solver role).
     Host is resolved lazily at call time via health-aware routing.
     """
     resolved_model = model_name or DEFAULT_MODEL
-    resolved_host = get_best_host_for_model(resolved_model)
+    resolved_host = host_url.rstrip("/") if host_url else get_best_host_for_model(resolved_model)
 
     if not AGNO_DB_URL or "dell_wyse_ip" in AGNO_DB_URL:
         knowledge_base = None

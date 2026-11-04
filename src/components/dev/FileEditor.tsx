@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { ipc } from "../../lib/ipc";
 import { desktop } from "../../lib/desktop";
-import { clearEditorBuffer, getEditorBuffer, setEditorBuffer } from "../../lib/editorBufferStore";
+import { clearEditorBuffer, getEditorBuffer, setEditorBuffer, getEditorRecoveryError, subscribeEditorRecovery } from "../../lib/editorBufferStore";
 
 interface Props {
   path: string;
@@ -23,7 +23,12 @@ function ext(path: string) {
   return path.split(".").pop()?.toLowerCase() ?? "";
 }
 
-export function FileEditor({ path, onClose, onDirtyChange }: Props) {
+export function FileEditor(props: Props) {
+  return <FileEditorSession key={props.path} {...props} />;
+}
+
+function FileEditorSession({ path, onClose, onDirtyChange }: Props) {
+  const recoveryError = useSyncExternalStore(subscribeEditorRecovery, () => getEditorRecoveryError(path));
   const [content, setContent]   = useState<string | null>(null);
   const [original, setOriginal] = useState("");
   const [saving, setSaving]     = useState(false);
@@ -48,28 +53,31 @@ export function FileEditor({ path, onClose, onDirtyChange }: Props) {
     setError("");
     setExternalChange(false);
     fileStatRef.current = null;
+    let alive = true;
     const cached = getEditorBuffer(path);
     if (cached) {
       contentRef.current = cached.content;
       originalRef.current = cached.original;
       setContent(cached.content);
       setOriginal(cached.original);
-      void ipc.stat(path).then((stat) => { fileStatRef.current = stat; }).catch(() => undefined);
+      void ipc.stat(path).then((stat) => { if (alive) fileStatRef.current = stat; }).catch(() => undefined);
     } else {
       setContent(null);
       contentRef.current = null;
       ipc.readFile(path)
         .then((c) => {
+          if (!alive) return;
           contentRef.current = c;
           originalRef.current = c;
           setContent(c);
           setOriginal(c);
           setEditorBuffer(path, { content: c, original: c });
-          void ipc.stat(path).then((stat) => { fileStatRef.current = stat; }).catch(() => undefined);
+          void ipc.stat(path).then((stat) => { if (alive) fileStatRef.current = stat; }).catch(() => undefined);
         })
-        .catch((e) => setError(String(e)));
+        .catch((e) => { if (alive) setError(String(e)); });
     }
     return () => {
+      alive = false;
       if (contentRef.current !== null) setEditorBuffer(path, { content: contentRef.current, original: originalRef.current });
     };
   }, [path]);
@@ -146,7 +154,15 @@ export function FileEditor({ path, onClose, onDirtyChange }: Props) {
   const save = async () => {
     if (content === null) return;
     setSaving(true);
+    setError("");
     try {
+      // Polling is advisory: the file may change while this view is unmounted
+      // or immediately before Save. Compare against the actual load baseline.
+      const diskContent = await ipc.readFile(path);
+      if (diskContent !== originalRef.current) {
+        setExternalChange(true);
+        if (!window.confirm("This file changed outside Memex. Save and replace the external changes?")) return;
+      }
       await ipc.writeFile(path, content);
       originalRef.current = content;
       setOriginal(content);
@@ -181,14 +197,13 @@ export function FileEditor({ path, onClose, onDirtyChange }: Props) {
       if (!window.confirm("Discard unsaved changes to this file?")) return;
       // Prevent the unmount cleanup below from writing the just-discarded
       // buffer back into the cache, which would silently resurrect it.
+      if (!clearEditorBuffer(path)) return;
       contentRef.current = null;
-      clearEditorBuffer(path);
     }
     onClose();
   };
 
   const saveWithConflictGuard = async () => {
-    if (externalChange && !window.confirm("This file changed outside Memex. Save and replace the external changes?")) return;
     await save();
   };
 
@@ -282,6 +297,7 @@ export function FileEditor({ path, onClose, onDirtyChange }: Props) {
 
   return (
     <div className="flex flex-col h-full bg-surface text-sm">
+      {recoveryError && <div role="alert" className="shrink-0 px-4 py-2 text-yellow-200 text-xs">{recoveryError}</div>}
       {/* Tab bar */}
       <div className="flex items-center justify-between px-4 py-2 border-b border-border/60 bg-surface flex-shrink-0">
         <div className="flex items-center gap-2">
@@ -315,7 +331,8 @@ export function FileEditor({ path, onClose, onDirtyChange }: Props) {
       </div>
 
       {/* Content */}
-      {error ? (
+      {error && content !== null && <div role="alert" className="shrink-0 px-4 py-2 text-red text-xs">{error}</div>}
+      {error && content === null ? (
         <div className="flex-1 flex items-center justify-center text-red text-xs px-4">{error}</div>
       ) : content === null ? (
         <div className="flex-1 flex items-center justify-center text-faint text-xs">Loading…</div>

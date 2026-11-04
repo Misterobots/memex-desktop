@@ -25,7 +25,7 @@ from pathlib import Path
 
 from ollama import Client
 
-from config import COORDINATOR_MODEL
+from config import COORDINATOR_MODEL, get_ollama_options
 from logger_setup import setup_logger
 from utils.gpu_queue import get_swarm_worker_host
 
@@ -520,18 +520,20 @@ def framework_prompt_block(framework_id: str, catalogue: dict | None = None,
 
 def structured_llm_call(prompt: str, schema: dict, model_name: str | None = None,
                         system: str = "", temperature: float = 0.3,
-                        num_predict: int = 1400, timeout: int = 120) -> dict | None:
+                        num_predict: int = 1400, timeout: int = 120,
+                        host_url: str | None = None) -> dict | None:
     """One structured-output ollama chat call. Returns parsed JSON or None."""
     _model = model_name or COORDINATOR_MODEL
     try:
-        client = Client(host=get_swarm_worker_host(_model), timeout=timeout)
+        client = Client(host=(host_url.rstrip("/") if host_url else get_swarm_worker_host(_model)), timeout=timeout)
         messages = ([{"role": "system", "content": system}] if system else []) + \
                    [{"role": "user", "content": prompt}]
         resp = client.chat(
             model=_model,
             messages=messages,
             format=schema,
-            options={"temperature": temperature, "num_predict": num_predict},
+            options=get_ollama_options(_model, temperature=temperature, num_predict=num_predict),
+            think=False,
         )
         raw = resp["message"]["content"] if isinstance(resp, dict) else resp.message.content
         return json.loads(raw)
@@ -632,7 +634,8 @@ def _fallback_assignment(perspectives: list[dict], catalogue: dict | None = None
 
 def assign_frameworks(perspectives: list[dict], problem_type: str = "",
                      model_name: str | None = None,
-                     catalogue: dict | None = None) -> list[dict]:
+                     catalogue: dict | None = None,
+                     host_url: str | None = None) -> list[dict]:
     """Assign each debating agent a primary + secondary framework with guaranteed diversity.
 
     Deterministic prefilter first, then one coordinator call constrained to the
@@ -697,7 +700,7 @@ def assign_frameworks(perspectives: list[dict], problem_type: str = "",
     )
     result = structured_llm_call(prompt, schema, model_name=model_name,
                                  system="You are a debate designer. Return JSON only.",
-                                 temperature=0.5, num_predict=900)
+                                 temperature=0.5, num_predict=900, host_url=host_url)
 
     assignments: list[dict] = []
     if isinstance(result, dict):
@@ -753,7 +756,8 @@ def check_contract(framework_id: str, payload: dict,
 
 def audit_turn(framework_id: str, payload: dict, turn_text: str = "",
                model_name: str | None = None,
-               catalogue: dict | None = None) -> dict:
+               catalogue: dict | None = None,
+               host_url: str | None = None) -> dict:
     """Judge a debate turn against its framework's mandates.
 
     Returns ``{"compliant": bool, "violations": [str], "audited_by": "contract"|"contract+llm"}``.
@@ -790,7 +794,7 @@ def audit_turn(framework_id: str, payload: dict, turn_text: str = "",
     )
     result = structured_llm_call(prompt, schema, model_name=model_name,
                                  system="You are a strict but fair process auditor.",
-                                 temperature=0.0, num_predict=400)
+                                 temperature=0.0, num_predict=400, host_url=host_url)
     if not isinstance(result, dict):
         return {"compliant": True, "violations": [], "audited_by": "contract+llm_unavailable"}
     violations = [str(v) for v in result.get("violations", []) if str(v).strip()]
@@ -858,7 +862,8 @@ def subsumed(candidate_moves: list[str], parent_ids: list[str],
 def detect_emergent_framework(round_transcripts: list[dict], assigned_ids: list[str],
                               concessions: list[dict], model_name: str | None = None,
                               coordination_id: str = "",
-                              catalogue: dict | None = None) -> dict | None:
+                              catalogue: dict | None = None,
+                              host_url: str | None = None) -> dict | None:
     """Look for a method that emerged from framework collision in one round.
 
     Admission requires all three criteria, and the first two are checked in code:
@@ -912,7 +917,7 @@ def detect_emergent_framework(round_transcripts: list[dict], assigned_ids: list[
     )
     result = structured_llm_call(prompt, schema, model_name=model_name,
                                  system="You identify reusable method that agents were forced to invent.",
-                                 temperature=0.4, num_predict=1200)
+                                 temperature=0.4, num_predict=1200, host_url=host_url)
     if not isinstance(result, dict) or not result.get("found"):
         return None
 

@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Generate Python gRPC stubs from openclaude.proto
-# Run from the agents/grpc/ directory or provide the path.
+# Run from the agents/inference_grpc/ directory or provide the path.
 #
 # Prerequisites: pip install grpcio-tools
 #
 # Usage:
-#   cd agents/grpc && bash generate.sh
-#   OR: bash agents/grpc/generate.sh
+#   cd agents/inference_grpc && bash generate.sh
+#   OR: bash agents/inference_grpc/generate.sh
 
 set -euo pipefail
 

@@ -8,6 +8,7 @@ import importlib
 import os
 import sys
 from contextlib import contextmanager
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
@@ -100,6 +101,10 @@ def store_db(monkeypatch):
 @pytest.mark.parametrize("text, expected", [
     ("Reviewed the diff, tests pass.\nVERDICT: PASS", True),
     ("VERDICT: PASS", True),
+    ("VERDICT: PASS\nVERDICT: FAIL", False),
+    ("VERDICT: FAIL\nVERDICT: PASS", False),
+    ("VERDICT: INCONCLUSIVE", False),
+    ("VERDICT: PASS pending tests", False),
     ("summary\n    verdict: pass", True),
     ("Reviewed it.\nVERDICT: FAIL\nGAP: no regression test", False),
     # A critic describing the format must not clear its own gate.
@@ -109,6 +114,67 @@ def store_db(monkeypatch):
 ])
 def test_only_a_line_initial_verdict_clears_the_gate(text, expected):
     assert orchestrator._gauntlet_passed(text) is expected
+
+
+def test_answer_only_gauntlet_does_not_require_project_files():
+    assert orchestrator._verification_project_scope(
+        "answer", "/workspace/user_projects/answer-only",
+    ) == ""
+    instructions = orchestrator._gauntlet_critic_instructions("Trello", "answer")
+    assert "Evaluate the written work product" in instructions
+    assert "do not report missing project files as a gap" in instructions
+    assert "Quality bar: Trello" in instructions
+
+
+def test_artifact_gauntlet_keeps_verifier_scoped_to_selected_project_root():
+    scope = orchestrator._verification_project_scope(
+        "artifact", "/workspace/user_projects/gauntlet-artifact",
+    )
+    assert "Project root: /workspace/user_projects/gauntlet-artifact" in scope
+    assert "Judge the work against this directory only" in scope
+    instructions = orchestrator._gauntlet_critic_instructions("Trello", "artifact")
+    assert "Inspect the actual work in the selected project root" in instructions
+    assert "Quality bar: Trello" in instructions
+    assert "complete project-root file list" in instructions
+    assert "exact-file scope" in instructions
+
+
+def test_gauntlet_researcher_receives_the_exact_user_selected_quality_bar():
+    context = orchestrator._gauntlet_research_context("https://example.test/markdown-guide")
+    assert "Exact reference: https://example.test/markdown-guide" in context
+    assert "do not ask the user to repeat or select it" in context
+    assert orchestrator._gauntlet_research_context("  ") == ""
+
+
+def test_repair_verifier_emits_a_terminal_roster_event():
+    event = orchestrator._terminal_worker_event(
+        "verify-1", "verifier", "Turing",
+        SimpleNamespace(state=orchestrator.WorkerState.COMPLETED, error=None),
+    )
+
+    assert event == {
+        "type": "swarm_worker_completed",
+        "worker_id": "verify-1",
+        "role": "verifier",
+        "pioneer_name": "Turing",
+        "state": "completed",
+        "content": "✅ Turing (verifier) completed",
+    }
+
+
+def test_gauntlet_repair_targets_critic_path_inside_selected_project_root():
+    prompt = orchestrator._gauntlet_repair_prompt(
+        "PlainLanguage.gov",
+        "Create a welcoming page",
+        "The index.html file lacks scannable structure.",
+        "/workspace",
+    )
+
+    assert "Selected project root: /workspace" in prompt
+    assert "identify the exact existing path that corresponds to the critic's finding" in prompt
+    assert "Repair that path in place" in prompt
+    assert "do not create an alternate file or nested project" in prompt
+    assert "verify the changed path exists and report its exact path" in prompt
 
 
 # --- persistence -----------------------------------------------------------
@@ -162,3 +228,14 @@ def test_interrupted_gauntlet_stays_resumable_instead_of_reading_as_failed(store
     assert "gauntlet_bar" in sql
     assert "'needs_input'" in sql
     assert "'failed'" in sql, "ordinary interrupted runs must still be reported as failed"
+
+
+def test_recheck_preserves_goal_and_criteria_when_evidence_overlaps_them():
+    prompt = orchestrator._verification_prompt(
+        "Keep original", "Keep original", "Root: /workspace/app\n", "Updated evidence", "VERDICT contract"
+    )
+    assert "Original Task: Keep original" in prompt
+    assert "Verification Criteria:\nKeep original" in prompt
+    assert "Work Product:\nUpdated evidence" in prompt
+    assert "Root: /workspace/app" in prompt
+    assert prompt.count("Updated evidence") == 1

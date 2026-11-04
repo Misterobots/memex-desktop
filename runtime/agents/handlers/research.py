@@ -25,7 +25,10 @@ def handle_research(user_input: str, ctx: dict):
     use_langfuse = ctx["use_langfuse"]
 
     from church import _resolve_model_for_intent
-    from agents.config import LIBRARIAN_MODEL, get_ollama_options
+    # The managed harness runs with `agents/` as its working directory. Keep
+    # this top-level import aligned with sibling handlers and avoid depending
+    # on the parent package path being present in older installed builds.
+    from config import LIBRARIAN_MODEL, get_ollama_options
 
     yield _emit_turn_metadata(turn_id, "Librarian", ["thinking", "responding"])
     yield _emit_stream_mode("thinking")

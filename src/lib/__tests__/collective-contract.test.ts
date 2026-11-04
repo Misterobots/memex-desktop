@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MODE_FLAGS, MODE_LABELS, modeLabel } from "../../types/memex";
-import { normalizeSSEDelta, runRoleModels, streamChat } from "../sse-stream";
+import { normalizeSSEDelta, runRoleModels, runRoleRoutes, streamChat } from "../sse-stream";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -32,6 +32,15 @@ describe("Pioneer activity survives the trip to the roster", () => {
     expect(event?.data).toMatchObject({ worker_id: "w-3", event_type: "thinking" });
   });
 
+  it("keeps bounded user-facing progress chunks attributed to their worker", () => {
+    const event = normalizeSSEDelta({
+      type: "agent_event", content: "I am checking the project files.",
+      worker_id: "w-8", pioneer_name: "Ada", agent_name: "swarm:coder", event_type: "progress",
+    });
+    expect(event).toMatchObject({ type: "agent_event", content: "I am checking the project files.", pioneer_name: "Ada" });
+    expect(event?.data).toMatchObject({ worker_id: "w-8", event_type: "progress" });
+  });
+
   it("keeps a nested DevHarness activity payload attributable and readable", () => {
     // `_run_subagent` records attribution in StreamChunk.data. The Python
     // serializer lifts those fields before this normalizer sees the delta.
@@ -56,9 +65,9 @@ describe("Collective terminology and legacy wire compatibility", () => {
     expect(MODE_FLAGS.swarm).toEqual({ swarm_mode: true, research_mode: true });
     expect(MODE_FLAGS.plan).toEqual({ swarm_mode: true, ultraplan_mode: true });
     // Perspective Research Mode only engages when research_mode reaches the
-    // coordinator, so Collective must carry both flags and Code must carry neither.
+    // coordinator. Code has its own coordinator flag so it does not become Collective.
     expect(MODE_FLAGS.research).toEqual({ research_mode: true });
-    expect(MODE_FLAGS.code).toEqual({ dev_mode: true });
+    expect(MODE_FLAGS.code).toEqual({ dev_mode: true, code_coordinator: true });
     expect(MODE_LABELS.code).toBe("Code");
   });
 
@@ -119,7 +128,7 @@ describe("Collective terminology and legacy wire compatibility", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it("sends only dev_mode for a standard Code turn", async () => {
+  it("routes a standard Code turn through the coordinator with its workspace flag", async () => {
     const fetchMock = vi.fn().mockResolvedValue(new Response("data: [DONE]\n\n"));
     vi.stubGlobal("fetch", fetchMock);
     await new Promise<void>((resolve, reject) => streamChat({
@@ -129,7 +138,7 @@ describe("Collective terminology and legacy wire compatibility", () => {
       workspaceKey: "C:/alpha", onEvent: vi.fn(), onDone: resolve, onError: reject,
     }));
     const body = JSON.parse(fetchMock.mock.calls[0][1].body);
-    expect(body.dev_mode).toBe(true);
+    expect(body).toMatchObject({ dev_mode: true, code_coordinator: true });
     expect(body.swarm_mode).toBeUndefined();
     expect(body.research_mode).toBeUndefined();
     expect(body.gauntlet_mode).toBeUndefined();
@@ -150,19 +159,36 @@ describe("Collective terminology and legacy wire compatibility", () => {
 });
 
 describe("D1c per-role map on the wire", () => {
-  it("sends role_models with exactly the roles the app assigned", async () => {
+  it("sends lane-aware role routes instead of ambiguous model-only assignments", async () => {
     const fetchMock = vi.fn().mockResolvedValue(new Response("data: [DONE]\n\n"));
     vi.stubGlobal("fetch", fetchMock);
     await new Promise<void>((resolve, reject) => streamChat({
       messages: [{ role: "user", content: "Split this across the team" }],
       model: "qwen3.6:27b",
       roleModels: { coder: "qwen3-coder:30b", verifier: "qwen3:8b" },
+      roleRoutes: {
+        coder: { engine_id: "ollama-coder", engine_kind: "ollama", base_url: "http://127.0.0.1:11435", model: "qwen3-coder:30b" },
+      },
       mode: "swarm", modeFlags: MODE_FLAGS.swarm, sessionId: "role-map",
       onEvent: vi.fn(), onDone: resolve, onError: reject,
     }));
     const body = JSON.parse(fetchMock.mock.calls[0][1].body);
     expect(body.model).toBe("qwen3.6:27b");
-    expect(body.role_models).toEqual({ coder: "qwen3-coder:30b", verifier: "qwen3:8b" });
+    expect(body).not.toHaveProperty("role_models");
+    expect(body.role_routes).toEqual({
+      coder: { engine_id: "ollama-coder", engine_kind: "ollama", base_url: "http://127.0.0.1:11435", model: "qwen3-coder:30b" },
+    });
+  });
+
+  it("resolves lane-aware role routes only from the desktop main-process bridge", async () => {
+    await expect(runRoleRoutes()).resolves.toEqual({});
+    const failing = vi.fn().mockRejectedValue(new Error("routing unavailable"));
+    vi.stubGlobal("window", { memex: { routing: { runRoutes: failing } } });
+    await expect(runRoleRoutes()).resolves.toEqual({});
+    expect(failing).toHaveBeenCalledTimes(1);
+    const routes = { researcher: { engine_id: "gpu1", engine_kind: "ollama", base_url: "http://127.0.0.1:11435", model: "qwen3:14b" } };
+    vi.stubGlobal("window", { memex: { routing: { runRoutes: async () => routes } } });
+    await expect(runRoleRoutes()).resolves.toEqual(routes);
   });
 
   it("omits role_models when the table named no role, rather than sending an empty object", async () => {
@@ -195,5 +221,37 @@ describe("D1c per-role map on the wire", () => {
 
     vi.stubGlobal("window", { memex: { routing: { runMap: async () => ({ coder: "qwen3-coder:30b" }) } } });
     await expect(runRoleModels()).resolves.toEqual({ coder: "qwen3-coder:30b" });
+  });
+});
+
+describe("durable Collective cancellation", () => {
+  it("stops the coordinator by its streamed id when the visible stream is cancelled", async () => {
+    const request = vi.fn().mockResolvedValue({ status: 200, statusText: "OK", headers: {}, body: "" });
+    let onNativeEvent: ((event: { kind: string; value?: unknown }) => void) | undefined;
+    const cancelNative = vi.fn();
+    vi.stubGlobal("window", {
+      memex: {
+        api: {
+          request,
+          stream: vi.fn((_id, _request, onEvent) => { onNativeEvent = onEvent; return cancelNative; }),
+        },
+      },
+    });
+    const stop = streamChat({
+      messages: [{ role: "user", content: "Run the two perspectives" }],
+      model: "qwen3:14b", mode: "swarm", modeFlags: MODE_FLAGS.swarm,
+      onEvent: vi.fn(), onDone: vi.fn(), onError: vi.fn(),
+    });
+
+    const wire = `data: ${JSON.stringify({ choices: [{ delta: { type: "collective_run", coordination_id: "coord-cancel-test" } }] })}\n\n`;
+    onNativeEvent?.({ kind: "chunk", value: new TextEncoder().encode(wire).buffer });
+    stop();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(cancelNative).toHaveBeenCalledOnce();
+    expect(request).toHaveBeenCalledWith(expect.objectContaining({
+      url: expect.stringMatching(/\/v1\/tasks\/coord-cancel-test\/stop$/),
+      method: "POST",
+    }));
   });
 });

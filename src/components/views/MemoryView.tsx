@@ -92,6 +92,54 @@ export function MemoryView() {
   const [health,   setHealth]   = useState<MemoryHealth | null>(null);
   const [searched, setSearched] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
+  const detailRef = useRef<HTMLDivElement>(null);
+  const closeDetailRef = useRef<HTMLButtonElement>(null);
+  const resultTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const [narrow, setNarrow] = useState(() => typeof window !== "undefined" && window.innerWidth < 768);
+
+  useEffect(() => {
+    const onResize = () => setNarrow(window.innerWidth < 768);
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+
+  const closeDetail = (focusSearch = false) => {
+    setSelected(null);
+    const restoreFocus = () => {
+      if (focusSearch || !resultTriggerRef.current?.isConnected) inputRef.current?.focus();
+      else resultTriggerRef.current.focus();
+    };
+    if (window.requestAnimationFrame) window.requestAnimationFrame(restoreFocus);
+    else window.setTimeout(restoreFocus, 0);
+  };
+
+  useEffect(() => {
+    if (!selected || !narrow) return;
+    closeDetailRef.current?.focus();
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        closeDetail();
+        return;
+      }
+      if (event.key !== "Tab") return;
+      const focusable = detailRef.current?.querySelectorAll<HTMLElement>(
+        'button:not([disabled]), input:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])',
+      );
+      if (!focusable?.length) return;
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [selected?.id, narrow]);
 
   const search = useCallback(async (q: string) => {
     setStatus("loading");
@@ -143,7 +191,7 @@ export function MemoryView() {
       const res = await mpFetch(`/v1/memories/${id}`, { method: "DELETE" });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       setResults((r) => r.filter((m) => m.id !== id));
-      if (selected?.id === id) setSelected(null);
+      if (selected?.id === id) closeDetail(true);
       setMsg("Memory deleted");
     } catch (e: any) { setMsg(`Delete failed: ${e.message}`); }
   };
@@ -207,7 +255,7 @@ export function MemoryView() {
         )}
 
         {status === "error" && (
-          <div className="px-3 py-2 text-xs text-red-400 border-b border-border/40">{msg ?? "Search failed"}</div>
+          <div role="alert" className="px-3 py-2 text-xs text-red-400 border-b border-border/40">{msg ?? "Search failed"}</div>
         )}
 
         <div className="flex-1 overflow-y-auto">
@@ -217,7 +265,7 @@ export function MemoryView() {
           {results.map((m) => (
             <button
               key={m.id}
-              onClick={() => setSelected(m)}
+              onClick={(event) => { resultTriggerRef.current = event.currentTarget; setSelected(m); }}
               className={`w-full text-left px-3 py-2.5 border-b border-border/20 transition-colors
                 ${selected?.id === m.id ? "bg-accent/10 border-l-2 border-l-accent" : "hover:bg-surface2/40"}`}
             >
@@ -247,9 +295,16 @@ export function MemoryView() {
 
       {/* Right: detail pane — full-screen overlay on mobile, side pane on desktop */}
       {selected ? (
-        <div className="fixed inset-0 z-40 bg-canvas flex flex-col overflow-hidden md:static md:z-auto md:flex-1">
+        <div
+          ref={detailRef}
+          role={narrow ? "dialog" : "region"}
+          aria-modal={narrow ? true : undefined}
+          aria-labelledby="memory-detail-title"
+          tabIndex={narrow ? -1 : undefined}
+          className="fixed inset-0 z-40 bg-canvas flex flex-col overflow-hidden md:static md:z-auto md:flex-1"
+        >
           <div className="flex items-center justify-between px-4 py-3 border-b border-border/40 flex-shrink-0">
-            <span className="text-xs font-semibold text-muted uppercase tracking-wide">Memory detail</span>
+            <h2 id="memory-detail-title" className="text-xs font-semibold text-muted uppercase tracking-wide">Memory detail</h2>
             <div className="flex items-center gap-2">
               <button
                 onClick={() => pinMemory(selected)}
@@ -262,12 +317,14 @@ export function MemoryView() {
                 </svg>
               </button>
               <button
-                onClick={() => deleteMemory(selected.id)}
+                onClick={() => {
+                  if (window.confirm("Delete this saved memory? This cannot be undone.")) void deleteMemory(selected.id);
+                }}
                 title="Delete memory"
                 className="p-1 rounded hover:bg-red/10 text-red-400 text-xs"
               >Delete</button>
-              <button onClick={() => setSelected(null)} className="text-muted hover:text-text p-0.5">
-                <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.8">
+              <button ref={closeDetailRef} type="button" aria-label="Close memory detail" onClick={() => closeDetail()} className="text-muted hover:text-text p-0.5">
+                <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
                   <path d="M2 2l8 8M10 2L2 10" />
                 </svg>
               </button>

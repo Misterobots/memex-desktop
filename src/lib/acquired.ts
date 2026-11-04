@@ -8,8 +8,9 @@
  *  - MODEL  → ready when a configured engine serves it (same exact-match rule the
  *             Apply planner uses; a repo id is never mapped to a tag by guesswork).
  *  - SKILL  → ready when its SKILL.md exists under ~/.agents/skills/<slug>/.
- *  - TOOL / PLUGIN / ITEM → "manual": nothing in the app can see whether an MCP server
- *             or plugin is installed, so claiming either way would be invented.
+ *  - TOOL / PLUGIN / ITEM → "manual": catalog entries are not automatically bound to
+ *             runtime integrations. Connected MCP servers are managed separately under
+ *             Skills & Plugins and must not be inferred from a catalog item's presence.
  *
  * A fifth state exists because "never fetched" and "was here, now gone" need different
  * answers. The first is a choice not yet made; the second is a thing that broke, and

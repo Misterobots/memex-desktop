@@ -15,7 +15,7 @@ def category(call: dict[str, Any]) -> str:
     name = call.get("tool_name") or call.get("name")
     if name == "Task":
         return "task"
-    if name in READ_ONLY_MCP or str(name).startswith("hive."):
+    if name in READ_ONLY_MCP or str(name).startswith(("hive.", "mcp_")):
         return "mcp"
     return "sandbox"
 

@@ -16,6 +16,7 @@ import {
   resolveRoute,
   roleTarget,
   runRoleMap,
+  runRoleRoutes,
   validateRouting,
   type RoutingConfig,
   type RoutingRow,
@@ -110,6 +111,29 @@ describe("validating a hand-edited table", () => {
     const issues = validateRouting(broken);
     expect(paths(issues).sort()).toEqual(["engines.llama-local.baseUrl", "engines.ollama-local.baseUrl"]);
     expect(issues.find((i) => i.path === "engines.ollama-local.baseUrl")!.message).toContain("empty");
+  });
+
+  it("validates an optional runtime-reachable endpoint", () => {
+    const broken = structuredClone(D2);
+    broken.engines["ollama-local"].runtimeBaseUrl = "file:///tmp/ollama";
+    expect(paths(validateRouting(broken))).toEqual(["engines.ollama-local.runtimeBaseUrl"]);
+  });
+
+  it("requires managed GPU engines to identify and reach their pinned device lane", () => {
+    const valid = structuredClone(D2);
+    valid.engines["ollama-local"] = {
+      ...valid.engines["ollama-local"], managedGpuLane: true,
+      gpuUuid: "GPU-0236956d-3c81-9ccd-d1f5-c12e0745366e",
+      runtimeBaseUrl: "http://host.docker.internal:49153",
+    };
+    expect(validateRouting(valid)).toEqual([]);
+    const broken = structuredClone(valid);
+    delete broken.engines["ollama-local"].runtimeBaseUrl;
+    broken.engines["ollama-local"].gpuUuid = "display-index-0";
+    expect(paths(validateRouting(broken)).sort()).toEqual([
+      "engines.ollama-local.gpuUuid",
+      "engines.ollama-local.runtimeBaseUrl",
+    ]);
   });
 
   it("rejects a slot target with no model", () => {
@@ -809,6 +833,25 @@ describe("roleTarget", () => {
 });
 
 describe("runRoleMap", () => {
+  it("does not send stale per-role models for a single-model run", () => {
+    const single: RoutingConfig = {
+      ...D2,
+      runStyle: "single",
+      engines: {
+        "ollama-local": { kind: "ollama", baseUrl: "http://[::1]:11434", pinnedModel: "qwen3:14b" },
+      },
+      routing: {
+        ...D2.routing,
+        [DEFAULT_SLOT]: { engine: "ollama-local", model: "qwen3:14b" },
+        researcher: { engine: "ollama-local", model: "qwen3:8b" },
+      },
+    };
+
+    // The request's selected/pinned model binds every role in the runtime.
+    // A leftover row from an earlier multi-model setup must not load Qwen3 8B.
+    expect(runRoleMap(single)).toEqual({});
+  });
+
   it("carries only the roles assigned in their own row", () => {
     expect(runRoleMap(D2)).toEqual({
       coder: "qwen3.8:27b",
@@ -844,5 +887,83 @@ describe("runRoleMap", () => {
     expect(map).not.toHaveProperty("code");
     expect(map).not.toHaveProperty("collective.coordinator");
     expect(map).not.toHaveProperty("embedding");
+  });
+});
+
+describe("runRoleRoutes", () => {
+  it("carries the stored lane endpoint and model only for explicitly assigned roles", () => {
+    expect(runRoleRoutes(D2)).toEqual({
+      coder: {
+        engine_id: "ollama-local", engine_kind: "ollama",
+        base_url: "http://[::1]:11434", model: "qwen3.8:27b",
+      },
+      coordinator: {
+        engine_id: "ollama-local", engine_kind: "ollama",
+        base_url: "http://[::1]:11434", model: "qwen3.8:27b",
+      },
+    });
+  });
+
+  it("carries the optional runtime-reachable endpoint separately from the desktop URL", () => {
+    const routed = structuredClone(D2);
+    routed.engines["ollama-local"].runtimeBaseUrl = "http://ollama-local:11434";
+    expect(runRoleRoutes(routed).coordinator).toEqual({
+      engine_id: "ollama-local", engine_kind: "ollama",
+      base_url: "http://[::1]:11434", runtime_base_url: "http://ollama-local:11434",
+      model: "qwen3.8:27b",
+    });
+  });
+
+  it("carries the enforced GPU UUID with an explicitly assigned managed lane", () => {
+    const routed = structuredClone(D2);
+    routed.engines["ollama-local"] = {
+      ...routed.engines["ollama-local"], managedGpuLane: true,
+      gpuUuid: "GPU-0236956d-3c81-9ccd-d1f5-c12e0745366e",
+      runtimeBaseUrl: "http://host.docker.internal:49153",
+    };
+    expect(runRoleRoutes(routed).coordinator).toEqual({
+      engine_id: "ollama-local", engine_kind: "ollama",
+      base_url: "http://[::1]:11434", runtime_base_url: "http://host.docker.internal:49153",
+      gpu_uuid: "GPU-0236956d-3c81-9ccd-d1f5-c12e0745366e",
+      model: "qwen3.8:27b",
+    });
+  });
+
+  it("rejects two different model pins on the same managed GPU lane", () => {
+    const routed = structuredClone(D2);
+    routed.runStyle = "multi";
+    routed.engines["ollama-local"] = {
+      ...routed.engines["ollama-local"], managedGpuLane: true,
+      gpuUuid: "GPU-0236956d-3c81-9ccd-d1f5-c12e0745366e",
+      runtimeBaseUrl: "http://host.docker.internal:49153",
+    };
+    routed.routing.researcher = { engine: "ollama-local", model: "qwen3:8b" };
+    expect(paths(validateRouting(routed))).toContain("routing.researcher.engine");
+    routed.routing.researcher = { engine: "ollama-local", model: "qwen3.8:27b" };
+    expect(validateRouting(routed)).toEqual([]);
+  });
+
+  it("does not hide a declared but blank runtime endpoint", () => {
+    const broken = structuredClone(D2);
+    broken.engines["ollama-local"].runtimeBaseUrl = "  ";
+    expect(runRoleRoutes(broken).coordinator?.runtime_base_url).toBe("");
+  });
+
+  it("keeps stale role routes out of a single-model request", () => {
+    const single = { ...D2, runStyle: "single" as const };
+    expect(runRoleRoutes(single)).toEqual({});
+  });
+
+  it("does not turn default-slot fallback into an explicit lane assignment", () => {
+    const onlyDefault = { ...D2, routing: { default: D2.routing.default } };
+    expect(runRoleRoutes(onlyDefault)).toEqual({});
+  });
+
+  it("preserves an invalid explicit row as an invalid route so it cannot fall back to model-only", () => {
+    const broken = structuredClone(D2);
+    broken.routing.researcher = { engine: "missing", model: "qwen3:14b" };
+    expect(runRoleRoutes(broken).researcher).toEqual({
+      engine_id: "missing", engine_kind: "unknown", base_url: "", model: "qwen3:14b",
+    });
   });
 });

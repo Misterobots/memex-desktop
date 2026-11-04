@@ -56,6 +56,7 @@ export function ConversationPane({ experience = "chat", workspaceKey, displayMod
   const containerRef = useRef<HTMLDivElement>(null);
   const pinnedRef    = useRef(true);              // is the user parked at the bottom?
   const prevLenRef   = useRef(0);
+  const prevSessionIdRef = useRef<string | null>(session?.id ?? null);
   const [atLatest, setAtLatest] = useState(true);
 
   const messages = session?.messages ?? [];
@@ -85,16 +86,25 @@ export function ConversationPane({ experience = "chat", workspaceKey, displayMod
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
+    const sessionChanged = prevSessionIdRef.current !== (session?.id ?? null);
+    if (sessionChanged) {
+      prevSessionIdRef.current = session?.id ?? null;
+      prevLenRef.current = messages.length;
+      pinnedRef.current = true;
+      setAtLatest(true);
+      el.scrollTop = el.scrollHeight;
+      return;
+    }
     const isNewMessage = messages.length !== prevLenRef.current;
     prevLenRef.current = messages.length;
-    // A new message (your send, or the assistant bubble) always pulls the view
-    // down; streaming growth only follows when already pinned to the bottom.
-    if (isNewMessage) {
+    // Sending a new user message deliberately moves to the new turn. An
+    // assistant reply follows only when the reader was already at the tail.
+    if (isNewMessage && last?.role === "user") {
       pinnedRef.current = true;
       setAtLatest(true);
     }
-    if (isNewMessage || pinnedRef.current) el.scrollTop = el.scrollHeight;
-  }, [messages.length, streamSignal, streaming]);
+    if (pinnedRef.current) el.scrollTop = el.scrollHeight;
+  }, [session?.id, messages.length, last?.role, streamSignal, streaming]);
 
   if (!session || messages.length === 0) {
     return <WelcomeScreen />;

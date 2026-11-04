@@ -130,7 +130,7 @@ export interface ApplyPlan {
 const CHECKLIST_ACTION: Record<string, string> = {
   MODEL: "No local engine serves this model id. Add it under Settings → Model providers (gateway) or pull it on a configured engine, then re-import.",
   TOOL: "Expose to the agent per its README (MCP server or CLI).",
-  PLUGIN: "Install per its README as a plugin/extension. Runtime-side registration is outside this view.",
+  PLUGIN: "Install per its README. If it exposes an MCP server, connect it under Skills & Plugins → Connected tools; installing a plugin alone does not register its tools with Memex.",
   ITEM: "Review the repository README for how to wire it in.",
 };
 

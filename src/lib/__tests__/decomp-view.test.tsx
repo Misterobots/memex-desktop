@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { DecompView } from "../../components/views/DecompView";
 import { DecompConnect } from "../../components/settings/DecompConnect";
+vi.mock("../../components/dev/TerminalPane", () => ({ TerminalPane: () => null }));
 
 const url = "http://127.0.0.1:6464/?k=abcDEF123_-xyz789";
 const pane = () => ({

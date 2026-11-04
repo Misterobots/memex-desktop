@@ -35,6 +35,7 @@ mock_config = MagicMock()
 mock_config.AGNO_DB_URL = "sqlite:///test.db"
 mock_config.ARCHITECT_MODEL = "test-model"
 mock_config.HOPPER_IP = "127.0.0.1"
+mock_config.memory_headers = lambda: {}
 
 # Install mocks before importing lamport
 for mod_name, mock_obj in {
@@ -66,6 +67,7 @@ class TestTeamStoreHelper:
             mock_post.assert_called_once_with(
                 "http://mempalace.test/v1/team/coord-abc",
                 json={"key": "research_summary", "value": "findings text", "author_agent": "worker-1"},
+                headers={},
                 timeout=5.0,
             )
 
@@ -94,6 +96,7 @@ class TestTeamClearHelper:
             _team_clear("coord-abc")
             mock_delete.assert_called_once_with(
                 "http://mempalace.test/v1/team/coord-abc",
+                headers={},
                 timeout=5.0,
             )
 
@@ -115,7 +118,7 @@ class TestWorkerInfo:
         assert w.role == "researcher"
         assert w.task == "Find info about X"
         assert w.phase == "research"
-        assert w.state == WorkerState.PENDING
+        assert w.state.value == WorkerState.PENDING.value
         assert w.result is None
         assert w.error is None
 
@@ -124,17 +127,17 @@ class TestWorkerInfo:
         assert not w.cancel_flag.is_set()
         w.cancel()
         assert w.cancel_flag.is_set()
-        assert w.state == WorkerState.CANCELLED
+        assert w.state.value == WorkerState.CANCELLED.value
 
     def test_state_transitions(self):
         w = WorkerInfo("w-3", "verifier", "Check X", "verification")
-        assert w.state == WorkerState.PENDING
+        assert w.state.value == WorkerState.PENDING.value
 
         w.state = WorkerState.RUNNING
-        assert w.state == WorkerState.RUNNING
+        assert w.state.value == WorkerState.RUNNING.value
 
         w.state = WorkerState.COMPLETED
-        assert w.state == WorkerState.COMPLETED
+        assert w.state.value == WorkerState.COMPLETED.value
 
     def test_worker_state_enum_values(self):
         assert WorkerState.PENDING.value == "pending"

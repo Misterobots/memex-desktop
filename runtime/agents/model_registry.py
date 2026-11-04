@@ -329,21 +329,33 @@ def validate_role_model(role: str, model_name: str) -> tuple[bool, str]:
     return True, ""
 
 
-def check_available(ollama_host: str = "http://localhost:11434") -> None:
+def check_available(ollama_host: str = "http://localhost:11434") -> bool:
     """
     Query Ollama /api/tags and update `available` flags in the registry.
-    Call this at startup or on demand. Fail-safe: does nothing on error.
+    Call this at startup or on demand. Returns whether the inventory was refreshed;
+    on error, leave the current flags untouched so a transient outage does not turn
+    every catalog entry into an invented negative result.
     """
     import requests
     try:
         resp = requests.get(f"{ollama_host}/api/tags", timeout=5)
         if resp.status_code != 200:
-            return
+            return False
         pulled = {m["name"] for m in resp.json().get("models", [])}
         for name, spec in MODELS.items():
             spec.available = name in pulled
+        return True
     except Exception:
-        pass  # Fail-open: keep existing available flags
+        return False  # Keep existing flags when the engine cannot be queried.
+
+
+def ensure_model_available(name: str, ollama_host: str = "http://localhost:11434") -> Optional[ModelSpec]:
+    """Refresh a known unavailable model against the active Ollama host before rejecting it."""
+    spec = get_model(name)
+    if spec is not None and spec.roles and not spec.available:
+        check_available(ollama_host)
+        spec = get_model(name)
+    return spec
 
 
 def estimate_queue_wait(model_name: str, queue_position: int) -> int:

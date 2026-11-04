@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { desktop } from "../../lib/desktop";
 import { useStore } from "../../lib/store";
 import { MODE_FLAGS } from "../../types/memex";
-import { runRoleModels, streamChat } from "../../lib/sse-stream";
+import { runRoleModels, runRoleRoutes, streamChat } from "../../lib/sse-stream";
 import { buildReviewPrompt, type ReviewFile } from "../../lib/review-prompt";
 import { MessageContent } from "../chat/MessageContent";
 import { PullRequestsView } from "./PullRequestsView";
@@ -67,15 +67,22 @@ function ChangesReview() {
   const runReview = async (targets: Change[]) => {
     if (!bridge || !project || !targets.length || running) return;
     setError(""); setReview(""); setPartial([]); setRunning(true);
+    let files: ReviewFile[];
     try {
-      const files: ReviewFile[] = [];
+      files = [];
       for (const change of targets.slice(0, MAX_FILES_PER_REVIEW)) {
         const read = await bridge.git.fileDiff(project, change.path, change.status === "untracked");
         files.push({ path: change.path, status: change.status, diff: read.diff, truncated: read.truncated });
       }
-      const skipped = targets.slice(MAX_FILES_PER_REVIEW).map((c) => c.path);
-      const { prompt, omitted } = buildReviewPrompt(basename(project), files);
-      setPartial([...omitted, ...skipped]);
+    } catch {
+      setRunning(false);
+      setError("Could not read the changes to review.");
+      return;
+    }
+    const skipped = targets.slice(MAX_FILES_PER_REVIEW).map((c) => c.path);
+    const { prompt, omitted } = buildReviewPrompt(basename(project), files);
+    setPartial([...omitted, ...skipped]);
+    try {
       let text = "";
       cancelRef.current = streamChat({
         messages: [{ role: "user", content: prompt }],
@@ -83,15 +90,16 @@ function ChangesReview() {
         modeFlags: MODE_FLAGS.chat,
         model: selectedModel,
         roleModels: await runRoleModels(),
+        roleRoutes: await runRoleRoutes(),
         onEvent: (event) => {
           if (event.type === "message" || event.type === "response") { text += event.content; setReview(text); }
         },
         onDone: () => { cancelRef.current = null; setRunning(false); },
         onError: (err) => { cancelRef.current = null; setRunning(false); setError(err.message); },
       });
-    } catch {
+    } catch (error) {
       setRunning(false);
-      setError("Could not read the changes to review.");
+      setError(error instanceof Error ? error.message : "Could not start the AI review.");
     }
   };
   const stop = () => { cancelRef.current?.(); cancelRef.current = null; setRunning(false); };

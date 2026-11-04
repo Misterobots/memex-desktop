@@ -149,5 +149,11 @@ class TestModelClient:
         assert "nvidia" in str(raised.value)
 
     def test_an_unauthenticated_session_cannot_reach_for_a_key(self, cold_catalogue, selection):
-        with pytest.raises(ProviderNotServed):
-            model_client(GATEWAY_ID, "")
+        # The connected provider must already be known before this can prove the
+        # missing-identity guard. A cold registry with no uid has no selection to
+        # consult and correctly cannot classify the id as provider-owned.
+        import providers.registry as registry
+        from unittest.mock import patch
+        with patch.object(registry, "provider_for", return_value="openrouter"):
+            with pytest.raises(ProviderNotServed):
+                model_client(GATEWAY_ID, "")

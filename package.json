@@ -1,6 +1,6 @@
 {
   "name": "memex-desktop",
-  "version": "0.1.142",
+  "version": "0.1.173",
   "description": "Memex Desktop — local-first AI development harness",
   "author": "Misterobots",
   "main": "dist-electron/main.js",
@@ -12,6 +12,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "package": "npm run typecheck && npm run build:electron && electron-builder",
+    "package:install:local": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/package-install-local.ps1",
     "start": "electron ."
   },
   "dependencies": {
@@ -60,8 +61,25 @@
       "quick.html"
     ],
     "extraResources": [
-      { "from": "runtime/agents", "to": "harness/agents", "filter": ["**/*", "!**/__pycache__/**", "!**/*.pyc"] },
-      { "from": "runtime/native", "to": "harness/native", "filter": ["**/*", "!**/__pycache__/**", "!**/*.pyc"] }
+      {
+        "from": "runtime/agents",
+        "to": "harness/agents",
+        "filter": [
+          "**/*",
+          "!scratchpad/**",
+          "!**/__pycache__/**",
+          "!**/*.pyc"
+        ]
+      },
+      {
+        "from": "runtime/native",
+        "to": "harness/native",
+        "filter": [
+          "**/*",
+          "!**/__pycache__/**",
+          "!**/*.pyc"
+        ]
+      }
     ],
     "fileAssociations": [
       {

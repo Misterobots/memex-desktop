@@ -9,7 +9,8 @@ single-agent DevHarness loop instead.
   * dev_mode + research_mode alone         -> not DevHarness, and still not swarm_mode,
                                               so church.py resolves it to RESEARCH
   * gauntlet_mode                          -> needs a bar (422 without one) and outranks DevHarness
-  * dev_mode alone with a real model       -> unchanged DevHarness loop
+  * dev_mode alone with a real model       -> DevHarness loop (legacy/external callers)
+  * dev_mode + code_coordinator            -> coordinator with project context
   * legacy wire values (the ``swarm`` model sentinel and the /swarm /build /plan
     /collective prefixes)                  -> still mean coordinator
 """
@@ -107,7 +108,7 @@ def test_research_only_turn_is_not_forced_into_swarm_mode():
     "/flow-batch-edit", "/flow-variants", "/agent-flows",
 ])
 def test_non_swarm_slash_commands_escape_the_dev_harness(cmd):
-    request = slash(f"{cmd} a topic", dev_mode=True)
+    request = slash(f"{cmd} a topic", dev_mode=True, code_coordinator=True)
     assert main._routes_to_dev_harness(request) is False
     # Escaping DevHarness must not silently promote them to a coordinator turn:
     # _swarm_turn feeds swarm_mode downstream, which would force COORDINATE.
@@ -115,11 +116,14 @@ def test_non_swarm_slash_commands_escape_the_dev_harness(cmd):
 
 
 def test_bare_slash_command_with_no_payload_still_escapes():
-    assert main._routes_to_dev_harness(slash("/cad", dev_mode=True)) is False
+    request = slash("/cad", dev_mode=True, code_coordinator=True)
+    assert main._routes_to_dev_harness(request) is False
+    assert main._swarm_turn(request) is False
 
 
 def test_unrecognized_slash_text_still_uses_the_code_loop():
-    assert main._routes_to_dev_harness(slash("/notes list my tasks", dev_mode=True)) is True
+    request = slash("/notes list my tasks", dev_mode=True)
+    assert main._routes_to_dev_harness(request) is True
 
 
 def test_legacy_collective_prefix_still_means_coordinator():
@@ -143,10 +147,23 @@ def test_swarm_model_sentinel_still_means_coordinator():
     assert main._routes_to_dev_harness(request) is False
 
 
-# --- acceptance 5: ordinary Code is unchanged ------------------------------
+# --- Code coordinator routing ----------------------------------------------
 
-def test_plain_code_turn_still_uses_the_dev_harness():
+def test_desktop_code_turn_reaches_coordinator_with_workspace_context():
+    request = req(dev_mode=True, code_coordinator=True, model="gemma4:26b")
+    assert main._swarm_turn(request) is True
+    assert main._routes_to_dev_harness(request) is False
+
+
+def test_recognized_non_coordinator_slash_does_not_get_overridden_by_code_default():
+    request = slash("/research find recent docs", dev_mode=True, code_coordinator=True)
+    assert main._swarm_turn(request) is False
+    assert main._routes_to_dev_harness(request) is False
+
+
+def test_legacy_dev_mode_without_code_coordinator_keeps_devharness():
     request = req(dev_mode=True, model="qwen3.8:27b")
+    assert main._swarm_turn(request) is False
     assert main._routes_to_dev_harness(request) is True
 
 

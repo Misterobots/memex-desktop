@@ -299,7 +299,7 @@ class ToolHookRegistry:
 
     @staticmethod
     def _handle_grpc_infer(args: dict[str, Any]) -> dict[str, Any]:
-        from grpc.client import get_grpc_client
+        from inference_grpc.client import get_grpc_client
         prompt = str(args.get("prompt", ""))
         model = str(args.get("model", ""))
         intent = str(args.get("intent", ""))
@@ -309,7 +309,7 @@ class ToolHookRegistry:
 
     @staticmethod
     def _handle_grpc_classify(args: dict[str, Any]) -> dict[str, Any]:
-        from grpc.client import get_grpc_client
+        from inference_grpc.client import get_grpc_client
         prompt = str(args.get("prompt", ""))
         result = get_grpc_client().classify(prompt=prompt)
         import json
@@ -317,14 +317,14 @@ class ToolHookRegistry:
 
     @staticmethod
     def _handle_grpc_models(args: dict[str, Any]) -> dict[str, Any]:
-        from grpc.client import get_grpc_client
+        from inference_grpc.client import get_grpc_client
         models = get_grpc_client().list_models()
         import json
         return {"isError": False, "content": [{"type": "text", "text": json.dumps(models, indent=2)}]}
 
     @staticmethod
     def _handle_grpc_health(args: dict[str, Any]) -> dict[str, Any]:
-        from grpc.client import get_grpc_client
+        from inference_grpc.client import get_grpc_client
         health = get_grpc_client().health_check()
         import json
         return {"isError": False, "content": [{"type": "text", "text": json.dumps(health, indent=2)}]}

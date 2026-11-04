@@ -41,7 +41,26 @@ _ROLE_CAPS: dict[str, list[str]] = {
 }
 
 
-def _run_worker(
+def _run_worker(session, worker_id, agent, prompt, child_token=None, role=None, scope=None):
+    """Record intent before dispatch and the outcome before accepting its result."""
+    worker = session.workers[worker_id]
+    if worker_id in session.restored_worker_ids:
+        if worker.state == WorkerState.COMPLETED:
+            return worker.result or ""
+        if worker.state != WorkerState.PENDING and worker_id not in session.replay_worker_ids:
+            raise RuntimeError(f"Worker {worker_id} was interrupted; explicit replay review is required")
+        prompt = getattr(worker, "prompt", None) or prompt
+    worker.prompt = prompt
+    worker.state = WorkerState.RUNNING
+    worker.started_at = time.time()
+    session.checkpoint()
+    try:
+        return _execute_worker(session, worker_id, agent, prompt, child_token, role, scope)
+    finally:
+        session.checkpoint()
+
+
+def _execute_worker(
     session: CoordinatorSession,
     worker_id: str,
     agent: "Agent | None",
@@ -90,6 +109,7 @@ def _run_worker(
                 session, worker_id, dh_role, scope or "unknown", prompt, DEV_TOOL_DEFINITIONS,
                 container_name=getattr(session, "container_name", None),
                 model_name=session.model_for_role(dh_role),
+                host_url=session.host_for_role(dh_role),
                 context_profile=getattr(session, "context_profile", None),
                 task_mode="project",
             )
@@ -186,7 +206,8 @@ def _run_worker(
 
 
 def _get_agent_for_role(role: str, session_id: str = None, scope: str = "unknown",
-                        model_name: str | None = None) -> Agent:
+                        model_name: str | None = None,
+                        host_url: str | None = None) -> Agent:
     """
     Factory: map coordinator roles to Agent_Swarm team agents.
 
@@ -195,14 +216,15 @@ def _get_agent_for_role(role: str, session_id: str = None, scope: str = "unknown
     """
     role_lower = role.lower()
     selected_model = model_name or ARCHITECT_MODEL
-    OLLAMA_HOST = os.getenv("OLLAMA_HOST", "http://localhost:11434")
+    def _host() -> str:
+        return host_url.rstrip("/") if host_url else get_swarm_worker_host(selected_model)
 
     if role_lower in ("architect", "coder", "devops"):
         if scope == "codebase":
             from leibniz_agent import get_architect_agent
-            return get_architect_agent(session_id=session_id, model_name=selected_model)
+            return get_architect_agent(session_id=session_id, model_name=selected_model, host_url=host_url)
         else:
-            host = get_swarm_worker_host(selected_model)
+            host = _host()
             return Agent(
                 name=f"{role.title()} Worker",
                 model=Ollama(id=selected_model, host=host, client_kwargs={"timeout": 300.0}),
@@ -215,7 +237,7 @@ def _get_agent_for_role(role: str, session_id: str = None, scope: str = "unknown
             )
 
     elif role_lower == "analyst":
-        host = get_swarm_worker_host(selected_model)
+        host = _host()
         return Agent(
             name="Data Analyst Worker",
             model=Ollama(id=selected_model, host=host, client_kwargs={"timeout": 300.0}),
@@ -224,7 +246,7 @@ def _get_agent_for_role(role: str, session_id: str = None, scope: str = "unknown
         )
 
     elif role_lower == "researcher":
-        host = get_swarm_worker_host(selected_model)
+        host = _host()
         return Agent(
             name="Research Worker",
             model=Ollama(id=selected_model, host=host, client_kwargs={"timeout": 300.0}),
@@ -238,7 +260,7 @@ def _get_agent_for_role(role: str, session_id: str = None, scope: str = "unknown
         )
 
     elif role_lower == "verifier":
-        host = get_swarm_worker_host(selected_model)
+        host = _host()
         return Agent(
             name="Verification Worker",
             model=Ollama(id=selected_model, host=host, client_kwargs={"timeout": 300.0}),
@@ -256,7 +278,7 @@ def _get_agent_for_role(role: str, session_id: str = None, scope: str = "unknown
         # with SWARM_DEVHARNESS_WORKERS=True is a bug (DevHarness would have
         # handled it).  With DevHarness off, return a minimal text-only agent
         # so the worker fails loudly rather than silently gaining file access.
-        host = get_swarm_worker_host(selected_model)
+        host = _host()
         return Agent(
             name=f"{role.title()} Worker (unknown role)",
             model=Ollama(id=selected_model, host=host, client_kwargs={"timeout": 300.0}),

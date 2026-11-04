@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import type { MessageEvent, Task, TaskWorker } from "../../types/memex";
-import { getTask, getTaskDiff, getTaskEvents, setTaskApproval, stopTask, taskEventsToMessageEvents, type TaskDiff } from "../../lib/tasks-api";
+import { getTask, getTaskDiff, getTaskEventsDetailed, setTaskApproval, stopTask, taskEventsToMessageEvents, type TaskDiff } from "../../lib/tasks-api";
 import { WebDiffViewer } from "./WebDiffViewer";
 import { PushPreviewModal } from "./PushPreviewModal";
 import { LiveActivity } from "../chat/LiveActivity";
@@ -20,6 +20,7 @@ export function TaskDetailPanel({ id, onClose, onChange }: {
   const [approving, setApproving] = useState(false);
   const [stopping, setStopping] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   // Gated GitHub push/PR (Phase F). Local-only: a page refresh losing the
   // shown PR link is acceptable — push/status exists for a defensive re-fetch
@@ -29,19 +30,42 @@ export function TaskDetailPanel({ id, onClose, onChange }: {
   const [pushedPrUrl,   setPushedPrUrl]   = useState<string | null>(null);
 
   const load = useCallback(async () => {
-    const [res, taskEvents] = await Promise.all([getTask(id), getTaskEvents(id)]);
-    if (!res) {
-      setLoadError("Could not load this task. Check the runtime connection and retry.");
-      return;
+    try {
+      const [res, taskEvents] = await Promise.all([getTask(id), getTaskEventsDetailed(id)]);
+      if (!res) {
+        setLoadError("Could not load this task or refresh its latest state. Check the runtime connection and retry.");
+        return;
+      }
+      setRun(res.run);
+      setWorkers(res.workers);
+      if (taskEvents.ok) {
+        setEvents(taskEventsToMessageEvents(taskEvents.events));
+        setLoadError(null);
+      } else {
+        setLoadError("Task details refreshed, but activity could not be refreshed. Check the runtime connection and retry.");
+      }
+    } catch {
+      setLoadError("Could not load this task or refresh its latest state. Check the runtime connection and retry.");
     }
-    setRun(res.run);
-    setWorkers(res.workers);
-    setEvents(taskEventsToMessageEvents(taskEvents));
-    setLoadError(null);
+  }, [id]);
+
+  const loadDiff = useCallback(async (isCurrent: () => boolean = () => true) => {
+    setDiffMsg(null);
+    try {
+      const { diff: nextDiff, status } = await getTaskDiff(id);
+      if (!isCurrent()) return;
+      if (nextDiff) { setDiff(nextDiff); setDiffMsg(null); }
+      else if (status === 409) setDiffMsg("Diff still being prepared…");
+      else if (status === 0) setDiffMsg("Could not load the diff. Check the runtime connection and retry.");
+      else setDiffMsg("No diff available.");
+    } catch {
+      if (!isCurrent()) return;
+      setDiffMsg("Could not load the diff. Check the runtime connection and retry.");
+    }
   }, [id]);
 
   useEffect(() => {
-    setRun(null); setEvents([]); setDiff(null); setDiffMsg(null); setLoadError(null);
+    setRun(null); setWorkers([]); setEvents([]); setDiff(null); setDiffMsg(null); setLoadError(null); setActionError(null);
     setPushModalOpen(false); setPushedPrUrl(null);
     void load();
   }, [load]);
@@ -58,26 +82,30 @@ export function TaskDetailPanel({ id, onClose, onChange }: {
     if (!run || run.status === "running") return;
     if (!run.has_diff) { setDiffMsg("No file changes recorded for this run."); return; }
     let alive = true;
-    (async () => {
-      const { diff, status } = await getTaskDiff(id);
-      if (!alive) return;
-      if (diff) setDiff(diff);
-      else if (status === 409) setDiffMsg("Diff still being prepared…");
-      else setDiffMsg("No diff available.");
-    })();
+    void loadDiff(() => alive);
     return () => { alive = false; };
-  }, [run?.status, run?.has_diff, id]);
+  }, [run?.status, run?.has_diff, loadDiff]);
 
   const stop = async () => {
     if (!run || run.status !== "running") return;
     setStopping(true);
-    if (await stopTask(id)) { await load(); onChange?.(); }
-    setStopping(false);
+    setActionError(null);
+    try {
+      if (await stopTask(id)) { await load(); onChange?.(); }
+      else setActionError("Could not stop this task. Check the runtime connection and retry.");
+    } catch {
+      setActionError("Could not stop this task. Check the runtime connection and retry.");
+    } finally { setStopping(false); }
   };
   const decide = async (decision: "approve" | "deny") => {
     setApproving(true);
-    if (await setTaskApproval(id, decision)) { await load(); onChange?.(); }
-    setApproving(false);
+    setActionError(null);
+    try {
+      if (await setTaskApproval(id, decision)) { await load(); onChange?.(); }
+      else setActionError(`Could not ${decision} this task. Check the runtime connection and retry.`);
+    } catch {
+      setActionError(`Could not ${decision} this task. Check the runtime connection and retry.`);
+    } finally { setApproving(false); }
   };
 
   if (!run && loadError) {
@@ -127,6 +155,7 @@ export function TaskDetailPanel({ id, onClose, onChange }: {
       {loadError && <div role="alert" className="border-b border-red-400/30 bg-red-400/10 px-4 py-2 text-xs text-red-200">
         {loadError} <button type="button" onClick={() => void load()} className="ml-2 underline hover:text-text">Retry</button>
       </div>}
+      {actionError && <div role="alert" className="border-b border-red-400/30 bg-red-400/10 px-4 py-2 text-xs text-red-200">{actionError}</div>}
 
       {run.status === "running" && (
         <div className="flex-shrink-0 border-b border-border/40 px-4 py-3">
@@ -190,7 +219,7 @@ export function TaskDetailPanel({ id, onClose, onChange }: {
             <div className="text-[10px] text-muted uppercase tracking-wide mb-1">
               Changes{diff?.truncated ? " (truncated)" : ""}
             </div>
-            {diff ? <WebDiffViewer diff={diff.diff_text} /> : <div className="text-xs text-muted">{diffMsg ?? "Loading diff…"}</div>}
+            {diff ? <WebDiffViewer diff={diff.diff_text} /> : <div className="text-xs text-muted">{diffMsg ?? "Loading diff…"}{diffMsg?.startsWith("Could not load") && <button type="button" onClick={() => void loadDiff()} className="ml-2 underline hover:text-text">Retry</button>}</div>}
           </div>
         )}
       </div>

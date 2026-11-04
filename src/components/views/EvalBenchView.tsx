@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { desktop }    from "../../lib/desktop";
-import { runRoleModels, streamChat } from "../../lib/sse-stream";
+import { runRoleModels, runRoleRoutes, streamChat } from "../../lib/sse-stream";
 import { useStore }   from "../../lib/store";
 import { modelsForArena } from "../../lib/model-arena";
 import { MODE_FLAGS, MODE_LABELS, modeLabel, type MemexMode } from "../../types/memex";
@@ -144,7 +144,7 @@ export function EvalBenchView() {
     const entrants = modelsForArena(selected);
     // Resolved once for the whole arena: the routing table is not expected to
     // change between entrants, and each entrant is the same run shape otherwise.
-    const roleModels = await runRoleModels();
+    const [roleModels, roleRoutes] = await Promise.all([runRoleModels(), runRoleRoutes()]);
     try {
       for (const model of entrants.length ? entrants : [selectedModel]) {
         let accumulated = "";
@@ -158,6 +158,7 @@ export function EvalBenchView() {
             mode:    selected.mode,
             model,
             roleModels,
+            roleRoutes,
             modeFlags: MODE_FLAGS[selected.mode] ?? {},
             onEvent: (ev) => {
               if (ev.type === "message" || ev.type === "response") {

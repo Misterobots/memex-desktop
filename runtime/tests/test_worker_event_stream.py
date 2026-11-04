@@ -132,13 +132,13 @@ def _kinds(events):
 
 
 def test_every_event_carries_the_worker_that_produced_it():
+    output = "Successfully wrote /workspace/user_projects/app/src/index.js"
     out = run_worker([
         Chunk("content", "I will "),
         Chunk("content", "create the entry file. "),
         Chunk("tool_start", "", tool_name="write_file",
-              tool_input={"path": "/workspace/user_projects/app/src/index.js"}),
-        Chunk("tool_result", "Successfully wrote /workspace/user_projects/app/src/index.js",
-              tool_name="write_file"),
+              tool_input={"path": "/workspace/user_projects/app/src/index.js"}, tool_call_id="call-1"),
+        Chunk("tool_result", output, tool_name="write_file", tool_call_id="call-1"),
     ])
     assert out["events"], "the worker published nothing at all"
     for ev in out["events"]:
@@ -148,7 +148,12 @@ def test_every_event_carries_the_worker_that_produced_it():
     assert ("agent_event", "status") in kinds        # the Started line
     assert ("tool_start", None) in kinds             # the write itself
     assert ("tool_result", None) in kinds
-    assert ("agent_event", "thinking") in kinds      # its prose, coalesced
+    assert ("agent_event", "progress") in kinds      # user-facing response prose
+    start = next(ev for ev in out["events"] if ev["type"] == "tool_start")
+    result = next(ev for ev in out["events"] if ev["type"] == "tool_result")
+    assert start["tool_input"] == {"path": "/workspace/user_projects/app/src/index.js"}
+    assert start["tool_call_id"] == "call-1"
+    assert result["content"] == output and result["tool_call_id"] == "call-1"
 
 
 def test_a_tool_event_names_the_path_it_touched():
@@ -158,15 +163,15 @@ def test_a_tool_event_names_the_path_it_touched():
     assert tool_start["content"] == "write_file /workspace/user_projects/app/src/index.js"
 
 
-def test_prose_between_two_boundaries_becomes_one_thinking_line():
+def test_prose_between_two_boundaries_is_preserved_as_progress():
     out = run_worker([
         Chunk("content", "planning "),
         Chunk("tool_start", "", tool_name="write_file", tool_input={"path": "/workspace/a"}),
         Chunk("content", "more "),
         Chunk("content", "reasoning"),
     ])
-    thinking = [ev["content"] for ev in out["events"] if ev.get("event_type") == "thinking"]
-    assert thinking == ["planning", "more reasoning"]
+    progress = [ev["content"] for ev in out["events"] if ev.get("event_type") == "progress"]
+    assert progress == ["planning ", "more ", "reasoning"]
     assert out["summary"] == "planning more reasoning"
 
 
@@ -204,16 +209,27 @@ def test_an_unnamed_worker_still_publishes_its_started_line():
     assert out["events"][0]["content"].startswith("Started [coder]")
 
 
-def test_a_worker_that_never_calls_a_tool_still_streams_reasoning():
-    # The first cut flushed the thinking buffer only at a tool boundary, so a research
-    # or perspective worker that answers in prose without touching a tool emitted
-    # nothing until it finished — the exact blank dock the owner re-reported.
-    # Each chunk is over _THINK_FLUSH_CHARS, so one line drains per chunk.
+def test_a_worker_without_tools_still_streams_its_user_facing_response():
     prose = [Chunk("content", "word " * 60) for _ in range(3)]
     out = run_worker(prose)
-    thinking = [ev for ev in out["events"] if ev.get("event_type") == "thinking"]
-    assert len(thinking) == 3, [ev.get("event_type") for ev in out["events"]]
-    # Depth at each yield: 1 = Started only, then one thinking line landed per chunk —
-    # so the reasoning reached the queue during the run, not as one burst at the end.
+    progress = [ev for ev in out["events"] if ev.get("event_type") == "progress"]
+    assert [ev["content"] for ev in progress] == ["word " * 60] * 3
     assert out["observed"] == [1, 2, 3], out["observed"]
     assert out["summary"] == ("word " * 180).strip()
+
+
+def test_streamed_text_is_not_duplicated_and_published_thinking_stays_separate():
+    visible = "I am checking the repository evidence now. " * 5
+    out = run_worker([
+        Chunk("generation_delta", data={"channel": "thinking", "text": "private internal reasoning"}),
+        Chunk("generation_delta", data={"channel": "text", "text": visible}),
+        Chunk("content", visible),
+    ])
+    progress = [ev for ev in out["events"] if ev.get("event_type") == "progress"]
+    assert "".join(ev["content"] for ev in progress) == visible
+    assert all(ev["worker_id"] == "w-42" and ev["pioneer_name"] == "Knuth" for ev in progress)
+    thinking = [ev for ev in out["events"] if ev["type"] == "generation_delta"]
+    assert len(thinking) == 1
+    assert thinking[0]["channel"] == "thinking"
+    assert thinking[0]["text"] == "private internal reasoning"
+    assert thinking[0]["worker_id"] == "w-42"

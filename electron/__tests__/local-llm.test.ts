@@ -11,8 +11,8 @@ describe("local LLM setup", () => {
   it("recommends a capable model for a 16 GB local GPU", () => {
     expect(recommendLocalModels([{ name: "RTX", vramGb: 16 }], 32)[0]?.model).toBe("qwen3:14b");
   });
-  it("recommends qwen3.8 for multi-GPU setups with 24 GB+ total VRAM", () => {
-    expect(recommendLocalModels([{ name: "RTX A", vramGb: 16 }, { name: "RTX B", vramGb: 16 }], 32)[0]?.model).toBe("qwen3.8:27b");
+  it("does not treat VRAM across separate GPUs as one automatically addressable pool", () => {
+    expect(recommendLocalModels([{ name: "RTX A", vramGb: 16 }, { name: "RTX B", vramGb: 16 }], 32)[0]?.model).toBe("qwen3:14b");
   });
   it("recommends a small model when local hardware is constrained", () => {
     expect(recommendLocalModels([], 16)[0]?.model).toBe("gemma4:e4b");
@@ -26,17 +26,23 @@ describe("local LLM setup", () => {
 describe("GPU memory detection", () => {
   const GiB = 1024 ** 3;
 
-  it("reads nvidia-smi MiB totals as GB", () => {
-    const stdout = "0, GPU-aaaa, NVIDIA GeForce RTX 5060 Ti, 16311\r\n1, GPU-bbbb, NVIDIA GeForce RTX 5060 Ti, 16311\r\n";
+  it("reads per-device identity, total and used memory, and utilization", () => {
+    const stdout = "0, GPU-aaaa, NVIDIA GeForce RTX 5060 Ti, 16311, 8192, 21\r\n1, GPU-bbbb, NVIDIA GeForce RTX 5060 Ti, 16311, 12288, 94\r\n";
     expect(parseNvidiaSmiCsv(stdout)).toEqual([
-      { name: "NVIDIA GeForce RTX 5060 Ti", vramGb: 15.9, index: 0, id: "nvidia:GPU-aaaa", selectionSupported: true },
-      { name: "NVIDIA GeForce RTX 5060 Ti", vramGb: 15.9, index: 1, id: "nvidia:GPU-bbbb", selectionSupported: true },
+      { name: "NVIDIA GeForce RTX 5060 Ti", vramGb: 15.9, memoryUsedGb: 8, utilizationPercent: 21, index: 0, id: "nvidia:GPU-aaaa", selectionSupported: true },
+      { name: "NVIDIA GeForce RTX 5060 Ti", vramGb: 15.9, memoryUsedGb: 12, utilizationPercent: 94, index: 1, id: "nvidia:GPU-bbbb", selectionSupported: true },
     ]);
   });
 
   it("does not make a GPU targetable when the driver cannot supply a UUID", () => {
     expect(parseNvidiaSmiCsv("0, N/A, RTX 4090, 24576\n")).toEqual([
       { name: "RTX 4090", vramGb: 24, index: 0 },
+    ]);
+  });
+
+  it("leaves dynamic telemetry unknown when the driver reports N/A", () => {
+    expect(parseNvidiaSmiCsv("0, GPU-aaaa, RTX, 16311, N/A, N/A\n")).toEqual([
+      { name: "RTX", vramGb: 15.9, index: 0, id: "nvidia:GPU-aaaa", selectionSupported: true },
     ]);
   });
 

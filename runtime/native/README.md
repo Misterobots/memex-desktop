@@ -19,6 +19,9 @@ Windows x64. It downloads wheels only, emits the transitive hash lock from their
 distribution. The supplied archive must use the official `python/python.exe` layout; this makes the install layout
 explicit and independently testable.
 
-`python/`, `wheelhouse/`, and the generated `.lock` file are ignored by Git because they are large release artifacts.
-They must be produced by the release pipeline and retained with that release's evidence—not silently fetched by an
-installed copy of Memex.
+`python/` and `wheelhouse/` are ignored release artifacts. The generated `.lock` file and manifest are tracked.
+The builder writes the lock as UTF-8 bytes with LF line endings so its manifest hash remains valid after Git checkout
+on Windows. Do not repair a mismatch by weakening the provisioner's integrity check: regenerate the lock from the
+reviewed wheels and hash the exact bytes shipped.
+Payload artifacts must be produced by the release pipeline and retained with that release's evidence—not silently
+fetched by an installed copy of Memex.

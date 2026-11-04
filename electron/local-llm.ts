@@ -10,6 +10,10 @@ export interface LocalServiceStatus { url: string; reachable: boolean; }
 export interface LocalGpu {
   name: string;
   vramGb: number;
+  /** Current allocator use reported by the device driver. Missing means unsupported. */
+  memoryUsedGb?: number;
+  /** Current utilization percent reported by the device driver. Missing means unsupported. */
+  utilizationPercent?: number;
   /** Stable identity for saved targeting. Ordinal indexes are display-only. */
   id?: string;
   index?: number;
@@ -44,9 +48,8 @@ export const LOCAL_SERVICE_DEFAULTS = {
 
 export function recommendLocalModels(gpus: LocalGpu[], systemRamGb: number): LocalModelRecommendation[] {
   const vramGb = Math.max(0, ...gpus.map((gpu) => gpu.vramGb));
-  const totalVram = gpus.reduce((sum, gpu) => sum + gpu.vramGb, 0);
-  if (totalVram >= 24) return [
-    { model: "qwen3.8:27b", label: "Best quality", reason: "Full 27B reasoning model for setups with 24 GB+ total VRAM across GPUs." },
+  if (vramGb >= 24) return [
+    { model: "qwen3.8:27b", label: "Best quality", reason: "Full 27B reasoning model for a single GPU with 24 GB+ VRAM; multi-GPU placement depends on the configured inference engine." },
     { model: "qwen3:14b", label: "Faster alternative", reason: "Strong general model that leaves headroom for concurrent image and coding tools." },
   ];
   if (vramGb >= 16) return [
@@ -102,7 +105,7 @@ function parseCsvRow(line: string): string[] {
   return fields;
 }
 
-/** `nvidia-smi --query-gpu=index,uuid,name,memory.total --format=csv,noheader,nounits`. */
+/** `nvidia-smi --query-gpu=index,uuid,name,memory.total,memory.used,utilization.gpu --format=csv,noheader,nounits`. */
 export function parseNvidiaSmiCsv(stdout: string): LocalGpu[] {
   const gpus: LocalGpu[] = [];
   for (const line of stdout.split(/\r?\n/)) {
@@ -116,9 +119,17 @@ export function parseNvidiaSmiCsv(stdout: string): LocalGpu[] {
     const name = legacy ? fields[0] : fields[2];
     const mib = Number((legacy ? fields[1] : fields[3])?.replace(/[^0-9.]/g, ""));
     if (!name || !Number.isFinite(mib) || mib <= 0) continue;
+    const numericField = (raw: string | undefined) => {
+      const value = raw?.trim();
+      return value && /^\d+(?:\.\d+)?$/.test(value) ? Number(value) : Number.NaN;
+    };
+    const usedMib = numericField(fields[4]);
+    const utilization = numericField(fields[5]);
     gpus.push({
       name,
       vramGb: Math.round((mib / 1024) * 10) / 10,
+      ...(Number.isFinite(usedMib) && usedMib >= 0 ? { memoryUsedGb: Math.round((usedMib / 1024) * 10) / 10 } : {}),
+      ...(Number.isFinite(utilization) && utilization >= 0 && utilization <= 100 ? { utilizationPercent: utilization } : {}),
       ...(Number.isInteger(index) && index! >= 0 ? { index } : {}),
       ...(uuid && uuid !== "N/A" ? { id: `nvidia:${uuid}`, selectionSupported: true } : {}),
     });
@@ -157,7 +168,7 @@ export function parseSystemProfilerGpus(stdout: string): LocalGpu[] {
   });
 }
 
-const NVIDIA_SMI_ARGS = ["--query-gpu=index,uuid,name,memory.total", "--format=csv,noheader,nounits"];
+const NVIDIA_SMI_ARGS = ["--query-gpu=index,uuid,name,memory.total,memory.used,utilization.gpu", "--format=csv,noheader,nounits"];
 const WMI_COMMAND = "Get-CimInstance Win32_VideoController | Select-Object Name,AdapterRAM | ConvertTo-Json -Compress";
 
 /** Ordered probes for a platform. A tool that reports real memory outranks one that can only report a saturated ceiling. */
@@ -198,11 +209,11 @@ export async function inspectLocalLlm(
   deps: DiscoveryDeps,
   configured: { ollama?: string[]; llamaCpp?: string[] } = {},
 ): Promise<LocalLlmInspection> {
-  const [gpus, engines, openWebUiReachable, comfyUiReachable, harnessReachable, memoryUrl] = await Promise.all([
+  const [gpus, engines, openWebUiReachable, comfyUiReachable, memoryUrl] = await Promise.all([
     detectGpus(),
     discoverEngines({ ollama: { configuredUrls: configured.ollama }, llamaCpp: { configuredUrls: configured.llamaCpp } }, deps),
     reachable(LOCAL_SERVICE_DEFAULTS.openWebUi, "/api/config"),
-    reachable(LOCAL_SERVICE_DEFAULTS.comfyUi, "/system_stats"), reachable(LOCAL_SERVICE_DEFAULTS.harness, "/api/v1/health/nodes"),
+    reachable(LOCAL_SERVICE_DEFAULTS.comfyUi, "/system_stats"),
     probeFirst({ candidates: loopbackCandidates(MEMPALACE_PORT), path: "/health", fetchFn: (url, init) => fetch(url, init), timeoutMs: 1_500 }),
   ]);
   const ollama = engines.find((engine) => engine.kind === "ollama");

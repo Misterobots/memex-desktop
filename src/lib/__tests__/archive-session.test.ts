@@ -35,6 +35,20 @@ afterEach(() => {
 });
 
 describe("archiving a session", () => {
+  it("serializes overlapping conversation snapshots", async () => {
+    let releasePush: () => void = () => {};
+    holdPuts = new Promise<void>((resolve) => { releasePush = resolve; });
+    try {
+      pushSession(seed("ordered") as never);
+      vi.advanceTimersByTime(1200);
+      pushSession({ ...seed("ordered"), title: "Completed reply", updatedAt: 2 } as never);
+      vi.advanceTimersByTime(1200);
+      expect(calls.filter((call) => call.method === "PUT" && call.url.endsWith("/ordered"))).toHaveLength(1);
+      holdPuts = null;
+      releasePush();
+      await vi.waitFor(() => expect(calls.filter((call) => call.method === "PUT" && call.url.endsWith("/ordered"))).toHaveLength(2));
+    } finally { holdPuts = null; releasePush(); }
+  });
   it("tells the backend, from the store action itself", async () => {
     // The bug: the sidebar's Archive buttons called deleteSession only, so the
     // backend row survived and the startup pull re-added the session.

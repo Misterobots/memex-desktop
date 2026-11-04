@@ -1,4 +1,8 @@
+import { ModelThinking, thinkingText, groupThinkingEvents } from "./ModelThinking";
+import { useState } from "react";
 import type { MessageEvent } from "../../types/memex";
+import { activityPresentation, isPrivateThought } from "../../lib/workspace-outputs";
+import { ToolPayload } from "./LiveActivity";
 
 type AgentState = "working" | "complete" | "failed" | "waiting";
 
@@ -32,6 +36,10 @@ function workerId(candidate: Record<string, unknown>): string | undefined {
   return text(candidate.worker_id ?? candidate.id ?? candidate.agent_id ?? candidate.pioneer_name ?? candidate.agent_name ?? candidate.role);
 }
 
+function isControlWorkerId(id: string): boolean {
+  return /^(coordinator|system|sessionagent|orchestrator)$/i.test(id.trim());
+}
+
 /**
  * Preserve the coordinator's worker plan and attach subsequent worker-only
  * execution updates to it. Plain response chunks remain in the assistant
@@ -43,13 +51,19 @@ export function agentWorkFromEvents(events: MessageEvent[]): AgentWork[] {
     const id = workerId(candidate);
     if (!id) return;
     const prior = agents.get(id);
+    const reportedState = stateFor(candidate.status ?? candidate.state ?? candidate.event_type ?? prior?.state);
+    const terminal = prior?.state === "complete" || prior?.state === "failed";
     const work: AgentWork = {
       id,
       name: text(candidate.pioneer_name ?? candidate.agent_name ?? candidate.name) ?? prior?.name ?? text(candidate.role) ?? "Worker",
       role: text(candidate.role) ?? prior?.role,
       task: text(candidate.task ?? candidate.current_task ?? candidate.phase_name) ?? prior?.task,
       parentId: text(candidate.parent_worker_id ?? candidate.parentWorkerId ?? candidate.parent_id) ?? prior?.parentId,
-      state: stateFor(candidate.status ?? candidate.state ?? candidate.event_type ?? prior?.state),
+      // Late worker traces can arrive after the runtime's typed terminal event.
+      // Keep terminal state monotonic so old tool/thought packets cannot make a
+      // finished Pioneer look active again.
+      state: terminal && (reportedState === "working" || reportedState === "waiting")
+        ? prior.state : reportedState,
       events: prior?.events ?? [],
     };
     if (event && !work.events.includes(event)) work.events = [...work.events, event];
@@ -69,19 +83,18 @@ export function agentWorkFromEvents(events: MessageEvent[]): AgentWork[] {
       });
       continue;
     }
+    // Only typed worker creation, an explicit worker identity, or a worker
+    // trace with that identity belongs in this roster. Coordinator and System
+    // narration is control-plane activity; treating agent_name as an identity
+    // made it count as a Pioneer and left the header at "N working" after all
+    // real workers had completed.
     const workerUpdate = rawType === "swarm_worker_created"
-      || event.type === "agent_event"
-      || event.type === "thought"
-      || event.type === "tool_call_start"
-      || event.type === "tool_call_result"
-      || Boolean(data.worker_id);
+      || Boolean(data.worker_id ?? data.workerId ?? data.agent_id);
     if (workerUpdate) {
-      const id = workerId(data) ?? workerId(event as unknown as Record<string, unknown>);
-      if (id && id !== "coordinator") {
+      const id = workerId(data);
+      if (id && !isControlWorkerId(id)) {
         hasRealWorkers = true;
         upsert({ ...data, pioneer_name: event.pioneer_name ?? data.pioneer_name, agent_name: event.agent_name ?? data.agent_name }, event);
-      } else if (!id && (event.type === "thought" || event.type === "tool_call_start" || event.type === "tool_call_result")) {
-        upsert({ ...data, id: "coordinator", name: "Coordinator", role: "orchestrator" }, event);
       }
     }
   }
@@ -98,6 +111,50 @@ const dot: Record<AgentState, string> = {
   failed: "bg-red",
   waiting: "bg-yellow",
 };
+
+function WorkerEventList({ events }: { events: MessageEvent[] }) {
+  const [visibleCount, setVisibleCount] = useState(12);
+  const shown = groupThinkingEvents(events).filter((event) => {
+    if (thinkingText(event) !== undefined) return true;
+    if (isPrivateThought(event)) return false;
+    const data = record(event.data);
+    const rawType = String(data.type ?? event.type);
+    const eventType = String(data.event_type ?? data.kind ?? "");
+    const tool = ["tool_start", "tool_progress", "tool_result", "tool_approval_needed", "tool_call_start", "tool_call_result"].includes(rawType)
+      || ["tool", "tool_start", "tool_progress", "tool_use", "tool_result", "tool_approval_needed"].includes(eventType);
+    return Boolean(event.content?.trim() || tool);
+  });
+  const visible = shown.slice(-visibleCount);
+  return <>
+    {shown.length > visible.length && <button type="button" onClick={() => setVisibleCount((count) => count + 12)} className="mb-1 text-[10px] text-accent hover:underline">Show {shown.length - visible.length} earlier updates</button>}
+    <ol className="ml-3.5 border-l border-border/60 pl-2.5 pb-1.5 text-muted">
+      {visible.length ? visible.map((event, index) => {
+        if (thinkingText(event) !== undefined) return <li key={index}><ModelThinking events={[event]} /></li>;
+        const rawType = String(event.data?.type ?? event.type);
+        const eventType = String(event.data?.event_type ?? event.data?.kind ?? "");
+        const isSafeSummary = (event.type === "thought" || rawType === "thought" || rawType === "thinking" || eventType === "thought" || eventType === "thinking")
+          && event.data?.safe_summary === true;
+        if (isSafeSummary) return <li key={index} className="py-0.5 leading-5">
+          <details className="text-xs">
+            <summary className="cursor-pointer text-blue-100">Progress summary</summary>
+            <p className="ml-2 mt-1 border-l border-blue-300/35 pl-2 text-muted">{event.content}</p>
+          </details>
+        </li>;
+        const tool = activityPresentation(event);
+        if (tool.tone !== "tool") return <li key={index} className="py-0.5 leading-5">{event.content}</li>;
+        return <li key={index} className="py-0.5 leading-5">
+          <details className="rounded-md border border-border/60 bg-surface2/40 px-2 py-1">
+            <summary className="cursor-pointer">{tool.title}</summary>
+            {tool.input ? <ToolPayload label="Input" value={tool.input} />
+              : tool.command && <ToolPayload label="Input" value={tool.command} />}
+            {tool.output && <ToolPayload label="Output" value={tool.output} />}
+            {tool.detail && tool.detail !== "Tool output" && <p className="mt-1 text-muted">{tool.detail}</p>}
+          </details>
+        </li>;
+      }) : <li className="py-0.5">Awaiting its first work update.</li>}
+    </ol>
+  </>;
+}
 
 export function AgentWorkTrace({ events, active }: { events: MessageEvent[]; active: boolean }) {
   const agents = agentWorkFromEvents(events);
@@ -118,17 +175,10 @@ export function AgentWorkTrace({ events, active }: { events: MessageEvent[]; act
           <span className="ml-auto text-muted transition-transform group-open:rotate-90">›</span>
         </summary>
         {agent.task && <p className="ml-3.5 pb-1 text-muted">{agent.task}</p>}
-        <ol className="ml-3.5 border-l border-border/60 pl-2.5 pb-1.5 text-muted">
-          {(() => {
-            // An event with no text is not a sentence to invent. This used to render
-            // "Worker status updated." for every empty one, which is what a recorded
-            // run showed for every Pioneer — a fabricated line hiding a missing payload.
-            const shown = agent.events.filter((event) => event.content?.trim()).slice(-12);
-            return shown.length
-              ? shown.map((event, index) => <li key={index} className="py-0.5 leading-5">{event.content}</li>)
-              : <li className="py-0.5">Awaiting its first work update.</li>;
-          })()}
-        </ol>
+        <p className="ml-3.5 pb-1 text-muted">{agent.state === "working" && !active ? "Run ended; worker completion was not reported" : agent.state}
+          {agent.events.at(-1)?.receivedAt ? <time className="ml-2" dateTime={new Date(agent.events.at(-1)!.receivedAt!).toISOString()}>Last update {new Date(agent.events.at(-1)!.receivedAt!).toLocaleTimeString()}</time> : null}
+        </p>
+        <WorkerEventList events={agent.events} />
         {children.length > 0 && <div className="mt-1 space-y-1">{children.map((child) => renderAgent(child, depth + 1, nextAncestry))}</div>}
       </details>
     );

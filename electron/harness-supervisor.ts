@@ -224,11 +224,18 @@ export class HarnessSupervisor {
     const secret = this.deps.randomSecret();
     const baseUrl = `http://127.0.0.1:${port}`;
     const launch = (this.cfg.launch ?? defaultLaunch(this.cfg.python, this.cfg.agentsDir))(port);
+    const childEnv = childEnvironment(this.cfg.parentEnv, this.cfg.env, secret, port);
+    // Keep the working directory at agentsDir for legacy top-level imports
+    // (metrics, dispatcher, etc.), while making the parent package root
+    // available for absolute imports such as agents.coordination. This path
+    // is app-derived and added only after inherited PYTHONPATH was removed.
+    const packageRoot = this.cfg.agentsDir.replace(/[\\/]+agents$/i, "");
+    if (packageRoot !== this.cfg.agentsDir) childEnv.PYTHONPATH = packageRoot;
     this.set("starting");
     let exit: { code: number | null; signal: string | null } | null = null;
     let child: ChildLike;
     try {
-      child = this.deps.spawn(launch.command, launch.args, { cwd: launch.cwd, env: childEnvironment(this.cfg.parentEnv, this.cfg.env, secret, port) });
+      child = this.deps.spawn(launch.command, launch.args, { cwd: launch.cwd, env: childEnv });
     } catch (e: any) {
       return { ready: false, reason: `could not start ${launch.command}: ${e?.message ?? e}`, ranMs: 0 };
     }

@@ -26,6 +26,10 @@ export interface McpClientConfig {
   promptsSupported: boolean;
 }
 
+export interface ExternalMcpServerStatus {
+  id: string; name: string; enabled: boolean; connected: boolean; toolCount: number; error?: string | null;
+}
+
 function transportOf(value: unknown): McpTransport {
   if (value === "http" || value === "sse" || value === "websocket" || value === "stdio") return value;
   return "unknown";
@@ -70,5 +74,16 @@ export async function getMcpClientConfig(): Promise<Record<string, unknown> | nu
   try {
     const response = await apiFetch(`${getAgentRuntime()}/api/v1/mcp/client-config`, { signal: AbortSignal.timeout(8000) });
     return response.ok ? await response.json() as Record<string, unknown> : null;
+  } catch { return null; }
+}
+
+export async function getExternalMcpStatus(): Promise<ExternalMcpServerStatus[] | null> {
+  try {
+    const response = await apiFetch(`${getAgentRuntime()}/api/v1/mcp/external/status`, { signal: AbortSignal.timeout(30000) });
+    if (!response.ok) return null;
+    const raw = await response.json() as { servers?: unknown };
+    return Array.isArray(raw.servers) ? raw.servers.filter((item): item is ExternalMcpServerStatus =>
+      !!item && typeof item === "object" && typeof (item as ExternalMcpServerStatus).id === "string" &&
+      typeof (item as ExternalMcpServerStatus).connected === "boolean") : [];
   } catch { return null; }
 }

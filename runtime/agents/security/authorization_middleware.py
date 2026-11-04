@@ -44,6 +44,8 @@ class AuthorizationMiddleware(BaseHTTPMiddleware):
         '/ready',
         '/metrics',
         '/api/v1/health',
+        # Static provider catalog contains no account or credential state.
+        '/api/v1/provider-keys/providers',
     }
     
     # Routes that require authentication
@@ -57,7 +59,6 @@ class AuthorizationMiddleware(BaseHTTPMiddleware):
 
     TOKEN_PROFILE_UNKNOWN = "unknown"
     TOKEN_PROFILE_USER = "user"
-    TOKEN_PROFILE_WORKLOAD = "workload"
     
     def __init__(self, app, enforcement_mode: Optional[str] = None):
         super().__init__(app)
@@ -261,7 +262,7 @@ class AuthorizationMiddleware(BaseHTTPMiddleware):
             if endpoint_class in {self.ENDPOINT_CLASS_USER, self.ENDPOINT_CLASS_ADMIN}:
                 agent_card = self.validator.validate_user_token(token)
             elif endpoint_class == self.ENDPOINT_CLASS_INTERNAL:
-                agent_card = self.validator.validate_workload_token(token)
+                agent_card = self.validator.validate_user_token(token)
             else:
                 agent_card = self.validator.validate_token(token)
             return agent_card
@@ -316,21 +317,13 @@ class AuthorizationMiddleware(BaseHTTPMiddleware):
             return self.TOKEN_PROFILE_UNKNOWN
 
         issuer = str(claims.get("iss", ""))
-        subject = str(claims.get("sub", ""))
-        spiffe_id = str(claims.get("spiffe_id", ""))
         algorithm = str(header.get("alg", "")).upper()
 
         if issuer == "home-ai-lab-token-issuer":
             return self.TOKEN_PROFILE_USER
 
-        if subject.startswith("spiffe://") or spiffe_id.startswith("spiffe://"):
-            return self.TOKEN_PROFILE_WORKLOAD
-
-        if issuer.startswith("spiffe://") or "spire" in issuer.lower() or "spiffe" in issuer.lower():
-            return self.TOKEN_PROFILE_WORKLOAD
-
         if algorithm in {"RS256", "RS384", "RS512", "ES256", "ES384", "ES512"}:
-            return self.TOKEN_PROFILE_WORKLOAD
+            return self.TOKEN_PROFILE_UNKNOWN
 
         if algorithm == "HS256":
             return self.TOKEN_PROFILE_USER
@@ -346,7 +339,7 @@ class AuthorizationMiddleware(BaseHTTPMiddleware):
             return token_profile != self.TOKEN_PROFILE_USER
 
         if endpoint_class == self.ENDPOINT_CLASS_INTERNAL:
-            return token_profile != self.TOKEN_PROFILE_WORKLOAD
+            return token_profile != self.TOKEN_PROFILE_USER
 
         return False
     

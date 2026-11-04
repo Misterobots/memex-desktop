@@ -7,7 +7,7 @@ import re as _re
 import requests
 from ollama import Client
 
-from config import COORDINATOR_MODEL
+from config import COORDINATOR_MODEL, get_ollama_options
 from logger_setup import setup_logger
 from utils.gpu_queue import call_with_model_fallback, get_swarm_worker_host, select_available_model
 from providers.streaming import stream_generate
@@ -18,7 +18,8 @@ logger = setup_logger("Lamport")
 
 
 def _decompose_task(user_input: str, history_context: str = "", already_steered: bool = False,
-                    model_name: str | None = None, has_repo: bool = False) -> dict:
+                    model_name: str | None = None, has_repo: bool = False,
+                    host_url: str | None = None) -> dict:
     """
     Use LLM to decompose a complex task into subtasks.
     Returns dict with research_tasks, implementation_tasks, verification_criteria.
@@ -33,7 +34,7 @@ def _decompose_task(user_input: str, history_context: str = "", already_steered:
     # We resolve model+host once here for prompt-shaping logs etc., but the
     # actual call below uses call_with_model_fallback so it can re-select
     # if the chosen model 500s/OOMs at inference time.
-    decompose_model, host = select_available_model(_preferred, [_fallback, "qwen3:8b"])
+    decompose_model, host = (_preferred, host_url.rstrip("/")) if host_url else select_available_model(_preferred, [_fallback, "qwen3:8b"])
 
     system_prompt = (
         "You are a task decomposition engine. Given a complex task, break it into phases.\n"
@@ -142,14 +143,18 @@ def _decompose_task(user_input: str, history_context: str = "", already_steered:
                 "system": system_prompt,
                 "format": "json",
                 "think": False,
-                "options": {"temperature": 0.3, "num_predict": 2048},
+                # num_ctx pinned so the coordinator keeps one resident load: without it
+                # Ollama uses its 32k default and reloads between decompose and synthesis.
+                "options": {"temperature": 0.3, "num_predict": 2048,
+                            "num_ctx": get_ollama_options(model_name)["num_ctx"]},
             },
             first_budget=float(os.getenv("MEMEX_MODEL_FIRST_BUDGET_SECS", 900)),
             idle_budget=float(os.getenv("MEMEX_MODEL_IDLE_BUDGET_SECS", 120)),
         )
 
     try:
-        resp = call_with_model_fallback(_preferred, [_fallback, "qwen3:8b"], _call)
+        # An explicit lane is a hard assignment: do not retry another model or host.
+        resp = _call(_preferred, host) if host_url else call_with_model_fallback(_preferred, [_fallback, "qwen3:8b"], _call)
         # Track which model actually serviced the request for downstream logs.
         try:
             decompose_model = resp.json().get("model", decompose_model)
@@ -253,7 +258,8 @@ def _decompose_task(user_input: str, history_context: str = "", already_steered:
 
 
 def _decompose_task_perspectives(user_input: str, history_context: str = "",
-                                 model_name: str | None = None) -> dict:
+                                 model_name: str | None = None,
+                                 host_url: str | None = None) -> dict:
     """
     Ask the LLM whether a topic is multi-faceted and, if so, which perspectives apply.
 
@@ -268,7 +274,7 @@ def _decompose_task_perspectives(user_input: str, history_context: str = "",
         }
     """
     _model = model_name or COORDINATOR_MODEL
-    _host = get_swarm_worker_host(_model)
+    _host = host_url.rstrip("/") if host_url else get_swarm_worker_host(_model)
     # Pass timeout to the Client constructor — the ollama Python client does not
     # accept timeout as a keyword argument on individual chat/generate calls.
     # 120s gives large models (gemma4:31b, qwen3.6:27b) enough time for a cold VRAM load.
@@ -320,7 +326,8 @@ def _decompose_task_perspectives(user_input: str, history_context: str = "",
             model=_model,
             messages=[{"role": "user", "content": prompt}],
             format=schema,
-            options={"temperature": 0.2, "num_predict": 1200},
+            options=get_ollama_options(_model, temperature=0.2, num_predict=1200),
+            think=False,
         )
         raw = resp["message"]["content"] if isinstance(resp, dict) else resp.message.content
         return json.loads(raw)

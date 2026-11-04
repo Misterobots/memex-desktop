@@ -1,5 +1,5 @@
 """
-Tests for agents/grpc/client.py — OpenClaude gRPC Client.
+Tests for agents/inference_grpc/client.py — OpenClaude gRPC Client.
 
 Tests the client wrapper logic with mocked gRPC and fallback to ModelRouter.
 All network calls are mocked.
@@ -21,8 +21,8 @@ def fresh_model_router():
     import importlib
 
     def reset():
-        # the client imports it as agents.grpc.model_router, the tests as grpc.model_router: two module objects
-        for name in ("grpc.model_router", "agents.grpc.model_router"):
+        # the client imports it as agents.inference_grpc.model_router, the tests as inference_grpc.model_router: two module objects
+        for name in ("inference_grpc.model_router", "agents.inference_grpc.model_router"):
             try:
                 importlib.import_module(name)._router_instance = None
             except ImportError:
@@ -39,21 +39,21 @@ def fresh_model_router():
 
 class TestGrpcClientInit:
     def test_default_config(self):
-        from grpc.client import GrpcClient
+        from inference_grpc.client import GrpcClient
         c = GrpcClient(enabled=False)
         assert c._host == ""          # no gateway machine until one is configured
         assert c._port == 50051
         assert c._enabled is False
 
     def test_custom_config(self):
-        from grpc.client import GrpcClient
+        from inference_grpc.client import GrpcClient
         c = GrpcClient(host="10.0.0.1", port=9090, timeout=60, enabled=False)
         assert c._host == "10.0.0.1"
         assert c._port == 9090
         assert c._timeout == 60
 
     def test_grpc_not_available_when_disabled(self):
-        from grpc.client import GrpcClient
+        from inference_grpc.client import GrpcClient
         c = GrpcClient(enabled=False)
         assert c.grpc_available is False
 
@@ -63,10 +63,10 @@ class TestGrpcClientInit:
 # ---------------------------------------------------------------------------
 
 class TestGrpcClientFallback:
-    @patch("grpc.model_router.requests.get")
-    @patch("grpc.model_router.requests.post")
+    @patch("inference_grpc.model_router.requests.get")
+    @patch("inference_grpc.model_router.requests.post")
     def test_infer_fallback(self, mock_post, mock_get):
-        from grpc.client import GrpcClient
+        from inference_grpc.client import GrpcClient
         mock_get.return_value = MagicMock(
             status_code=200,
             json=lambda: {"models": [{"name": "qwen3:14b"}]}
@@ -81,11 +81,11 @@ class TestGrpcClientFallback:
         assert result["content"] == "Fallback response"
         assert result["model_used"] == "qwen3:14b"
 
-    @patch("grpc.model_router.requests.get")
-    @patch("grpc.model_router.requests.post")
+    @patch("inference_grpc.model_router.requests.get")
+    @patch("inference_grpc.model_router.requests.post")
     def test_infer_stream_fallback(self, mock_post, mock_get):
         import json
-        from grpc.client import GrpcClient
+        from inference_grpc.client import GrpcClient
         mock_get.return_value = MagicMock(
             status_code=200,
             json=lambda: {"models": [{"name": "qwen3:14b"}]}
@@ -105,11 +105,11 @@ class TestGrpcClientFallback:
         assert chunks[0]["content"] == "chunk1"
         assert chunks[1]["done"] is True
 
-    @patch("grpc.model_router.requests.get")
-    @patch("grpc.model_router.requests.post")
+    @patch("inference_grpc.model_router.requests.get")
+    @patch("inference_grpc.model_router.requests.post")
     def test_classify_fallback(self, mock_post, mock_get):
-        from grpc.client import GrpcClient
-        from grpc.model_router import ROUTER_MODEL
+        from inference_grpc.client import GrpcClient
+        from inference_grpc.model_router import ROUTER_MODEL
         mock_get.return_value = MagicMock(
             status_code=200,
             json=lambda: {"models": [{"name": ROUTER_MODEL}]}
@@ -123,10 +123,10 @@ class TestGrpcClientFallback:
         result = client.classify(prompt="Write a function")
         assert result["intent"] == "CODE"
 
-    @patch("grpc.model_router.requests.get")
+    @patch("inference_grpc.model_router.requests.get")
     def test_list_models_fallback(self, mock_get):
-        from grpc.client import GrpcClient
-        from grpc.model_router import ROUTER_MODEL
+        from inference_grpc.client import GrpcClient
+        from inference_grpc.model_router import ROUTER_MODEL
         mock_get.return_value = MagicMock(
             status_code=200,
             json=lambda: {"models": [{"name": ROUTER_MODEL}, {"name": "qwen3:14b"}]}
@@ -136,9 +136,9 @@ class TestGrpcClientFallback:
         assert len(models) > 0
         assert any(m["name"] == ROUTER_MODEL for m in models)
 
-    @patch("grpc.model_router.requests.get")
+    @patch("inference_grpc.model_router.requests.get")
     def test_health_fallback(self, mock_get):
-        from grpc.client import GrpcClient
+        from inference_grpc.client import GrpcClient
         mock_get.return_value = MagicMock(
             status_code=200,
             json=lambda: {"models": [{"name": "m"}]}
@@ -155,13 +155,13 @@ class TestGrpcClientFallback:
 
 class TestGrpcClientClose:
     def test_close_no_channel(self):
-        from grpc.client import GrpcClient
+        from inference_grpc.client import GrpcClient
         client = GrpcClient(enabled=False)
         # Should not raise
         client.close()
 
     def test_close_with_channel(self):
-        from grpc.client import GrpcClient
+        from inference_grpc.client import GrpcClient
         client = GrpcClient(enabled=False)
         mock_channel = MagicMock()
         client._channel = mock_channel
@@ -178,8 +178,8 @@ class TestGrpcClientClose:
 
 class TestGrpcClientSingleton:
     def test_singleton(self):
-        from grpc.client import get_grpc_client
-        import grpc.client as mod
+        from inference_grpc.client import get_grpc_client
+        import inference_grpc.client as mod
         mod._client_instance = None
         c1 = get_grpc_client()
         c2 = get_grpc_client()
@@ -192,10 +192,10 @@ class TestGrpcClientSingleton:
 # ---------------------------------------------------------------------------
 
 class TestOpenClaudeServicer:
-    @patch("grpc.model_router.requests.get")
-    @patch("grpc.model_router.requests.post")
+    @patch("inference_grpc.model_router.requests.get")
+    @patch("inference_grpc.model_router.requests.post")
     def test_infer(self, mock_post, mock_get):
-        from grpc.server import OpenClaudeServicer
+        from inference_grpc.server import OpenClaudeServicer
         mock_get.return_value = MagicMock(
             status_code=200,
             json=lambda: {"models": [{"name": "qwen3:14b"}]}
@@ -209,11 +209,11 @@ class TestOpenClaudeServicer:
         result = svc.infer(prompt="hello", model="qwen3:14b")
         assert result["content"] == "test response"
 
-    @patch("grpc.model_router.requests.get")
-    @patch("grpc.model_router.requests.post")
+    @patch("inference_grpc.model_router.requests.get")
+    @patch("inference_grpc.model_router.requests.post")
     def test_classify(self, mock_post, mock_get):
-        from grpc.server import OpenClaudeServicer
-        from grpc.model_router import ROUTER_MODEL
+        from inference_grpc.server import OpenClaudeServicer
+        from inference_grpc.model_router import ROUTER_MODEL
         mock_get.return_value = MagicMock(
             status_code=200,
             json=lambda: {"models": [{"name": ROUTER_MODEL}, {"name": "nemotron-mini"}]}   # the router model must be present
@@ -227,9 +227,9 @@ class TestOpenClaudeServicer:
         result = svc.classify("Find papers about AI")
         assert result["intent"] == "RESEARCH"
 
-    @patch("grpc.model_router.requests.get")
+    @patch("inference_grpc.model_router.requests.get")
     def test_list_models(self, mock_get):
-        from grpc.server import OpenClaudeServicer
+        from inference_grpc.server import OpenClaudeServicer
         mock_get.return_value = MagicMock(
             status_code=200,
             json=lambda: {"models": [{"name": "nemotron-mini"}]}
@@ -238,9 +238,9 @@ class TestOpenClaudeServicer:
         models = svc.list_models()
         assert isinstance(models, list)
 
-    @patch("grpc.model_router.requests.get")
+    @patch("inference_grpc.model_router.requests.get")
     def test_health_check(self, mock_get):
-        from grpc.server import OpenClaudeServicer
+        from inference_grpc.server import OpenClaudeServicer
         mock_get.return_value = MagicMock(
             status_code=200,
             json=lambda: {"models": [{"name": "m"}]}
@@ -251,11 +251,11 @@ class TestOpenClaudeServicer:
         assert "nodes" in health
         assert "uptime_seconds" in health
 
-    @patch("grpc.model_router.requests.get")
-    @patch("grpc.model_router.requests.post")
+    @patch("inference_grpc.model_router.requests.get")
+    @patch("inference_grpc.model_router.requests.post")
     def test_infer_stream(self, mock_post, mock_get):
         import json
-        from grpc.server import OpenClaudeServicer
+        from inference_grpc.server import OpenClaudeServicer
         mock_get.return_value = MagicMock(
             status_code=200,
             json=lambda: {"models": [{"name": "qwen3:14b"}]}
@@ -280,25 +280,25 @@ class TestOpenClaudeServicer:
 
 class TestOpenClaudeServer:
     def test_server_init(self):
-        from grpc.server import OpenClaudeServer
+        from inference_grpc.server import OpenClaudeServer
         server = OpenClaudeServer(port=55555, max_workers=2)
         assert server.port == 55555
         assert server.max_workers == 2
 
     def test_server_servicer(self):
-        from grpc.server import OpenClaudeServer
+        from inference_grpc.server import OpenClaudeServer
         server = OpenClaudeServer()
         assert server.servicer is not None
 
     def test_server_stop_no_server(self):
-        from grpc.server import OpenClaudeServer
+        from inference_grpc.server import OpenClaudeServer
         server = OpenClaudeServer()
         # Should not raise
         server.stop()
 
     def test_server_singleton(self):
-        from grpc.server import get_openclaude_server
-        import grpc.server as mod
+        from inference_grpc.server import get_openclaude_server
+        import inference_grpc.server as mod
         mod._server_instance = None
         s1 = get_openclaude_server()
         s2 = get_openclaude_server()

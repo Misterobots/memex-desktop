@@ -77,6 +77,7 @@ describe("starting", () => {
     expect(c.args).toContain("--no-access-log");
     expect(c.args[c.args.indexOf("--host") + 1]).toBe("127.0.0.1");
     expect(c.cwd).toBe("C:/app/agents");
+    expect(c.env.PYTHONPATH).toBe("C:/app");
     expect(status.baseUrl).toBe(`http://127.0.0.1:${c.args[c.args.indexOf("--port") + 1]}`);
     expect(c.env.MEMEX_DATA_DIR).toBe("C:/ud/data");
     expect(c.env.MEMEX_LOCAL_SECRET).toMatch(/^secret-1-/);

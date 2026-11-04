@@ -123,7 +123,6 @@ def get_system_health():
     cp_services = [
         {"name": "Langfuse",     "url": f"http://{HOPPER_IP}:3000/api/public/health", "port": 3000},
         {"name": "PostgreSQL",   "url": None,                                          "port": 5432},
-        {"name": "SPIRE Server", "url": None,                                          "port": 8081},
         {"name": "MinIO API",    "url": f"http://{HOPPER_IP}:9190/minio/health/live", "port": 9190},
         {"name": "MinIO Console","url": None,                                          "port": 9191},
     ]

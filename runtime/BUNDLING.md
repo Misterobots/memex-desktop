@@ -35,7 +35,6 @@ Estimated cost to ship: roughly **+125 MB to the installer** (85 MB libraries + 
 The 174 MB model is separate and downloaded once.
 
 What the minimal environment does *not* have, and how the harness reacted: it logs a warning and carries on without
-`spiffe` (workload identity), `langfuse` (tracing), and the `docker` package (the session sandbox says "Docker
 unavailable, skipping"). It did not crash on any of them.
 
 ## Choices

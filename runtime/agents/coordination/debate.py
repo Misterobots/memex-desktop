@@ -90,24 +90,26 @@ def _agent_system(agent: dict, framework_id: str, secondary_id: str | None,
 
 
 def _generate_turn(system: str, instruction: str, model_name: str | None,
-                   num_predict: int = 1200) -> dict | None:
+                   num_predict: int = 1200, host_url: str | None = None) -> dict | None:
     return structured_llm_call(
         instruction, _TURN_SCHEMA, model_name=model_name, system=system,
-        temperature=0.6, num_predict=num_predict, timeout=180,
+        temperature=0.6, num_predict=num_predict, timeout=180, host_url=host_url,
     )
 
 
 def _audited_turn(*, system: str, instruction: str, framework_id: str, agent_name: str,
-                  model_name: str | None, catalogue: dict) -> dict:
+                  model_name: str | None, catalogue: dict,
+                  host_url: str | None = None) -> dict:
     """Generate one debate turn, audit it, retry once with violations named.
 
     Returns ``{"payload": dict|None, "violations": [str], "attempts": int, "compliant": bool}``.
     """
-    payload = _generate_turn(system, instruction, model_name)
+    payload = _generate_turn(system, instruction, model_name, host_url=host_url)
     if payload is None:
         return {"payload": None, "violations": ["generation failed"], "attempts": 1,
                 "compliant": False, "agent": agent_name, "framework": framework_id}
-    audit = audit_turn(framework_id, payload, model_name=model_name, catalogue=catalogue)
+    audit = audit_turn(framework_id, payload, model_name=model_name, catalogue=catalogue,
+                       host_url=host_url)
     attempts = 1
     if not audit["compliant"]:
         retry_instruction = (
@@ -118,10 +120,11 @@ def _audited_turn(*, system: str, instruction: str, framework_id: str, agent_nam
             + "\n\nCorrect the process and satisfy every mandate. Do not soften the mandate "
                "to fit your answer; do the work the framework demands."
         )
-        payload2 = _generate_turn(system, retry_instruction, model_name)
+        payload2 = _generate_turn(system, retry_instruction, model_name, host_url=host_url)
         attempts = 2
         if payload2 is not None:
-            audit2 = audit_turn(framework_id, payload2, model_name=model_name, catalogue=catalogue)
+            audit2 = audit_turn(framework_id, payload2, model_name=model_name,
+                                catalogue=catalogue, host_url=host_url)
             payload, audit = payload2, audit2
     return {"payload": payload, "violations": audit["violations"], "attempts": attempts,
             "compliant": audit["compliant"], "agent": agent_name, "framework": framework_id,
@@ -207,7 +210,7 @@ def _turn_concessions(payload: dict | None) -> list:
 
 def _parallel_round(*, agents: list[dict], systems: dict, instructions: dict,
                     frameworks: dict, model_name: str | None, catalogue: dict,
-                    cancel_check) -> list[dict]:
+                    cancel_check, host_url: str | None = None) -> list[dict]:
     """Run one debate round; agents are independent within a round, so they overlap."""
     ordered = [a["label"] for a in agents]
     if cancel_check:
@@ -218,7 +221,7 @@ def _parallel_round(*, agents: list[dict], systems: dict, instructions: dict,
         results[label] = _audited_turn(
             system=systems[label], instruction=instructions[label],
             framework_id=frameworks[label], agent_name=label,
-            model_name=model_name, catalogue=catalogue,
+            model_name=model_name, catalogue=catalogue, host_url=host_url,
         )
         return [results[label]]
 
@@ -227,7 +230,7 @@ def _parallel_round(*, agents: list[dict], systems: dict, instructions: dict,
             pool.submit(
                 _audited_turn, system=systems[label], instruction=instructions[label],
                 framework_id=frameworks[label], agent_name=label,
-                model_name=model_name, catalogue=catalogue,
+                model_name=model_name, catalogue=catalogue, host_url=host_url,
             ): label
             for label in ordered
         }
@@ -253,7 +256,8 @@ def _parallel_round(*, agents: list[dict], systems: dict, instructions: dict,
 def run_debate(*, topic: str, focus: str, roster: list[dict], matrix_md: str = "",
                model_name: str | None = None, coordination_id: str = "",
                problem_type: str = "", rounds: int = 3,
-               cancel_check=None, sink: dict | None = None) -> Generator[dict, None, None]:
+               cancel_check=None, sink: dict | None = None,
+               host_url: str | None = None) -> Generator[dict, None, None]:
     """Generator driving the debate. Yields message/status/log/thought events.
 
     ``roster`` entries need at minimum ``label``, ``role``, ``findings`` and the
@@ -279,7 +283,8 @@ def run_debate(*, topic: str, focus: str, roster: list[dict], matrix_md: str = "
 
     yield {"type": "status", "content": "🥊 Assigning thinking frameworks..."}
     assignments = assign_frameworks(agents, problem_type=problem_type,
-                                    model_name=model_name, catalogue=catalogue)
+                                    model_name=model_name, catalogue=catalogue,
+                                    host_url=host_url)
     by_label = {a["perspective_label"]: a for a in assignments}
     for agent in agents:
         a = by_label.get(agent["label"], {})
@@ -338,6 +343,7 @@ def run_debate(*, topic: str, focus: str, roster: list[dict], matrix_md: str = "
             agents=agents, systems=systems, instructions=instructions,
             frameworks={a["label"]: a["framework"] for a in agents},
             model_name=model_name, catalogue=catalogue, cancel_check=cancel_check,
+            host_url=host_url,
         )
         for agent in agents:
             res = next((x for x in results if x["agent"] == agent["label"]), None)
@@ -400,6 +406,7 @@ def run_debate(*, topic: str, focus: str, roster: list[dict], matrix_md: str = "
             emergent = detect_emergent_framework(
                 transcripts, assigned_ids, concessions,
                 model_name=model_name, coordination_id=coordination_id, catalogue=catalogue,
+                host_url=host_url,
             )
         except Exception as e:
             logger.warning(f"[Debate] emergence detection failed: {e}")
@@ -423,7 +430,7 @@ def run_debate(*, topic: str, focus: str, roster: list[dict], matrix_md: str = "
 
     yield {"type": "status", "content": "⚖️ Adjudicating..."}
     verdict = _adjudicate(topic=topic, focus=focus, agents=agents, turns=turns,
-                          concessions=concessions, model_name=model_name)
+                          concessions=concessions, model_name=model_name, host_url=host_url)
 
     markdown = render_debate_markdown(
         topic=topic, focus=focus, agents=agents, turns=turns, concessions=concessions,
@@ -440,7 +447,8 @@ def run_debate(*, topic: str, focus: str, roster: list[dict], matrix_md: str = "
 
 
 def _adjudicate(*, topic: str, focus: str, agents: list[dict], turns: dict,
-                concessions: list[dict], model_name: str | None) -> dict:
+                concessions: list[dict], model_name: str | None,
+                host_url: str | None = None) -> dict:
     """Judge what actually survived, weighted by which claims were audited-compliant."""
     schema = {
         "type": "object",
@@ -472,7 +480,7 @@ def _adjudicate(*, topic: str, focus: str, agents: list[dict], turns: dict,
     )
     result = structured_llm_call(prompt, schema, model_name=model_name,
                                  system="You are an impartial adjudicator of a structured debate.",
-                                 temperature=0.2, num_predict=1000)
+                                 temperature=0.2, num_predict=1000, host_url=host_url)
     return result if isinstance(result, dict) else {
         "settled": [], "still_contested": [],
         "verdict": "Adjudication unavailable — the exchange is presented without a verdict.",

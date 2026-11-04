@@ -4,7 +4,7 @@ Requested 2026-09-05. Not implemented yet; existing Eval cases must remain reada
 
 ## Prerequisites
 
-- Repair MCP protocol compatibility and expose genuine high-level research tooling. Current production MCP lists legacy hive tools, not memex_research/perspectives/swarm. Do not equate a web-search tool with the missing orchestration pipeline.
+- Expose and verify the harness-native research/orchestration capability needed by benchmark tasks. The former `memex_research`, `memex_perspectives`, and `memex_swarm` MCP service endpoints were retired with the old agent-service backend; do not make them prerequisites or equate generic web search with research orchestration.
 - Honor explicit Design model selection, validate catalog membership, and persist actual provider model identity. Mismatches invalidate model-comparison rankings.
 
 ## Arena modes

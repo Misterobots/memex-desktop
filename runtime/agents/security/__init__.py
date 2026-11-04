@@ -1,37 +1,21 @@
-# SPIFFE/SPIRE Security Module
-"""
-Zero-trust security for agent-to-agent communication.
-"""
+"""Application-managed JWT authentication and authorization."""
 
-from .spiffe_auth import (
-    SpiffeAuth,
-    get_spiffe_auth,
-    get_auth_headers,
-    verify_request_identity,
-    SPIFFE_AVAILABLE,
+from .token_issuer import (
+    EphemeralAgentCard,
+    EphemeralAgentCardModel,
+    TokenIssuer,
+    TokenValidator,
+    derive_child_card,
+    get_token_issuer,
+    get_token_validator,
 )
 
-try:
-    from .middleware import (
-        SpiffeJWTBearer,
-        SpiffeAuthMiddleware,
-        require_spiffe_id,
-    )
-except ImportError:
-    SpiffeJWTBearer = None
-    SpiffeAuthMiddleware = None
-    require_spiffe_id = None
-
 __all__ = [
-    # Auth functions
-    "SpiffeAuth",
-    "get_spiffe_auth", 
-    "get_auth_headers",
-    "verify_request_identity",
-    "SPIFFE_AVAILABLE",
-    # Middleware
-    "SpiffeJWTBearer",
-    "SpiffeAuthMiddleware",
-    "require_spiffe_id",
+    "EphemeralAgentCard",
+    "EphemeralAgentCardModel",
+    "TokenIssuer",
+    "TokenValidator",
+    "derive_child_card",
+    "get_token_issuer",
+    "get_token_validator",
 ]
-

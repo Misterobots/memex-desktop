@@ -14,6 +14,25 @@ describe("normalizeSSEDelta", () => {
   it("keeps unknown runtime events visible as logs", () => {
     expect(normalizeSSEDelta({ type: "new_runtime_event", content: { ok: true } })).toMatchObject({ type: "log", content: '{"ok":true}', data: { type: "new_runtime_event" } });
   });
+  it("preserves terminal Pioneer lifecycle identity and state from the runtime", () => {
+    expect(normalizeSSEDelta({
+      type: "swarm_worker_completed",
+      content: "Shannon completed",
+      worker_id: "lens-1",
+      role: "researcher",
+      pioneer_name: "Shannon",
+      state: "completed",
+    })).toMatchObject({
+      type: "log",
+      data: {
+        type: "swarm_worker_completed",
+        worker_id: "lens-1",
+        role: "researcher",
+        pioneer_name: "Shannon",
+        state: "completed",
+      },
+    });
+  });
   it("preserves plain text deltas without rich payload data", () => {
     expect(normalizeSSEDelta({ type: "content", content: "hello" })).toMatchObject({ type: "message", content: "hello", data: undefined });
   });
@@ -59,5 +78,55 @@ describe("streamChat attachment contract", () => {
     const request = JSON.parse(String(fetchMock.mock.calls[0][1]?.body));
     expect(request.attachments).toEqual([{ name: "brief.md", mimeType: "text/markdown", data: "YQ==", size: 1 }]);
     expect(JSON.stringify(request)).not.toContain("C:/");
+  });
+});
+
+describe("streamChat terminal errors", () => {
+  const streamedResponse = (payload: unknown) => new Response(new ReadableStream({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(payload)}\n\n`));
+      controller.close();
+    },
+  }), { status: 200, headers: { "Content-Type": "text/event-stream" } });
+
+  it("ends as an error when the runtime emits an error event before normal EOF", async () => {
+    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(streamedResponse({
+      choices: [{ delta: { type: "error", content: "Agentic loop exceeded 12 iterations — stopping." } }],
+    }))));
+    const onDone = vi.fn();
+    let resolveError!: (error: Error) => void;
+    const errorReceived = new Promise<Error>((resolve) => { resolveError = resolve; });
+    const onError = vi.fn(resolveError);
+
+    streamChat({
+      messages: [{ role: "user", content: "try" }],
+      mode: "code",
+      modeFlags: { dev_mode: true },
+      model: "gemma4:26b",
+      onEvent: vi.fn(), onDone, onError,
+    });
+
+    await expect(errorReceived).resolves.toMatchObject({
+      message: "Agentic loop exceeded 12 iterations — stopping.",
+    });
+    expect(onError).toHaveBeenCalledTimes(1);
+    expect(onDone).not.toHaveBeenCalled();
+  });
+
+  it("still marks a normal empty stream as done", async () => {
+    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(streamedResponse({ choices: [{ delta: { content: "" } }] }))));
+    const onDone = vi.fn();
+    const onError = vi.fn();
+
+    streamChat({
+      messages: [{ role: "user", content: "try" }],
+      mode: "chat",
+      modeFlags: {},
+      model: "gemma4:26b",
+      onEvent: vi.fn(), onDone, onError,
+    });
+
+    await vi.waitFor(() => expect(onDone).toHaveBeenCalledTimes(1));
+    expect(onError).not.toHaveBeenCalled();
   });
 });

@@ -20,7 +20,8 @@ from providers.streaming import stream_generate
 logger = setup_logger("Lamport")
 
 
-def _synthesize_findings(findings: str, original_task: str, model_name: str | None = None) -> dict:
+def _synthesize_findings(findings: str, original_task: str, model_name: str | None = None,
+                         host_url: str | None = None) -> dict:
     """
     LLM synthesis step: read all research findings and produce an implementation plan.
     Returns dict: {"plan", "confidence", "ambiguity", "ambiguous_points",
@@ -31,7 +32,7 @@ def _synthesize_findings(findings: str, original_task: str, model_name: str | No
     _fallback = os.getenv("ROUTER_MODEL", _ROUTER_MODEL)
     # Resolve once for context-window / log purposes. The inference call
     # below uses call_with_model_fallback to retry against the chain.
-    synth_model, host = select_available_model(_preferred, [_fallback, "qwen3:8b"])
+    synth_model, host = (_preferred, host_url.rstrip("/")) if host_url else select_available_model(_preferred, [_fallback, "qwen3:8b"])
 
     system_prompt = (
         "You are a technical lead synthesizing research findings into an implementation plan.\n"
@@ -86,7 +87,8 @@ def _synthesize_findings(findings: str, original_task: str, model_name: str | No
                 idle_budget=float(os.getenv("MEMEX_MODEL_IDLE_BUDGET_SECS", 120)),
             )
 
-        resp = call_with_model_fallback(_preferred, [_fallback, "qwen3:8b"], _call)
+        # A desktop lane assignment is strict; falling back would violate the saved role route.
+        resp = _call(_preferred, host) if host_url else call_with_model_fallback(_preferred, [_fallback, "qwen3:8b"], _call)
         try:
             synth_model = resp.json().get("model", synth_model)
         except Exception:
@@ -227,7 +229,8 @@ COORDINATOR_VOICE = (
 
 def write_coordinator_closing(*, user_input: str, worker_lines: str, verification: str,
                               project_root: str | None,
-                              model_name: str | None = None) -> str:
+                              model_name: str | None = None,
+                              host_url: str | None = None) -> str:
     """Ask the coordinator's own model to close the run in its own voice.
 
     Returns "" when no model answers, so the caller can fall back to the plain
@@ -245,7 +248,7 @@ def write_coordinator_closing(*, user_input: str, worker_lines: str, verificatio
         "incomplete, lead with that — do not bury it under the plan."
     )
     try:
-        client = Client(host=get_swarm_worker_host(_model), timeout=_client_timeout())
+        client = Client(host=(host_url.rstrip("/") if host_url else get_swarm_worker_host(_model)), timeout=_client_timeout())
         content = _stream_chat(
             client,
             model=_model,
@@ -253,7 +256,7 @@ def write_coordinator_closing(*, user_input: str, worker_lines: str, verificatio
                 {"role": "system", "content": COORDINATOR_VOICE},
                 {"role": "user", "content": prompt},
             ],
-            options={"temperature": 0.4},
+            options={"temperature": 0.4, "num_ctx": CONTEXT_WINDOWS.get(_model, CONTEXT_WINDOWS["default"])},
         )
     except Exception as e:
         logger.warning(f"[synthesizer] coordinator closing failed on {_model}: {e}")
@@ -285,6 +288,9 @@ def _stream_chat(client, *, model, messages, options, format=None):
     kwargs = {"model": model, "messages": messages, "options": options, "stream": True}
     if format is not None:
         kwargs["format"] = format
+        # Structured synthesis must reserve its output budget for the JSON.
+        # Gemma can otherwise exhaust num_predict in hidden thinking alone.
+        kwargs["think"] = False
     parts = []
     for obj in StreamWatchdog(
         client.chat(**kwargs), first_budget=first_budget, idle_budget=idle_budget,
@@ -315,7 +321,8 @@ def _client_timeout():
 
 
 def _synthesize_perspective_matrix(findings_by_perspective: dict[str, str], original_task: str,
-                                   model_name: str | None = None) -> dict:
+                                   model_name: str | None = None,
+                                   host_url: str | None = None) -> dict:
     """
     Merge per-perspective findings into a Perspective Matrix with convergent and divergent highlights.
 
@@ -329,7 +336,7 @@ def _synthesize_perspective_matrix(findings_by_perspective: dict[str, str], orig
         }
     """
     _model = model_name or COORDINATOR_MODEL
-    _host = get_swarm_worker_host(_model)
+    _host = host_url.rstrip("/") if host_url else get_swarm_worker_host(_model)
     # The Client read budget is the first-token budget, not a duration ceiling — see
     # _stream_chat. 300 here used to cap a request that asks for 8192 tokens.
     client = Client(host=_host, timeout=_client_timeout())
@@ -396,7 +403,8 @@ def _synthesize_perspective_matrix(findings_by_perspective: dict[str, str], orig
                 client,
                 model=_model,
                 messages=[{"role": "user", "content": trunc_prompt}],
-                options={"temperature": 0.3, "num_predict": 8192},
+                options={"temperature": 0.3, "num_predict": 8192,
+                         "num_ctx": CONTEXT_WINDOWS.get(_model, CONTEXT_WINDOWS["default"])},
                 format=schema,
             )
         parsed = json.loads(raw)

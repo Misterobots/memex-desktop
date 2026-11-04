@@ -235,6 +235,25 @@ describe("seed profiles", () => {
   });
 });
 
+describe("installer setup markers", () => {
+  it("requires setup once per installer version and remembers completion across restarts", () => {
+    const firstLaunch = new ConfigStore(USER_DATA);
+    expect(firstLaunch.requireWizardForMarker("0.1.168")).toBe(true);
+    expect(firstLaunch.getWizardComplete()).toBe(false);
+
+    firstLaunch.setWizardComplete();
+    expect(read()).toMatchObject({ wizardComplete: true, completedSetupMarkerVersion: "0.1.168" });
+
+    const nextLaunch = new ConfigStore(USER_DATA);
+    expect(nextLaunch.requireWizardForMarker("0.1.168")).toBe(false);
+    expect(nextLaunch.getWizardComplete()).toBe(true);
+
+    // A later installer writes a new marker version and gets one setup pass.
+    expect(nextLaunch.requireWizardForMarker("0.1.169")).toBe(true);
+    expect(nextLaunch.getWizardComplete()).toBe(false);
+  });
+});
+
 describe("the managed harness", () => {
   it("is off until asked for, and the setting is kept in config.json", () => {
     const store = new ConfigStore(USER_DATA);

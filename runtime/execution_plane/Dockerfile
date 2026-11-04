@@ -45,11 +45,10 @@ RUN pip install --no-cache-dir \
     streamlit-monaco \
     redis \
     mempalace \
-    graphifyy
+    graphifyy \
+    pypdf
 
-# Install SPIFFE SDK, Langfuse, and JWT-ACE dependencies
 RUN pip install --no-cache-dir \
-    spiffe \
     nvidia-ml-py \
     cachetools \
     langfuse \

@@ -27,9 +27,9 @@ if _AGENTS not in sys.path:
 from coordination.devharness_worker import (
     WorkerExecutionError, _chunk_to_dict, _stamp, _tool_subject, classify_worker_failure,
 )
-from coordination.session import WorkerInfo, WorkerState, _serialize_worker
+from coordination.session import WorkerInfo, WorkerState, _serialize_worker, worker_lifecycle_event
 from coordination.workspace_ops import (
-    MAX_STRUCTURE_REPAIRS, project_root_for, project_slug, structure_repair_warranted,
+    MAX_STRUCTURE_REPAIRS, has_attached_project, project_root_for, project_slug, structure_repair_warranted,
     verification_reports_missing_structure,
 )
 
@@ -63,6 +63,28 @@ def test_workerinfo_carries_the_class_and_the_snapshot_exposes_it():
     snap = _serialize_worker(w, now=100.0)
     assert snap["state"] == "failed"
     assert snap["failure_class"] == "workspace_structure"
+
+
+def test_collective_terminal_worker_events_carry_identity_and_state():
+    completed = worker_lifecycle_event(
+        "w-12", "researcher", "Shannon", "completed", "Perspective finished",
+    )
+    assert completed == {
+        "type": "swarm_worker_completed",
+        "worker_id": "w-12",
+        "role": "researcher",
+        "pioneer_name": "Shannon",
+        "state": "completed",
+        "content": "Perspective finished",
+    }
+
+    failed = worker_lifecycle_event(
+        "w-13", "researcher", "Minsky", "failed", "Perspective failed", error="x" * 400,
+    )
+    assert failed["type"] == "swarm_worker_failed"
+    assert failed["worker_id"] == "w-13"
+    assert failed["state"] == "failed"
+    assert len(failed["error"]) == 300
 
 
 # ── attribution: an event the desktop cannot bind is an event that never happened ──
@@ -118,6 +140,23 @@ def test_a_chat_run_gets_a_root_under_the_generated_projects_area():
 
 def test_a_repo_run_keeps_the_checked_out_workspace_as_its_root():
     assert project_root_for(task_title="anything", repo_context={"git_url": "https://x/y"}) == "/workspace"
+
+
+def test_a_selected_host_directory_is_the_project_root():
+    assert project_root_for(
+        task_title="Create a README", repo_context=None,
+        host_path=r"C:\Users\test\empty-project",
+    ) == "/workspace"
+
+
+def test_a_selected_host_directory_counts_as_an_attached_project():
+    assert has_attached_project(
+        repo_context=None, host_path=r"C:\Users\test\empty-project",
+    )
+    assert has_attached_project(
+        repo_context={"git_url": "https://x/y"}, host_path=None,
+    )
+    assert not has_attached_project(repo_context=None, host_path=None)
 
 
 @pytest.mark.parametrize("title,expected", [

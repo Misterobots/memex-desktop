@@ -1,5 +1,5 @@
 """
-Tests for agents/grpc/interceptors.py — Auth + logging interceptors.
+Tests for agents/inference_grpc/interceptors.py — Auth + logging interceptors.
 
 Tests TokenValidator and RequestLogger without gRPC dependency.
 Authentik HTTP calls are mocked.
@@ -15,11 +15,11 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "agents"))
 
 # Import our module explicitly so we can patch correctly
 # (the installed grpc package also has an 'interceptors' module, causing collision)
-from grpc import interceptors as _our_interceptors
+from inference_grpc import interceptors as _our_interceptors
 
 
 # Patch target for requests — use the module-level _requests attribute
-_REQUESTS_PATCH = "grpc.interceptors._requests"
+_REQUESTS_PATCH = "inference_grpc.interceptors._requests"
 
 
 # ---------------------------------------------------------------------------
@@ -28,24 +28,24 @@ _REQUESTS_PATCH = "grpc.interceptors._requests"
 
 class TestAuthResult:
     def test_success(self):
-        from grpc.interceptors import AuthResult
+        from inference_grpc.interceptors import AuthResult
         r = AuthResult(authenticated=True, user_id="u1", username="alice")
         assert r.authenticated is True
         assert r.user_id == "u1"
 
     def test_failure(self):
-        from grpc.interceptors import AuthResult
+        from inference_grpc.interceptors import AuthResult
         r = AuthResult(authenticated=False, error="bad token")
         assert r.authenticated is False
         assert r.error == "bad token"
 
     def test_default_groups(self):
-        from grpc.interceptors import AuthResult
+        from inference_grpc.interceptors import AuthResult
         r = AuthResult(authenticated=True)
         assert r.groups == []
 
     def test_to_dict(self):
-        from grpc.interceptors import AuthResult
+        from inference_grpc.interceptors import AuthResult
         r = AuthResult(authenticated=True, user_id="u1", username="alice", email="a@b.com", groups=["admin"])
         d = r.to_dict()
         assert d["authenticated"] is True
@@ -54,7 +54,7 @@ class TestAuthResult:
         assert d["groups"] == ["admin"]
 
     def test_to_dict_failure(self):
-        from grpc.interceptors import AuthResult
+        from inference_grpc.interceptors import AuthResult
         r = AuthResult(authenticated=False, error="expired")
         d = r.to_dict()
         assert d["authenticated"] is False
@@ -67,21 +67,21 @@ class TestAuthResult:
 
 class TestTokenValidatorDisabled:
     def test_disabled_returns_success(self):
-        from grpc.interceptors import TokenValidator
+        from inference_grpc.interceptors import TokenValidator
         v = TokenValidator(enabled=False)
         result = v.validate("any-token")
         assert result.authenticated is True
         assert result.user_id == "auth-disabled"
 
     def test_disabled_property(self):
-        from grpc.interceptors import TokenValidator
+        from inference_grpc.interceptors import TokenValidator
         v = TokenValidator(enabled=False)
         assert v.enabled is False
 
 
 class TestTokenValidatorEnabled:
     def test_empty_token(self):
-        from grpc.interceptors import TokenValidator
+        from inference_grpc.interceptors import TokenValidator
         v = TokenValidator(enabled=True)
         result = v.validate("")
         assert result.authenticated is False
@@ -89,7 +89,7 @@ class TestTokenValidatorEnabled:
 
     @patch.object(_our_interceptors, "_requests")
     def test_valid_token(self, mock_requests):
-        from grpc.interceptors import TokenValidator
+        from inference_grpc.interceptors import TokenValidator
         mock_requests.get.return_value = MagicMock(
             status_code=200,
             json=lambda: {
@@ -109,7 +109,7 @@ class TestTokenValidatorEnabled:
 
     @patch.object(_our_interceptors, "_requests")
     def test_invalid_token(self, mock_requests):
-        from grpc.interceptors import TokenValidator
+        from inference_grpc.interceptors import TokenValidator
         mock_requests.get.return_value = MagicMock(status_code=401)
         v = TokenValidator(enabled=True, userinfo_url="http://auth/userinfo")
         result = v.validate("bad-token")
@@ -118,7 +118,7 @@ class TestTokenValidatorEnabled:
 
     @patch.object(_our_interceptors, "_requests")
     def test_authentik_error(self, mock_requests):
-        from grpc.interceptors import TokenValidator
+        from inference_grpc.interceptors import TokenValidator
         mock_requests.get.side_effect = Exception("Connection refused")
         v = TokenValidator(enabled=True, userinfo_url="http://auth/userinfo")
         result = v.validate("token")
@@ -127,7 +127,7 @@ class TestTokenValidatorEnabled:
 
     @patch.object(_our_interceptors, "_requests")
     def test_cache_hit(self, mock_requests):
-        from grpc.interceptors import TokenValidator
+        from inference_grpc.interceptors import TokenValidator
         mock_requests.get.return_value = MagicMock(
             status_code=200,
             json=lambda: {"sub": "u1", "preferred_username": "alice", "email": "", "groups": []}
@@ -144,7 +144,7 @@ class TestTokenValidatorEnabled:
 
     @patch.object(_our_interceptors, "_requests")
     def test_cache_expiry(self, mock_requests):
-        from grpc.interceptors import TokenValidator
+        from inference_grpc.interceptors import TokenValidator
         mock_requests.get.return_value = MagicMock(
             status_code=200,
             json=lambda: {"sub": "u1", "preferred_username": "alice", "email": "", "groups": []}
@@ -157,7 +157,7 @@ class TestTokenValidatorEnabled:
         assert mock_requests.get.call_count > call_count_1
 
     def test_invalidate(self):
-        from grpc.interceptors import TokenValidator, AuthResult
+        from inference_grpc.interceptors import TokenValidator, AuthResult
         v = TokenValidator(enabled=True)
         # Manually inject cache entry
         import hashlib
@@ -168,7 +168,7 @@ class TestTokenValidatorEnabled:
         assert token_hash not in v._cache
 
     def test_clear_cache(self):
-        from grpc.interceptors import TokenValidator, AuthResult
+        from inference_grpc.interceptors import TokenValidator, AuthResult
         v = TokenValidator(enabled=True)
         v._cache["a"] = (AuthResult(authenticated=True), time.time())
         v._cache["b"] = (AuthResult(authenticated=True), time.time())
@@ -177,7 +177,7 @@ class TestTokenValidatorEnabled:
 
     @patch.object(_our_interceptors, "_requests")
     def test_userinfo_with_name_fallback(self, mock_requests):
-        from grpc.interceptors import TokenValidator
+        from inference_grpc.interceptors import TokenValidator
         mock_requests.get.return_value = MagicMock(
             status_code=200,
             json=lambda: {"sub": "u1", "name": "Bob"}  # No preferred_username
@@ -193,19 +193,19 @@ class TestTokenValidatorEnabled:
 
 class TestRequestLogger:
     def test_log_success(self):
-        from grpc.interceptors import RequestLogger, AuthResult
+        from inference_grpc.interceptors import RequestLogger, AuthResult
         rl = RequestLogger()
         auth = AuthResult(authenticated=True, username="alice")
         # Should not raise
         rl.log_request("/InferenceService/Infer", auth_result=auth, duration_ms=42.3)
 
     def test_log_anonymous(self):
-        from grpc.interceptors import RequestLogger
+        from inference_grpc.interceptors import RequestLogger
         rl = RequestLogger()
         rl.log_request("/InferenceService/Infer", duration_ms=10.0)
 
     def test_log_error(self):
-        from grpc.interceptors import RequestLogger, AuthResult
+        from inference_grpc.interceptors import RequestLogger, AuthResult
         rl = RequestLogger()
         auth = AuthResult(authenticated=False, error="bad token")
         rl.log_request("/InferenceService/Infer", auth_result=auth, error="bad token")
@@ -217,8 +217,8 @@ class TestRequestLogger:
 
 class TestSingletons:
     def test_validator_singleton(self):
-        from grpc.interceptors import get_token_validator
-        import grpc.interceptors as mod
+        from inference_grpc.interceptors import get_token_validator
+        import inference_grpc.interceptors as mod
         mod._validator_instance = None
         v1 = get_token_validator()
         v2 = get_token_validator()
@@ -226,8 +226,8 @@ class TestSingletons:
         mod._validator_instance = None
 
     def test_logger_singleton(self):
-        from grpc.interceptors import get_request_logger
-        import grpc.interceptors as mod
+        from inference_grpc.interceptors import get_request_logger
+        import inference_grpc.interceptors as mod
         mod._logger_instance = None
         l1 = get_request_logger()
         l2 = get_request_logger()
@@ -241,6 +241,6 @@ class TestSingletons:
 
 class TestAuthExemptMethods:
     def test_exempt_methods_defined(self):
-        from grpc.interceptors import AUTH_EXEMPT_METHODS
+        from inference_grpc.interceptors import AUTH_EXEMPT_METHODS
         assert "/openclaude.v1.InferenceService/HealthCheck" in AUTH_EXEMPT_METHODS
         assert "/openclaude.v1.InferenceService/ListModels" in AUTH_EXEMPT_METHODS

@@ -36,6 +36,8 @@ export interface EngineDescriptor {
   kind: EngineKind;
   baseUrl: string;
   label?: string;
+  managedGpuLane?: boolean;
+  gpuUuid?: string;
 }
 
 /** One row, same shape whichever engine produced it. */
@@ -79,7 +81,13 @@ export function engineDescriptors(engines: Record<string, EngineConfig> | null |
     if (!engine) continue;
     const baseUrl = (engine.baseUrl ?? "").trim().replace(/\/+$/, "");
     if (!baseUrl) continue;
-    descriptors.push({ id, kind: engine.kind, baseUrl, label: engine.label ?? id });
+    descriptors.push({
+      id,
+      kind: engine.kind,
+      baseUrl,
+      label: engine.label ?? id,
+      ...(engine.managedGpuLane === true ? { managedGpuLane: true, gpuUuid: engine.gpuUuid } : {}),
+    });
   }
   return descriptors;
 }

@@ -79,17 +79,22 @@ def _sh(cmd: str, timeout: int) -> tuple[int, str, str]:
 DEFAULT_PROJECT_DIRS = ("src", "tests", "config", "docs")
 
 
+def has_attached_project(*, repo_context: dict | None, host_path: str | None) -> bool:
+    """Whether this run has a selected project, backed by Git or a mounted host folder."""
+    return bool(repo_context or host_path)
+
+
 def project_slug(title: str) -> str:
     """Filesystem-safe project directory name derived from the run's task."""
     cleaned = re.sub(r"[^a-z0-9]+", "-", (title or "").lower()).strip("-")
     return cleaned[:40].rstrip("-") or "project"
 
 
-def project_root_for(*, task_title: str, repo_context: dict | None) -> str:
+def project_root_for(*, task_title: str, repo_context: dict | None, host_path: str | None = None) -> str:
     """The one directory this run treats as the project root.
 
-    A repo checkout owns /workspace, so it is the root. A chat-initiated run has no
-    repo, and leaving it undefined is what made a recorded run disagree with itself:
+    A repo checkout or selected host directory owns /workspace, so it is the root.
+    A chat-initiated run has no repo, and leaving it undefined is what made a recorded run disagree with itself:
     the plan named /src, /tests at the workspace root, the coder wrote
     /workspace/my-web-app/src, and the verifier read the root and reported the
     project empty. Naming the root up front and repeating it in every prompt is the
@@ -101,7 +106,7 @@ def project_root_for(*, task_title: str, repo_context: dict | None) -> str:
     runtime repo, so a scratch project directory there is clutter in a real checkout.
     """
     workspace = str(WORKSPACE_ROOT).rstrip("/")
-    if repo_context:
+    if repo_context or host_path:
         return workspace
     return f"{workspace}/user_projects/{project_slug(task_title)}"
 

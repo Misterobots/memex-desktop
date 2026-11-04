@@ -51,6 +51,14 @@ export type RunStyle = "single" | "multi";
 export interface EngineConfig {
   kind: EngineKind;
   baseUrl: string;
+  /** Optional address for the same engine as seen by the harness/runtime. Desktop
+   * probes and model management use baseUrl; role requests use this when the runtime
+   * runs in a container or another network namespace. */
+  runtimeBaseUrl?: string;
+  /** Stable NVIDIA UUID for a Memex-managed Ollama container. The endpoint is
+   * isolated to this device by Docker; this is metadata for auditing/routing. */
+  gpuUuid?: string;
+  managedGpuLane?: boolean;
   label?: string;
   /** The model a `runStyle: "single"` box serves. llama.cpp pins it at launch;
    * Ollama does not need it, which is why it is optional here. */
@@ -87,6 +95,18 @@ export interface RouteTarget {
    * an engine answer outranks it. Absent means "nobody asserted anything", which is not
    * the same claim as an empty array. */
   capabilities?: string[];
+}
+
+/** Effective per-role lane assignment sent to the local harness. */
+export interface RoleEngineRoute {
+  engine_id: string;
+  engine_kind: string;
+  /** Endpoint seen by the desktop, retained for diagnostics. */
+  base_url: string;
+  /** Endpoint reachable from the harness; absent for backward-compatible resolution. */
+  runtime_base_url?: string;
+  gpu_uuid?: string;
+  model: string;
 }
 
 /** The routing block: `runStyle`, `engines` and `routing`, the three keys
@@ -304,8 +324,29 @@ export function validateRouting(candidate: unknown): RoutingIssue[] {
     } else if (!isHttpUrl(baseUrl)) {
       issues.push({ path: `${path}.baseUrl`, message: `${describe(rawEngine.baseUrl)} is not a valid http(s) URL` });
     }
+    if (rawEngine.runtimeBaseUrl !== undefined) {
+      const runtimeBaseUrl = text(rawEngine.runtimeBaseUrl);
+      if (!runtimeBaseUrl) {
+        issues.push({ path: `${path}.runtimeBaseUrl`, message: "must be an http(s) URL when supplied" });
+      } else if (!isHttpUrl(runtimeBaseUrl)) {
+        issues.push({ path: `${path}.runtimeBaseUrl`, message: `${describe(rawEngine.runtimeBaseUrl)} is not a valid http(s) URL` });
+      }
+    }
     if (rawEngine.pinnedModel !== undefined && !text(rawEngine.pinnedModel)) {
       issues.push({ path: `${path}.pinnedModel`, message: "give it a model name or remove the key; an empty pin pins nothing" });
+    }
+    if (rawEngine.gpuUuid !== undefined && !/^GPU-[0-9a-f-]{20,}$/i.test(text(rawEngine.gpuUuid))) {
+      issues.push({ path: `${path}.gpuUuid`, message: "must be a stable NVIDIA GPU UUID" });
+    }
+    if (rawEngine.managedGpuLane !== undefined && rawEngine.managedGpuLane !== true) {
+      issues.push({ path: `${path}.managedGpuLane`, message: "must be true when present; remove the key for an unmanaged engine" });
+    }
+    if (rawEngine.managedGpuLane === true) {
+      if (rawEngine.kind !== "ollama") issues.push({ path: `${path}.managedGpuLane`, message: "managed GPU lanes currently require Ollama" });
+      if (!text(rawEngine.gpuUuid)) issues.push({ path: `${path}.gpuUuid`, message: "is required for a managed GPU lane" });
+      if (!text(rawEngine.runtimeBaseUrl) || !isHttpUrl(text(rawEngine.runtimeBaseUrl))) {
+        issues.push({ path: `${path}.runtimeBaseUrl`, message: "a runtime-reachable HTTP(S) URL is required for a managed GPU lane" });
+      }
     }
   }
 
@@ -313,6 +354,7 @@ export function validateRouting(candidate: unknown): RoutingIssue[] {
     issues.push({ path: "routing", message: `expected a map of slot name to { engine, model }, found ${describe(candidate.routing)}` });
   }
   const table = isRecord(candidate.routing) ? candidate.routing : {};
+  const managedLaneModelByEngine = new Map<string, { model: string; slot: string }>();
   for (const [slot, rawTarget] of Object.entries(table)) {
     const path = `routing.${slot}`; // dotted slot names read as the file spells them
     if (!isRecord(rawTarget)) {
@@ -328,8 +370,21 @@ export function validateRouting(candidate: unknown): RoutingIssue[] {
         message: `${describe(engine)} is not in engines${engineIds.length ? ` — configured: ${engineIds.join(", ")}` : " — engines is empty"}`,
       });
     }
-    if (!text(rawTarget.model)) {
+    const model = text(rawTarget.model);
+    if (!model) {
       issues.push({ path: `${path}.model`, message: `slot ${slot} names no model` });
+    }
+    const explicitRoleSlot = ROUTING_ROWS.some((row) => row.key === slot && !!row.role && row.perRoleBindable);
+    if (explicitRoleSlot && engine && model && isRecord(engines[engine]) && engines[engine]!.managedGpuLane === true) {
+      const prior = managedLaneModelByEngine.get(engine);
+      if (prior && prior.model !== model) {
+        issues.push({
+          path: `${path}.engine`,
+          message: `managed GPU lane ${engine} is already assigned ${prior.model} for routing.${prior.slot}; it cannot pin a second model on the same device at the same time`,
+        });
+      } else if (!prior) {
+        managedLaneModelByEngine.set(engine, { model, slot });
+      }
     }
     // The D4 override. Judged by the same rule as every other field in a hand-edited
     // file: each problem gets its own path, so `capabilities[3]` names the token that is
@@ -587,6 +642,8 @@ export function deriveRoutingFromSetup(input: SetupRoutingInput): RoutingConfig 
     const priorId = proposedId in existingEngines ? proposedId : soleEngineIdOfKind(existing, candidate.kind);
     const prior = priorId ? existingEngines[priorId] : undefined;
     const entry: EngineConfig = { kind: candidate.kind, baseUrl };
+    const runtimeBaseUrl = normaliseBaseUrl(candidate.runtimeBaseUrl) || normaliseBaseUrl(prior?.runtimeBaseUrl);
+    if (runtimeBaseUrl) entry.runtimeBaseUrl = runtimeBaseUrl;
     const label = text(candidate.label) || text(prior?.label);
     if (label) entry.label = label;
     // A pin is a claim about the one model a box holds. Re-running setup after
@@ -716,7 +773,7 @@ export const ROUTING_ROWS: readonly RoutingRow[] = [
     key: role, label: role, role, env: RUNE_ROLE_ENV[role], perRoleBindable: true,
     // Said plainly because it is the load-bearing fact about these five rows: they are
     // new, and nothing in `routing` held them before this editor existed.
-    note: `Assign a model here and this row travels to ${role} in the run's role map. Left unassigned, ${role} keeps reading ${RUNE_ROLE_ENV[role]} on the runtime host.`,
+    note: `Assign a model here and this row travels to ${role} with its configured engine lane. Left unassigned, ${role} keeps reading ${RUNE_ROLE_ENV[role]} on the runtime host.`,
   })),
   {
     key: "code", label: "Coder", role: "coder", env: RUNE_ROLE_ENV.coder, perRoleBindable: true,
@@ -787,6 +844,12 @@ export function roleTarget(
 export function runRoleMap(
   routing: RoutingConfig | null | undefined,
 ): Record<string, string> {
+  // A concrete model sent with a single-model run is the sole binding. Sending
+  // stale role overrides beside it would let the runtime split the run again,
+  // defeating the topology the user selected (and loading models they did not
+  // ask this run to use). In multi mode the explicit per-role table is honored.
+  if (routing?.runStyle === "single") return {};
+
   const map: Record<string, string> = {};
   for (const row of ROUTING_ROWS) {
     if (!row.role || !row.perRoleBindable) continue;
@@ -795,6 +858,38 @@ export function runRoleMap(
     map[row.role] = target.model;
   }
   return map;
+}
+
+/**
+ * Resolve only explicit role assignments into lane-aware targets. Default-slot
+ * fallback is intentionally omitted: the runtime's selected-model/team defaults
+ * remain authoritative for roles the user did not assign. The table is read from
+ * main-process config, never from renderer-provided endpoint data.
+ */
+export function runRoleRoutes(
+  routing: RoutingConfig | null | undefined,
+): Record<string, RoleEngineRoute> {
+  if (!routing || routing.runStyle === "single") return {};
+  const routes: Record<string, RoleEngineRoute> = {};
+  for (const row of ROUTING_ROWS) {
+    if (!row.role || !row.perRoleBindable) continue;
+    const target = routing.routing?.[row.key];
+    if (!target) continue;
+    const engine = routing.engines?.[target.engine];
+    const runtimeUrlDeclared = !!engine && Object.prototype.hasOwnProperty.call(engine, "runtimeBaseUrl");
+    const rawRuntimeUrl = (engine as EngineConfig & { runtimeBaseUrl?: unknown } | undefined)?.runtimeBaseUrl;
+    routes[row.role] = {
+      engine_id: target.engine,
+      engine_kind: engine?.kind ?? "unknown",
+      base_url: normaliseBaseUrl(engine?.baseUrl),
+      ...(runtimeUrlDeclared ? {
+        runtime_base_url: typeof rawRuntimeUrl === "string" ? normaliseBaseUrl(rawRuntimeUrl) : "",
+      } : {}),
+      ...(engine?.managedGpuLane === true ? { gpu_uuid: typeof engine.gpuUuid === "string" ? engine.gpuUuid : "" } : {}),
+      model: target.model.trim(),
+    };
+  }
+  return routes;
 }
 
 // ---------------------------------------------------------------------------

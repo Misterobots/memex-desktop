@@ -76,7 +76,6 @@ This directory contains a production-ready JWT-based authorization system with c
 
 - `__init__.py` - Package initialization
 - `middleware.py` - Additional middleware utilities
-- `spiffe_auth.py` - SPIFFE/SPIRE integration (optional)
 
 ## Quick Start
 

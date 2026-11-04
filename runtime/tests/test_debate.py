@@ -428,6 +428,24 @@ class TestDebateStageGuard:
 class TestDebateGate:
 
     @pytest.mark.unit
+    def test_plan_only_project_gate_preserves_gauntlet_contract(self):
+        with patch.dict(sys.modules, {"brooks": MagicMock()}):
+            from routing import gates
+            result = {}
+            events = list(gates.handle_pending_context(
+                {"type": "dev_project_clarification", "prompt": "original build",
+                 "gauntlet_bar": "Trello (product reference)"},
+                "plan_only", session_id="s", owner_id="o", history=None,
+                extracted_context="", ace_token=None, ultraplan_mode=False,
+                dev_mode=True, result=result,
+            ))
+        assert result["user_input"] == "original build"
+        assert result["plan_mode"] is True
+        assert result["gauntlet_bar"] == "Trello (product reference)"
+        assert result.get("handled") is not True
+        assert any("without code changes" in str(e.get("content", "")) for e in events)
+
+    @pytest.mark.unit
     def test_clicking_debate_sets_the_reentry_flags(self):
         with patch.dict(sys.modules, {"brooks": MagicMock()}):
             from routing import gates

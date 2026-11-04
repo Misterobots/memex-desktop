@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 const { apiFetch } = vi.hoisted(() => ({ apiFetch: vi.fn() }));
 vi.mock("../../lib/api-fetch", () => ({ apiFetch }));
@@ -17,6 +17,7 @@ const nativeHealth = {
     dim: 768,
   },
 };
+const record = { id: "memory-1", content: "A saved preference", metadata: { domain: "work" } };
 
 function reply(body: unknown) {
   return new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
@@ -26,6 +27,7 @@ function mount(health: unknown) {
   apiFetch.mockImplementation(async (url?: string) => {
     if ((url ?? "").endsWith("/health")) return reply(health);
     if ((url ?? "").endsWith("/v1/memories/stats")) return reply(stats);
+    if ((url ?? "").endsWith("/v1/memories/search")) return reply([record]);
     // Some global cleanup from neighbouring jsdom suites can arrive after a
     // mock reset. It is not a MemoryView request and must not mask this
     // component's two explicit endpoint assertions below.
@@ -61,5 +63,33 @@ describe("MemoryView native embedder status", () => {
 
     expect(await screen.findByText("621")).toBeTruthy();
     expect(screen.queryByTestId("native-embedder-status")).toBeNull();
+  });
+
+  it("exposes narrow detail as a named modal, traps focus, and restores focus on Escape", async () => {
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 500 });
+    const { container } = mount(nativeHealth);
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    const result = await screen.findByRole("button", { name: /A saved preference/ });
+    fireEvent.click(result);
+
+    const dialog = screen.getByRole("dialog", { name: "Memory detail" });
+    expect(dialog.getAttribute("aria-modal")).toBe("true");
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Close memory detail" }));
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(result));
+    expect(container).toBeTruthy();
+  });
+
+  it("asks before deleting a saved memory", async () => {
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 1024 });
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    mount(nativeHealth);
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    fireEvent.click(await screen.findByRole("button", { name: /A saved preference/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    expect(confirm).toHaveBeenCalledWith("Delete this saved memory? This cannot be undone.");
+    expect(apiFetch.mock.calls.some(([url, init]) => String(url).endsWith("/memory-1") && init?.method === "DELETE")).toBe(false);
+    confirm.mockRestore();
   });
 });

@@ -1,4 +1,4 @@
-﻿"""
+"""
 server.py — OpenClaude gRPC Server
 
 Headless gRPC inference gateway deployed on Turing.  Routes inference
@@ -8,8 +8,8 @@ Requires generated protobuf stubs (run generate.sh first).
 Falls back gracefully when protobuf stubs are not available.
 
 Usage:
-    python -m agents.grpc.server          # Start gRPC server
-    python -m agents.grpc.server --port 50051 --workers 4
+    python -m agents.inference_grpc.server          # Start gRPC server
+    python -m agents.inference_grpc.server --port 50051 --workers 4
 """
 
 import logging
@@ -30,8 +30,8 @@ GRPC_MAX_MESSAGE_SIZE = int(os.getenv("GRPC_MAX_MESSAGE_SIZE", str(16 * 1024 * 1
 # ---------------------------------------------------------------------------
 _PB2_AVAILABLE = False
 try:
-    from agents.grpc import openclaude_pb2 as pb2
-    from agents.grpc import openclaude_pb2_grpc as pb2_grpc
+    from . import openclaude_pb2 as pb2
+    from . import openclaude_pb2_grpc as pb2_grpc
     import grpc
     _PB2_AVAILABLE = True
 except ImportError:
@@ -58,7 +58,7 @@ class OpenClaudeServicer:
     """
 
     def __init__(self, router=None, auth_validator=None):
-        from agents.grpc.model_router import get_model_router
+        from .model_router import get_model_router
         self._router = router or get_model_router()
         self._auth_validator = auth_validator
         self._start_time = time.time()
@@ -209,7 +209,7 @@ class OpenClaudeServer:
 
         # Add interceptors
         try:
-            from agents.grpc.interceptors import get_auth_interceptor
+            from .interceptors import get_auth_interceptor
             interceptor = get_auth_interceptor()
             if interceptor:
                 logger.info("Auth interceptor enabled")

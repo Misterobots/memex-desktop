@@ -1,13 +1,15 @@
+import { CoordinatorRecovery } from "./CoordinatorRecovery";
 import type { ChatDisplayMode, ChatMessage, ExperienceId } from "../../types/memex";
 import { useEffect, useState } from "react";
 import { RunInspectorPanel } from "./RunInspectorPanel";
 import { ResponseActions } from "./ResponseActions";
-import { LiveActivity, WorkTraceHeader } from "./LiveActivity";
+import { LiveActivity } from "./LiveActivity";
 import { SteeringCard } from "./SteeringCard";
 import { MessageOutputs } from "./MessageOutputs";
 import { MessageContent } from "./MessageContent";
+import { ModelThinking, thinkingText } from "./ModelThinking";
 import { GauntletHandoffCard } from "./GauntletHandoffCard";
-import { AgentWorkTrace, agentWorkFromEvents } from "./AgentWorkTrace";
+import { AgentWorkTrace } from "./AgentWorkTrace";
 import { UnrealEngineSetup } from "../setup/UnrealEngineSetup";
 import { needsUnrealSetup } from "../../lib/capability-recovery";
 import { activityEvents, errorEvents, isActivityEvent, outputsFromEvents } from "../../lib/workspace-outputs";
@@ -66,6 +68,7 @@ function RunButton({ runId }: { runId: string }) {
 }
 
 type TimelineEntry =
+  | { kind: "thinking"; events: import("../../types/memex").MessageEvent[] }
   | { kind: "response"; content: string }
   | { kind: "activity"; events: import("../../types/memex").MessageEvent[] };
 
@@ -84,7 +87,14 @@ export function responseTimeline(events: import("../../types/memex").MessageEven
     activity = [];
   };
   for (const event of events) {
-    if (event.type === "message" || event.type === "response") {
+    const thinking = thinkingText(event) !== undefined;
+    if (thinking) {
+      flushResponse();
+      flushActivity();
+      const previous = entries.at(-1);
+      if (previous?.kind === "thinking") previous.events.push(event);
+      else entries.push({ kind: "thinking", events: [event] });
+    } else if (event.type === "message" || event.type === "response") {
       flushActivity();
       response += event.content;
     } else if (isActivityEvent(event, detailed) && keptActivity.has(event)) {
@@ -106,20 +116,28 @@ function ResponseTimeline({ events, active, waiting, verbose, fallback, hideActi
   hideActivity?: boolean;
 }) {
   const entries = responseTimeline(events, verbose);
-  const hasActivity = entries.some((entry) => entry.kind === "activity");
-  const [activityOpen, setActivityOpen] = useState(active);
-  if (!entries.some((entry) => entry.kind === "response")) {
-    const activity = entries.find((entry): entry is Extract<TimelineEntry, { kind: "activity" }> => entry.kind === "activity");
-    return <>
-      {fallback || waiting ? <div className={waiting ? "cursor-blink" : ""}><MessageContent content={fallback} /></div> : null}
-      {!hideActivity && activity && <LiveActivity events={activity.events} active={active} waiting={waiting} verbose={verbose} />}
-    </>;
-  }
+  const [expanded, setExpanded] = useState(active && !hideActivity);
+  useEffect(() => { setExpanded(active && !hideActivity); }, [active, hideActivity]);
+  // The last response block is the final answer; earlier narration stays with work.
+  let finalIndex = -1;
+  entries.forEach((entry, index) => { if (entry.kind === "response") finalIndex = index; });
+  if (entries.slice(finalIndex + 1).some((entry) => entry.kind === "thinking" || (entry.kind === "activity" && entry.events.some((event) => event.type === "tool_call_start" || event.type === "tool_call_result")))) finalIndex = -1;
+  const hasResponse = entries.some((entry) => entry.kind === "response");
+  const final = finalIndex >= 0 ? entries[finalIndex] : undefined;
+  const history = entries.filter((_, index) => index !== finalIndex);
+  const thinkingCount = history.filter((entry) => entry.kind === "thinking").length;
   return <div className="space-y-2.5">
-    {!hideActivity && hasActivity && <WorkTraceHeader events={events} active={active} expanded={activityOpen} onToggle={() => setActivityOpen((open) => !open)} />}
-    {entries.map((entry, index) => entry.kind === "response"
-      ? <MessageContent key={`response-${index}`} content={entry.content} />
-      : (!hideActivity && activityOpen) && <LiveActivity key={`activity-${index}`} events={entry.events} active={active} waiting={waiting} verbose={verbose} hideHeader />)}
+    {history.length > 0 && <details open={expanded} onToggle={(event) => setExpanded(event.currentTarget.open)} aria-label="Work history">
+      <summary className="cursor-pointer text-xs text-muted">{active ? "Work in progress" : "Previous work"}{thinkingCount > 0 ? ` · ${thinkingCount} thinking section${thinkingCount === 1 ? "" : "s"}` : ""}</summary>
+      <div className="mt-3 space-y-2.5">
+        {history.map((entry, index) => entry.kind === "thinking"
+          ? <ModelThinking key={index} events={entry.events} inline />
+          : entry.kind === "response" ? <MessageContent key={index} content={entry.content} />
+          : <LiveActivity key={index} events={entry.events} active={active} waiting={waiting} verbose={verbose} hideHeader />)}
+      </div>
+    </details>}
+    {final?.kind === "response" ? <MessageContent content={final.content} />
+      : (!hasResponse && (fallback || waiting)) ? <div className={waiting ? "cursor-blink" : ""}><MessageContent content={fallback} /></div> : null}
   </div>;
 }
 
@@ -135,6 +153,7 @@ export function MessageBubble({ message, isActive = false, displayMode = "normal
   const clarification = events.find((e) => e.type === "clarification_card");
   const outputs = outputsFromEvents(events);
   const stopped = events.some((event) => event.data?.type === "cancelled");
+  const earlySynthesis = events.find((event) => event.data?.type === "synthesis_triggered");
   const gauntletCheckpoint = events.find((event) => event.data?.type === "gauntlet_checkpoint");
   const gauntletHandoffId = typeof gauntletCheckpoint?.data?.handoffId === "string" ? gauntletCheckpoint.data.handoffId : undefined;
   const disconnected = !isActive && !stopped && !clarification && errors.length === 0 && (
@@ -180,6 +199,12 @@ export function MessageBubble({ message, isActive = false, displayMode = "normal
       <div className="flex-1 min-w-0 space-y-2.5">
         {errors.map((event, index) => <p key={index} role="alert" className="text-sm text-red-400">{event.content}</p>)}
         {disconnected && <p role="status" className="text-sm text-amber-300">No completed response was received in this view. The connection may have been interrupted; the runtime may still be working. Any received output is preserved below.</p>}
+        {earlySynthesis && <p role="status" className="text-sm text-amber-300">Synthesized early because recent tool calls added no new evidence. Continue this request to gather more evidence.</p>}
+        {!isActive && sessionId && (disconnected || stopped || errors.length > 0) && (() => {
+          const run = [...events].reverse().find(event => event.data?.type === "collective_run");
+          const id = run?.data?.coordination_id;
+          return typeof id === "string" ? <CoordinatorRecovery coordinationId={id} sessionId={sessionId} /> : null;
+        })()}
         {!isActive && !stopped && retryPrompt?.trim() && (disconnected || errors.length > 0) && (
           <button
             type="button"
@@ -191,7 +216,7 @@ export function MessageBubble({ message, isActive = false, displayMode = "normal
         )}
         {!isActive && events.some((event) => event.data?.type === "cancelled") && <p role="status" className="text-sm text-muted">Stopped. Any partial output is preserved below.</p>}
         {(message.content || isWaiting || events.length > 0) && (
-          <ResponseTimeline events={events} active={isActive} waiting={isWaiting} verbose={showThoughts} fallback={message.content} hideActivity={!showActivity || agentWorkFromEvents(events).length > 0} />
+          <ResponseTimeline events={events} active={isActive} waiting={isWaiting} verbose={showThoughts} fallback={message.content} hideActivity={!showActivity} />
         )}
         {showActivity && <AgentWorkTrace events={events} active={isActive} />}
 

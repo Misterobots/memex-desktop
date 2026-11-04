@@ -119,7 +119,9 @@ def _model_can_run_on_turing(model_name: str) -> bool:
 
 
 def _host_can_run_model(host: str, model_name: str) -> bool:
-    return host != SECONDARY_OLLAMA_HOST or _model_can_run_on_turing(model_name)
+    # With no secondary configured both addresses identify the primary.
+    # Its large models must remain eligible for discovery and retries.
+    return host == OLLAMA_HOST or host != SECONDARY_OLLAMA_HOST or _model_can_run_on_turing(model_name)
 
 
 def _compatible_hosts(hosts: list[str], model_name: str) -> list[str]:

@@ -29,11 +29,10 @@ These instructions apply to Codex agents working in this repository, including L
 - Every completion/check-in report states: implemented scope; verified scope and method; remaining criteria/blockers; commit; packaged version; installed acceptance. Use “not performed” where applicable. Never use “done,” “fixed,” or “reviewed successfully” to imply acceptance beyond the evidence.
 - Do not produce repeated installers as substitutes for acceptance testing. Package and qualify the requested behavior before claiming a release resolves it. Continue remaining authorized work after intermediate check-ins.
 
-## Memex tool routing
+## Retired Memex service tools
 
-- For builds spanning multiple files/components, call `mcp__memex__memex_swarm` first when available. For research/evaluation outside the current codebase, call `mcp__memex__memex_perspectives` first when available. Explicitly named Memex tools take precedence.
-- If a tool is unavailable after discovery, report that briefly and continue with available capabilities within scope; do not imply it ran.
-- If a Memex result begins with `[MEMEX QUESTION`, relay the question verbatim and stop for the answer. Reinvoke swarm with the original prompt unchanged and the answer parameter.
+- The former Memex agent-service backend, including `mcp__memex__memex_swarm` and `mcp__memex__memex_perspectives`, was scrapped for the Memex harness. These service tools and their question/answer handoff protocol are retired; do not attempt to discover or invoke them for repository work.
+- Use the available local harness, repository tools, and normal project workflows to build, test, research, and review. State a concrete capability blocker only when the required current capability is actually unavailable.
 - For an explicit `/graphify` request, read and follow the available graphify skill first.
 
 ## Agent flow routing

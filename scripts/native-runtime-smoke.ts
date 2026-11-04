@@ -13,7 +13,9 @@ async function main() {
   try {
     const result = await provisionRuntime(join(payload, "manifest.json"), payload, join(root, "runtime"), nodeProvisionDeps());
     if (result.state !== "ready") throw new Error(result.error);
-    const output = execFileSync(result.python, ["-I", "-c", "import fastapi, chromadb, mempalace, onnxruntime; print('native runtime imports OK')"], { encoding: "utf8", windowsHide: true });
+    // Match the harness launch path: local packages must not shadow grpcio
+    // or other dependencies when the agents directory comes first.
+    const output = execFileSync(result.python, ["-I", "-c", "import sys; sys.path.insert(0, sys.argv[1]); import fastapi, chromadb, mempalace, onnxruntime; from grpc import ChannelCredentials; print('native runtime imports OK')", join(process.cwd(), "runtime", "agents")], { encoding: "utf8", windowsHide: true });
     console.log(`${result.reused ? "reused" : "provisioned"}: ${result.python}`);
     console.log(output.trim());
   } finally {

@@ -119,7 +119,6 @@ DEVICES = ["lights", "thermostat", "fan", "smart plug", "speaker"]
 ROOMS = ["living room", "bedroom", "kitchen", "office", "garage"]
 CONCEPTS = [
     "GRPO training", "LoRA fine-tuning", "vector embeddings",
-    "attention mechanisms", "SPIFFE/SPIRE workload identity",
     "SSE streaming", "WebSocket protocols", "Docker networking",
 ]
 

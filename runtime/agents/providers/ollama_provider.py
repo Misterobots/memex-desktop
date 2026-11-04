@@ -22,7 +22,7 @@ import requests
 from config import OLLAMA_HOST, get_ollama_options
 from dev_harness.arg_repair import parse_tool_args
 from dev_harness.base import ProviderResult
-from dev_harness.history import History, ToolCall
+from dev_harness.history import History, ToolCall, StreamChunk
 from dev_harness.qwen_toolparse import extract_text_tool_calls
 from providers.qwen_context import (
     QWEN_MODEL,
@@ -149,7 +149,47 @@ class OllamaProvider:
             output_tokens=QWEN_OUTPUT_RESERVE,
         )
 
-    def chat_with_tools(self, history: History, tools: list[dict]) -> ProviderResult:
+    def chat_with_tools_stream(self, history, tools, emit):
+        attempt = uuid.uuid4().hex
+        buffers = {"text": "", "thinking": ""}
+        def publish(channel, text):
+            if channel in buffers:
+                buffers[channel] += text
+                if len(buffers[channel]) < 128:
+                    return
+                text = buffers[channel]
+                buffers[channel] = ""
+            else:
+                for buffered_channel, buffered_text in buffers.items():
+                    if buffered_text:
+                        emit(StreamChunk(type="generation_delta", data={
+                            "attempt_id": attempt, "channel": buffered_channel,
+                            "text": buffered_text, "model": self.model,
+                        }))
+                        buffers[buffered_channel] = ""
+            emit(StreamChunk(type="generation_delta", data={
+                "attempt_id": attempt, "channel": channel, "text": text,
+                "model": self.model,
+            }))
+        def flush():
+            for buffered_channel, buffered_text in buffers.items():
+                if buffered_text:
+                    emit(StreamChunk(type="generation_delta", data={
+                        "attempt_id": attempt, "channel": buffered_channel,
+                        "text": buffered_text, "model": self.model,
+                    }))
+                    buffers[buffered_channel] = ""
+        try:
+            result = self.chat_with_tools(history, tools, publish)
+        except Exception:
+            flush()
+            publish("failed", "")
+            raise
+        flush()
+        publish("completed", "")
+        return result
+
+    def chat_with_tools(self, history: History, tools: list[dict], publish=None) -> ProviderResult:
         import json as _json
         from providers.streaming import (
             DEFAULT_FIRST_BUDGET, DEFAULT_IDLE_BUDGET, StreamWatchdog,
@@ -188,18 +228,24 @@ class OllamaProvider:
             lines = (_json.loads(raw.decode("utf-8")) for raw in resp.iter_lines() if raw)
             text_parts: list[str] = []
             native: list[dict] = []
+            terminal = None
             for obj in StreamWatchdog(
                 lines, first_budget=first_budget, idle_budget=idle_budget,
             ):
                 message = obj.get("message") or {}
+                if publish and message.get("thinking"):
+                    publish("thinking", str(message["thinking"]))
                 if message.get("content"):
                     text_parts.append(str(message["content"]))
+                    if publish:
+                        publish("text", str(message["content"]))
                 # Captured whole, not incrementally: verified against the live endpoint on
                 # 2026-10-06 — the tool call arrives complete in a single chunk with
                 # `arguments` already parsed, and the final `done` chunk does not repeat it.
                 if message.get("tool_calls"):
                     native = message["tool_calls"]
                 if obj.get("done"):
+                    terminal = obj
                     break
         finally:
             resp.close()
@@ -229,6 +275,8 @@ class OllamaProvider:
         if not native:
             cleaned, text_calls = extract_text_tool_calls(text)
             if text_calls:
+                if publish:
+                    publish("tool_markup", text)
                 text = cleaned
                 for name, args in text_calls:
                     calls.append(
@@ -241,5 +289,10 @@ class OllamaProvider:
         # ProviderResult predates the Qwen metadata contract.  Attach the
         # optional field dynamically to preserve compatibility with all other
         # provider adapters until the shared base type is updated by the lead.
-        result.provider_metadata = self.metadata
+        result.provider_metadata = {**self.metadata,
+            "stream_complete": terminal is not None,
+            "done_reason": (terminal or {}).get("done_reason"),
+            "eval_count": (terminal or {}).get("eval_count"),
+            "prompt_eval_count": (terminal or {}).get("prompt_eval_count"),
+        }
         return result

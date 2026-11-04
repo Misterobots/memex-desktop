@@ -156,7 +156,15 @@ GPU_LOCK_HOST        = os.getenv("GPU_LOCK_HOST") or node_url(LOVELACE_IP, 8008)
 # ---------------------------------------------------------------------------
 PRIMARY_MODEL        = os.getenv("PRIMARY_MODEL",        "qwen3:14b")
 ROUTER_MODEL         = os.getenv("ROUTER_MODEL",         "qwen3:8b")
-COORDINATOR_MODEL    = os.getenv("COORDINATOR_MODEL",    "qwen3:14b")
+# COORDINATOR_MODEL re-added 2026-10-29 as gemma4:26b (MoE, 25.2B total / ~4B active,
+# Q4_K_M, 17.4 GB on disk) after qualification on Lovelace (Ollama 0.34.0), through the
+# harness's own code paths (_decompose_task external + codebase, _synthesize_findings,
+# write_coordinator_closing, and the orchestrator's image-description payload): 5/5 pass.
+# Measured: ~20.5 GB VRAM split across both 5060 Ti at num_ctx 16384, 60.5 tok/s decode,
+# 20 s cold load. qwen3:14b on the same checks: 4/5 — it 400s on the image gate, which
+# reads COORDINATOR_MODEL. Do not raise its CONTEXT_WINDOWS entry without re-measuring;
+# gemma4:31b (dense) died at 32k. Evidence: qualify_gemma4_26b_16384.json (scratch).
+COORDINATOR_MODEL    = os.getenv("COORDINATOR_MODEL",    "gemma4:26b")
 CODER_MODEL          = os.getenv("CODER_MODEL",          "qwen3:14b")
 ARCHITECT_MODEL      = os.getenv("ARCHITECT_MODEL",      "qwen3:14b")
 DEVOPS_MODEL         = os.getenv("DEVOPS_MODEL",         "qwen3:14b")
@@ -232,7 +240,7 @@ ARCHETYPE_TRAINING_CONFIGS: dict[str, dict] = {
 CONTEXT_WINDOWS: dict[str, int] = {
     # Gemma
     "gemma4:31b": 32768,
-    "gemma4:26b": 32768,
+    "gemma4:26b": 16384,  # measured fit on Lovelace 2x16 GB, 2026-10-29
     # Qwen3 family
     "qwen3-coder:30b": 32768,
     "qwen3.6:27b": 32768,

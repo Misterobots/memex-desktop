@@ -43,9 +43,9 @@ export function RunControls({ experience, workspaceKey }: { experience: Experien
           <option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option>
         </select>
       </label>
-      <label className="mb-2 flex items-center justify-between gap-3 text-xs text-text">Reasoning summary
-        <select aria-label="Reasoning summary" value={preferences.reasoningSummary} className="rounded-md border border-border/60 bg-surface px-2 py-1 text-text" onChange={(event) => updateSummary(event.target.value as ReasoningSummary)}>
-          <option value="auto">Auto</option><option value="concise">Concise</option><option value="detailed">Detailed</option><option value="none">None</option>
+      <label className="mb-2 flex items-center justify-between gap-3 text-xs text-text">Work history detail
+        <select aria-label="Work history detail" value={preferences.reasoningSummary} className="rounded-md border border-border/60 bg-surface px-2 py-1 text-text" onChange={(event) => updateSummary(event.target.value as ReasoningSummary)}>
+          <option value="auto">Auto</option><option value="concise">Concise</option><option value="detailed">Detailed</option><option value="none">Collapsed</option>
         </select>
       </label>
       <label className="flex items-center justify-between gap-3 text-xs text-text">Reasoning effort
@@ -53,7 +53,7 @@ export function RunControls({ experience, workspaceKey }: { experience: Experien
           <option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option>
         </select>
       </label>
-      <p className="mt-3 text-[10px] leading-4 text-muted">Detailed shows the work trace. High effort may take longer.</p>
+      <p className="mt-3 text-[10px] leading-4 text-muted">Work history controls display only; collapsed history remains available to expand. High effort requests additional reasoning where supported.</p>
     </div>
   </details>;
 }

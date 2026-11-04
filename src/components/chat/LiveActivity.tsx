@@ -36,16 +36,77 @@ export type ActivityRow =
   | { kind: "tool-group"; events: MessageEvent[] }
   | { kind: "event"; event: MessageEvent };
 
+export function ToolPayload({ label, value }: { label: string; value: string }) {
+  const [visibleChars, setVisibleChars] = useState(12_000);
+  const [copyState, setCopyState] = useState("");
+  const visible = value.slice(0, visibleChars);
+  const remaining = value.length - visible.length;
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopyState("Copied");
+    } catch {
+      setCopyState("Copy unavailable");
+    }
+  };
+  return <section className="mt-1 min-w-0" aria-label={label}>
+    <div className="flex items-center gap-2 text-[10px] font-medium uppercase tracking-wide text-muted">
+      <span>{label}</span>
+      <span className="normal-case tracking-normal">{value.length.toLocaleString()} characters</span>
+      <button type="button" onClick={() => void copy()} className="ml-auto rounded px-1.5 py-0.5 normal-case tracking-normal hover:bg-surface3 hover:text-text" aria-label={`Copy full tool ${label.toLowerCase()}`}>
+        {copyState || `Copy full ${label.toLowerCase()}`}
+      </button>
+    </div>
+    <pre className="mt-1 max-h-64 overflow-auto whitespace-pre-wrap break-words rounded bg-black/20 p-2 font-mono text-[11px] leading-4 text-pink-100/80">{visible}</pre>
+    {remaining > 0 && <button type="button" onClick={() => setVisibleChars((count) => count + 12_000)} className="mt-1 text-[10px] text-accent hover:underline">
+      Show next {Math.min(12_000, remaining).toLocaleString()} characters ({remaining.toLocaleString()} remaining)
+    </button>}
+  </section>;
+}
+
+function ToolGroupDisclosure({ events, active }: { events: MessageEvent[]; active: boolean }) {
+  const [open, setOpen] = useState(false);
+  const tools = events.map((event) => activityPresentation(event));
+  const names = [...new Set(tools.map((item) => item.title.replace(/^(?:Running|Ran) /, "")))];
+  const summary = names.length === 1 ? `${active ? "Running" : "Ran"} ${names[0]}` : `${active ? "Running" : "Ran"} commands`;
+  const calls = tools.filter((item) => item.title.startsWith("Running ")).length;
+  const results = tools.filter((item) => item.title.startsWith("Ran ")).length;
+  return <details aria-label={summary} onToggle={(event) => setOpen(event.currentTarget.open)} className="group rounded-md border border-border/60 bg-surface2/40 px-2.5 py-1.5 text-xs leading-5">
+    <summary className="flex cursor-pointer list-none items-center gap-2 text-pink-100">
+      <ActivityGlyph tone="tool" />
+      <span className="font-medium">{summary}</span>
+      {events.length > 1 && <span className="text-[10px] text-muted">{calls} call{calls === 1 ? "" : "s"} · {results} result{results === 1 ? "" : "s"}</span>}
+      <span className="ml-auto text-[10px] text-muted transition-transform group-open:rotate-90">›</span>
+    </summary>
+    {open && <div className="ml-5 mt-1.5 space-y-1 border-l border-pink-300/35 pl-3">
+      {tools.map((item, toolIndex) => <div key={toolIndex} className="min-w-0">
+        <p className="break-words text-pink-100/90">{item.title}{item.actor && <span className="ml-1.5 text-[10px] text-muted">{item.actor}</span>}</p>
+        {item.input && <ToolPayload label="Input" value={item.input} />}
+        {!item.input && item.command && <ToolPayload label="Input" value={item.command} />}
+        {item.output && <ToolPayload label="Output" value={item.output} />}
+        {!item.output && !item.input && item.detail && <p className="text-pink-200/65">{item.detail}</p>}
+      </div>)}
+    </div>}
+  </details>;
+}
+
 /** Group adjacent tool lifecycle events so long runs read like Codex's compact
  * command transcript instead of a wall of repeated rows. */
 export function activityRows(events: MessageEvent[]): ActivityRow[] {
   const rows: ActivityRow[] = [];
   for (const event of events) {
-    const isTool = event.type === "tool_call_start" || event.type === "tool_call_result"
+    const rawType = String(event.data?.type ?? event.type);
+    const eventType = String(event.data?.event_type ?? "");
+    const isStart = event.type === "tool_call_start" || rawType === "tool_start";
+    const isResult = event.type === "tool_call_result" || rawType === "tool_result" || eventType === "tool_result";
+    const isTool = isStart || isResult
       || event.data?.type === "tool_start" || event.data?.type === "tool_result";
     const last = rows.at(-1);
     if (isTool && last?.kind === "tool-group") last.events.push(event);
-    else if (isTool) rows.push({ kind: "tool-group", events: [event] });
+    else if (isTool) {
+      const row: Extract<ActivityRow, { kind: "tool-group" }> = { kind: "tool-group", events: [event] };
+      rows.push(row);
+    }
     else rows.push({ kind: "event", event });
   }
   return rows;
@@ -103,24 +164,7 @@ export function LiveActivity({ events, active, waiting, verbose = false, brief =
         {verbose && !hideHeader && <p className="border-b border-border pb-2 text-[10px] font-medium uppercase tracking-wider text-muted">Reasoning and activity</p>}
         {rows.map((row, index) => {
           if (row.kind === "tool-group") {
-            const tools = row.events.map((event) => activityPresentation(event));
-            const names = [...new Set(tools.map((item) => item.title.replace(/^(?:Running|Ran) /, "")))];
-            const summary = names.length === 1 ? `${active ? "Running" : "Ran"} ${names[0]}` : `${active ? "Running" : "Ran"} commands`;
-            return <details key={`tools-${index}`} aria-label={summary} className="group text-xs leading-5">
-              <summary className="flex cursor-pointer list-none items-center gap-2 text-pink-100">
-                <ActivityGlyph tone="tool" />
-                <span className="font-medium">{summary}</span>
-                {row.events.length > 1 && <span className="text-[10px] text-muted">{row.events.length} events</span>}
-                <span className="ml-auto text-[10px] text-muted transition-transform group-open:rotate-90">›</span>
-              </summary>
-              <div className="ml-5 mt-1.5 space-y-1 border-l border-pink-300/35 pl-3">
-                {tools.map((item, toolIndex) => <div key={toolIndex} className="min-w-0">
-                  <p className="break-words text-pink-100/90">{item.title}{item.actor && <span className="ml-1.5 text-[10px] text-muted">{item.actor}</span>}</p>
-                  {item.command && <pre className="mt-0.5 max-h-32 overflow-auto whitespace-pre-wrap break-words font-mono text-[11px] text-pink-100/75">{item.command}</pre>}
-                  {!item.command && item.detail && <p className="text-pink-200/65">{item.detail}</p>}
-                </div>)}
-              </div>
-            </details>;
+            return <ToolGroupDisclosure key={`tools-${index}`} events={row.events} active={active} />;
           }
           const event = row.event;
           const item = activityPresentation(event);
@@ -136,6 +180,15 @@ export function LiveActivity({ events, active, waiting, verbose = false, brief =
             </summary>
             {item.command && <pre className="ml-5 mt-1.5 max-h-40 overflow-auto whitespace-pre-wrap break-words border-l border-pink-300/35 pl-3 font-mono text-[11px] text-pink-100/75">{item.command}</pre>}
             {!item.command && item.detail && <p className={`ml-5 mt-0.5 ${detailClass}`}>{item.detail}</p>}
+          </details>;
+          if (item.tone === "intent") return <details key={index} aria-label="Decision summary" className="group text-xs leading-5">
+            <summary className="flex cursor-pointer list-none items-center gap-2 text-blue-100">
+              <ActivityGlyph tone="intent" />
+              <span className="font-medium">Decision summary</span>
+              {item.actor && <span className="text-[10px] text-muted">{item.actor}</span>}
+              <span className="ml-auto text-[10px] text-muted transition-transform group-open:rotate-90">›</span>
+            </summary>
+            <p className="ml-5 mt-1.5 border-l border-blue-300/35 pl-3 text-blue-100/80">{item.title}</p>
           </details>;
           return <article key={index} aria-label={`${label}: ${item.title}`} className="flex gap-2 text-xs leading-5">
             <ActivityGlyph tone={item.tone} />

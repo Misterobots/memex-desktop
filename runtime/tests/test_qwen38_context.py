@@ -48,8 +48,11 @@ def test_qwen_provider_payload_uses_effective_profile_and_metadata():
     history = MagicMock()
     history.to_openai_messages.return_value = [{"role": "user", "content": "hello"}]
     response = MagicMock()
-    response.json.return_value = {"message": {"content": "ok"}}
     response.raise_for_status.return_value = None
+    response.iter_lines.return_value = [
+        b'{"message":{"content":"ok"}}',
+        b'{"done":true}',
+    ]
     with patch("providers.ollama_provider.requests.post", return_value=response) as post:
         result = OllamaProvider("qwen3.8:27b", context_profile="long").chat_with_tools(history, [])
     payload = post.call_args.kwargs["json"]

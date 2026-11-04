@@ -2,6 +2,15 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { foldDesignIntoStudio, foldResearchIntoChat, useStore } from "../store";
 
 describe("experience-owned sessions", () => {
+  it("restores the last Code folder after the Chat shell clears its own workspace scope", () => {
+    useStore.setState({ codeEnabled: true, cwd: "C:/acceptance", lastCodeCwd: null });
+    useStore.getState().setShellMode("chat");
+    useStore.getState().setCwd(null);
+    expect(useStore.getState().cwd).toBeNull();
+    useStore.getState().setShellMode("code");
+    expect(useStore.getState().cwd).toBe("C:/acceptance");
+    expect(useStore.getState().lastCodeCwd).toBe("C:/acceptance");
+  });
   it("applies workspace verbosity before a thread exists and isolates Code projects", () => {
     useStore.getState().setWorkspaceDisplayMode("sites", undefined, "thought");
     useStore.getState().setWorkspaceDisplayMode("code", "C:/alpha", "summary");
@@ -261,7 +270,9 @@ describe("experience-owned sessions", () => {
  * Before this, `selectedModel` was one global field, so a pick made on one thread was
  * the model for every thread — and a thread restored from an older store silently
  * inherited whatever was last used elsewhere. The owner's rule is that the choice is
- * persistent per session, and a *new* session starts on the active profile's default.
+ * persistent per session, and a *new* session displays the active profile's default
+ * without recording it as a user choice. This lets a late profile read correct the
+ * visible default while preserving sessions the user explicitly selected.
  *
  * These assert both directions, because the bug has two halves: a choice leaking
  * forward onto other threads, and a profile default arriving late and overwriting a
@@ -277,14 +288,14 @@ describe("per-session model selection", () => {
     });
   });
 
-  it("attaches a pick to the thread it was made on, and not to the others", () => {
+  it("attaches a pick to its thread while new threads inherit the profile default", () => {
     const first = useStore.getState().createSession("chat");
     useStore.getState().setSelectedModel("qwen3-coder:30b");
     const second = useStore.getState().createSession("chat");
 
     expect(modelOf(first)).toBe("qwen3-coder:30b");
-    // The new thread seeded from the profile default, not from the thread before it.
-    expect(modelOf(second)).toBe("qwen3:14b");
+    // The new thread displays the profile default but does not pin it as a user choice.
+    expect(modelOf(second)).toBeUndefined();
     expect(useStore.getState().selectedModel).toBe("qwen3:14b");
   });
 
@@ -304,11 +315,9 @@ describe("per-session model selection", () => {
     const chosen = useStore.getState().createSession("chat");
     useStore.getState().setSelectedModel("model-a");
 
-    // Stands in for a session persisted before D9: it exists, and it carries no model.
+    // New sessions keep the default implicit until the user chooses a model.
     const legacy = useStore.getState().createSession("chat");
-    useStore.setState((s) => ({
-      sessions: s.sessions.map((item) => (item.id === legacy ? { ...item, model: undefined } : item)),
-    }));
+    expect(modelOf(legacy)).toBeUndefined();
 
     useStore.getState().setActiveSession(legacy);
     expect(useStore.getState().selectedModel).toBe("qwen3:14b");
@@ -328,12 +337,22 @@ describe("per-session model selection", () => {
     expect(useStore.getState().selectedModel).toBe("model-a");
   });
 
-  it("a new thread follows a profile default that changed, not the seed it launched with", () => {
+  it("lets a late profile default replace the implicit seed, not an explicit choice", () => {
     useStore.getState().setProfileDefaultModel("qwen3:8b");
     const id = useStore.getState().createSession("chat");
 
-    expect(modelOf(id)).toBe("qwen3:8b");
+    expect(modelOf(id)).toBeUndefined();
     expect(useStore.getState().selectedModel).toBe("qwen3:8b");
+
+    useStore.getState().setProfileDefaultModel("qwen3:14b");
+    useStore.getState().setActiveSession(id);
+    expect(modelOf(id)).toBeUndefined();
+    expect(useStore.getState().selectedModel).toBe("qwen3:14b");
+
+    useStore.getState().setSelectedModel("qwen3-coder:30b");
+    useStore.getState().setProfileDefaultModel("gemma4:e4b");
+    expect(modelOf(id)).toBe("qwen3-coder:30b");
+    expect(useStore.getState().selectedModel).toBe("qwen3-coder:30b");
   });
 
   it("carries a thread's model across a rehydrate, and re-reads the profile default", () => {

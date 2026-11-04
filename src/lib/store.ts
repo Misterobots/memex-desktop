@@ -112,6 +112,7 @@ interface AppState {
   setStudioKind: (kind: StudioKind) => void;
   mode: MemexMode;
   cwd: string | null;
+  lastCodeCwd: string | null;
   sidebarOpen: boolean;
   commandPaletteOpen: boolean;
   /** Global UI chrome scale. Kept separate from generated artifact sizing. */
@@ -220,6 +221,7 @@ export const useStore = create<AppState>()(
       studioKind: "prototype",
       mode: "chat",
       cwd: "",
+      lastCodeCwd: null,
       sidebarOpen: true,
       commandPaletteOpen: false,
       uiScale: 1,
@@ -256,18 +258,17 @@ export const useStore = create<AppState>()(
           updatedAt: now,
           messages: [],
           displayMode: get().workspaceDisplayModes[sessionScopeKey(experience, workspaceKey)] ?? "normal",
-          // D9: a new thread starts on the profile default, not on whatever the previous
-          // thread happened to be using. That is the owner's rule, and it is the only
-          // reason this field is seeded here rather than left absent.
-          model: get().profileDefaultModel || undefined,
+          // Leave `model` unset until the user makes a per-thread choice. The composer
+          // derives the displayed model from `profileDefaultModel`; storing that value
+          // here would make an early/stale profile default indistinguishable from an
+          // explicit choice and prevent a late routing.default read from correcting it.
         };
         set((s) => ({
           sessions: [session, ...s.sessions],
           activeSessionIds: { ...s.activeSessionIds, [sessionScopeKey(experience, workspaceKey)]: id },
-          // The new thread is now in view, so the selection shows its model — which is
-          // the profile default. Leaving the old thread's choice on screen would be the
-          // leak this item exists to close, in the other direction.
-          ...(session.model ? { selectedModel: session.model } : {}),
+          // Seed the visible picker from the active profile without pinning that seed
+          // to the session. An explicit later pick is recorded by setSelectedModel.
+          selectedModel: s.profileDefaultModel || s.selectedModel,
         }));
         return id;
       },
@@ -338,6 +339,7 @@ export const useStore = create<AppState>()(
           sessions: s.sessions.map((sess) =>
             sess.id !== sessionId ? sess : {
               ...sess,
+              updatedAt: Date.now(),
               messages: sess.messages.map((m) =>
                 m.id !== msgId ? m : { ...m, events: [...m.events, event] }
               ),
@@ -350,6 +352,7 @@ export const useStore = create<AppState>()(
           sessions: s.sessions.map((sess) =>
             sess.id !== sessionId ? sess : {
               ...sess,
+              updatedAt: Date.now(),
               messages: sess.messages.map((m) =>
                 m.id !== msgId ? m : { ...m, content }
               ),
@@ -447,6 +450,8 @@ export const useStore = create<AppState>()(
         activeTab: isCodeTab(state.activeTab) ? "chat" : state.activeTab,
       }),
       setShellMode: (shellMode) => set((state) => ({
+        lastCodeCwd: state.cwd || state.lastCodeCwd,
+        ...(shellMode === "code" && codeAvailable(state) && !state.cwd ? { cwd: state.lastCodeCwd } : {}),
         shellMode: shellMode === "code" && !codeAvailable(state) ? "chat" : shellMode,
         // Design (and its Sites subspace) plus Routines are shared. Keep those
         // contexts visible across the switch. Settings is a persistent utility
@@ -461,7 +466,7 @@ export const useStore = create<AppState>()(
         ? { activeTab: "studio" as const, studioKind: kind ?? state.studioKind }
         : {}),
       setMode:           (mode)              => set({ mode }),
-      setCwd:            (cwd)               => set({ cwd }),
+      setCwd:            (cwd)               => set((state) => ({ cwd, lastCodeCwd: cwd || state.lastCodeCwd })),
       toggleSidebar:     ()                  => set((s) => ({ sidebarOpen: !s.sidebarOpen })),
       setUiScale:        (uiScale)           => set({ uiScale: Math.min(1.25, Math.max(0.9, uiScale)) }),
       setUiDensity:      (uiDensity)        => set({ uiDensity }),
@@ -527,6 +532,7 @@ export const useStore = create<AppState>()(
         codeEnabled: s.codeEnabled,
         studioKind: s.studioKind,
         cwd: s.cwd,
+        lastCodeCwd: s.lastCodeCwd,
         sidebarOpen: s.sidebarOpen,
         uiScale: s.uiScale,
         uiDensity: s.uiDensity,

@@ -80,13 +80,17 @@ class ModelRouter:
         self._current_target: Provider | None = None
 
     # -- public -------------------------------------------------------------
-    def complete(self, history: History, tools: list[dict], state: HarnessState):
+    def complete_stream(self, history, tools, state, emit):
+        return self.complete(history, tools, state, emit=emit)
+
+    def complete(self, history: History, tools: list[dict], state: HarnessState, emit=None):
         """Run one assistant turn; returns (ProviderResult, [notice StreamChunks])."""
         notices: list[StreamChunk] = []
         provider = self._select(state, notices)
 
         try:
-            result = provider.chat_with_tools(history, tools)
+            method = getattr(provider, "chat_with_tools_stream", None)
+            result = method(history, tools, emit) if emit and method else provider.chat_with_tools(history, tools)
         except Exception as e:
             # Transport/HTTP failure: escalate once if we still can.
             if not state.escalated and self._targets:
@@ -94,7 +98,9 @@ class ModelRouter:
                 logger.warning("[router] primary %s failed (%s); escalating to %s", provider.name, e, target.name)
                 state.escalated = True
                 notices.append(_escalation_chunk(provider.name, target.name, f"call failed: {e}"))
-                result = target.chat_with_tools(history, tools)
+                provider = target
+                method = getattr(target, "chat_with_tools_stream", None)
+                result = method(history, tools, emit) if emit and method else target.chat_with_tools(history, tools)
             else:
                 raise
 

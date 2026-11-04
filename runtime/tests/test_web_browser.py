@@ -9,6 +9,7 @@ Run:
 
 import sys
 import os
+from types import SimpleNamespace
 from unittest.mock import patch, MagicMock
 
 import pytest
@@ -189,6 +190,13 @@ class TestFetchPage:
 class TestWebSearch:
     @patch("requests.get")
     def test_search_returns_results(self, mock_get, monkeypatch):
+        # Keep this focused on the Google fallback; never let the test reach a
+        # live DuckDuckGo endpoint when the optional package is installed.
+        class UnavailableDDGS:
+            def text(self, *_args, **_kwargs):
+                raise RuntimeError("DDG disabled for deterministic test")
+
+        monkeypatch.setitem(sys.modules, "ddgs", SimpleNamespace(DDGS=UnavailableDDGS))
         monkeypatch.setenv("GOOGLE_CSE_API_KEY", "test-key")
         monkeypatch.setenv("GOOGLE_CSE_ID", "test-cse")
         mock_resp = MagicMock()
@@ -208,8 +216,15 @@ class TestWebSearch:
         assert results[0]["title"] == "Result One"
         assert results[0]["url"] == "https://example.com/1"
 
-    @patch("requests.post")
-    def test_search_failure_returns_empty(self, mock_post):
-        mock_post.side_effect = Exception("Network error")
+    @patch("requests.get")
+    def test_search_failure_returns_empty(self, mock_get, monkeypatch):
+        class UnavailableDDGS:
+            def text(self, *_args, **_kwargs):
+                raise RuntimeError("DDG disabled for deterministic test")
+
+        monkeypatch.setitem(sys.modules, "ddgs", SimpleNamespace(DDGS=UnavailableDDGS))
+        monkeypatch.delenv("GOOGLE_CSE_API_KEY", raising=False)
+        monkeypatch.delenv("GOOGLE_CSE_ID", raising=False)
+        mock_get.side_effect = Exception("Network error")
         results = web_search("test query")
         assert results == []

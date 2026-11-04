@@ -94,10 +94,14 @@ export class RunStore {
   // ── Query (simple — reads all, filters in-memory for now) ─────────────────
 
   getRecentRuns(limit = 50): RunRecord[] {
-    return this.readLines<RunRecord>(this.runsPath)
-      .filter((r) => !((r as any)._patch))
-      .slice(-limit)
-      .reverse();
+    const runs = new Map<string, RunRecord>();
+    for (const entry of this.readLines<RunRecord & { _patch?: boolean }>(this.runsPath)) {
+      if (entry._patch) {
+        const run = runs.get(entry.id);
+        if (run) runs.set(entry.id, { ...run, status: entry.status, endedAt: entry.endedAt });
+      } else runs.set(entry.id, entry);
+    }
+    return [...runs.values()].slice(-limit).reverse();
   }
 
   getEventsForRun(runId: string): RunEvent[] {
@@ -115,10 +119,10 @@ export class RunStore {
   private readLines<T>(path: string): T[] {
     if (!existsSync(path)) return [];
     try {
-      return readFileSync(path, "utf-8")
-        .split("\n")
-        .filter(Boolean)
-        .map((l) => JSON.parse(l) as T);
+      return readFileSync(path, "utf-8").split("\n").flatMap((line) => {
+        if (!line.trim()) return [];
+        try { return [JSON.parse(line) as T]; } catch { return []; }
+      });
     } catch { return []; }
   }
 }

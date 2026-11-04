@@ -266,12 +266,12 @@ export function StudioView() {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div role="tablist" aria-label="Studio" className="flex h-11 flex-shrink-0 items-center gap-1 border-b border-border/60 bg-surface px-4">
-        <button role="tab" aria-selected={shown === "create"} onClick={() => setPanel("create")} className={tabClass("create")}>Create</button>
-        <button role="tab" aria-selected={shown === "open-design"} onClick={() => setPanel("open-design")} className={tabClass("open-design")}>Open Design</button>
+      <div role="group" aria-label="Studio tools" className="flex h-11 flex-shrink-0 items-center gap-1 border-b border-border/60 bg-surface px-4">
+        <button type="button" aria-pressed={shown === "create"} onClick={() => setPanel("create")} className={tabClass("create")}>Create</button>
+        <button type="button" aria-pressed={shown === "open-design"} onClick={() => setPanel("open-design")} className={tabClass("open-design")}>Open Design</button>
         {makerAllowed && <>
-          <button role="tab" aria-selected={shown === "cad"} onClick={() => setPanel("cad")} className={tabClass("cad")}>3D &amp; CAD</button>
-          <button role="tab" aria-selected={shown === "print"} onClick={() => setPanel("print")} className={tabClass("print")}>Print</button>
+          <button type="button" aria-pressed={shown === "cad"} onClick={() => setPanel("cad")} className={tabClass("cad")}>3D &amp; CAD</button>
+          <button type="button" aria-pressed={shown === "print"} onClick={() => setPanel("print")} className={tabClass("print")}>Print</button>
         </>}
       </div>
       <div className="flex min-h-0 min-w-0 flex-1 [&>*]:min-h-0 [&>*]:min-w-0 [&>*]:flex-1">

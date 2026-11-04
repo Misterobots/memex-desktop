@@ -2,6 +2,7 @@ import { getAgentRuntime } from "./runtime-urls";
 import { desktop }         from "./desktop";
 import type { EventType, MemexMode, TokenUsage, ClarificationCard, RunEventType } from "../types/memex";
 import type { AttachmentPayload } from "./composer-attachments";
+import type { RoleEngineRoute } from "../../electron/routing-config";
 
 export interface SSEEvent {
   type: EventType;
@@ -53,11 +54,11 @@ export interface StreamOptions {
   /** Ollama model id to route to (e.g. "qwen3-coder:30b"). A turn with none
    * resolved is refused by `streamChat`, never sent with a placeholder (plan D3c). */
   model?: string;
-  /** D1c — roles the user assigned in this app's routing table, as role -> model
-   * id (`{ coder: "qwen3-coder:30b", coordinator: "qwen3.6:27b" }`). Sent as
-   * `role_models` only when non-empty: an absent role is left to the runtime's own
-   * sources rather than reported on the wire as a choice nobody made. */
+  /** Legacy role->model assignments, used only when no lane-aware roleRoutes are
+   * available (older web clients/runtime compatibility). */
   roleModels?: Record<string, string>;
+  /** Explicit per-role engine lane plus model, resolved by main from saved config. */
+  roleRoutes?: Record<string, RoleEngineRoute>;
   /** Optional backend routing hint (for example, `general` for Routines). */
   skill?: string;
   /** Enable owner-scoped MemPalace recall and background extraction. */
@@ -70,6 +71,7 @@ export interface StreamOptions {
   alreadySteered?: boolean;
   /** Resume a server-side DevHarness checkpoint after explicit tool replay. */
   devResume?: boolean;
+  coordinatorResume?: { coordination_id: string; replay_worker_ids: string[] };
   currentProjectId?: string;
   activeFile?: string;
   /** If provided, a RunRecord will be opened and closed around the stream. */
@@ -129,13 +131,7 @@ export function normalizeSSEDelta(delta: Record<string, unknown>): SSEEvent | nu
     data: eventType === "message" || eventType === "response" ? undefined : delta,
   };
 }
-/**
- * D1c — resolve this app's per-role assignments for one turn, from main's stored
- * routing table. An empty map means "the table named no role", which the runtime
- * reads as *no per-role choice* and resolves from the pinned model or Team Builder.
- * So a missing bridge (the web build) or a failed read sends nothing rather than
- * inventing assignments — the field is only allowed to carry what someone chose.
- */
+/** Legacy D1c resolver retained for older runtime clients. */
 export async function runRoleModels(): Promise<Record<string, string>> {
   const bridge = desktop();
   if (!bridge?.routing?.runMap) return {};
@@ -146,9 +142,33 @@ export async function runRoleModels(): Promise<Record<string, string>> {
   }
 }
 
+/** Lane-aware assignments from the main process. Missing bridge/read failures
+ * preserve legacy role_models behavior and never invent a lane. */
+export async function runRoleRoutes(): Promise<Record<string, RoleEngineRoute>> {
+  const bridge = desktop();
+  if (!bridge?.routing?.runRoutes) return {};
+  try {
+    return (await bridge.routing.runRoutes()) ?? {};
+  } catch {
+    return {};
+  }
+}
+
 export function streamChat(opts: StreamOptions): () => void {
   const controller = new AbortController();
   const bridge     = desktop();
+  // Collective and Gauntlet streams create durable coordinator records on the
+  // runtime. Keep the id as soon as it arrives so stopping the renderer stream
+  // can also stop the work that is consuming model/GPU capacity server-side.
+  let durableTaskId = opts.gauntletHandoff?.id;
+  let durableStopRequested = false;
+  let durableStopSentFor: string | undefined;
+  const stopDurableTask = (request: (id: string) => void) => {
+    durableStopRequested = true;
+    if (!durableTaskId || durableStopSentFor === durableTaskId) return;
+    durableStopSentFor = durableTaskId;
+    request(durableTaskId);
+  };
   // `model` is a model id on the wire, not a mode. The runtime reads this exact field
   // as the model to bind every swarm role to, so a turn with no resolved selection
   // must fail loudly rather than arrive as a placeholder the server cannot load
@@ -160,6 +180,7 @@ export function streamChat(opts: StreamOptions): () => void {
     return () => {};
   }
   let runId: string | undefined;
+  let runtimeStreamError: Error | null = null;
   const recording = Boolean(bridge?.runs && opts.runMeta);
   const pendingRunEvents: Array<{ type: RunEventType; payload: Record<string, unknown> }> = [];
   const recordRunEvent = (type: RunEventType, payload: Record<string, unknown>) => {
@@ -206,7 +227,9 @@ For file operations and shell commands, use paths relative to "/workspace" or st
 
   const body = JSON.stringify({
     model: resolvedModel,
-    ...(opts.roleModels && Object.keys(opts.roleModels).length > 0 ? { role_models: opts.roleModels } : {}),
+    ...(opts.roleRoutes && Object.keys(opts.roleRoutes).length > 0
+      ? { role_routes: opts.roleRoutes }
+      : opts.roleModels && Object.keys(opts.roleModels).length > 0 ? { role_models: opts.roleModels } : {}),
     messages: enhancedMessages,
     stream: true,
     ...(opts.skill ? { skill: opts.skill } : {}),
@@ -216,6 +239,7 @@ For file operations and shell commands, use paths relative to "/workspace" or st
     memory_enabled: opts.memoryEnabled ?? true,
     already_steered: opts.alreadySteered ?? false,
     dev_resume: opts.devResume ?? false,
+    coordinator_resume: opts.coordinatorResume,
     workspace_key: opts.workspaceKey ?? opts.sessionId ?? "default-workspace",
     ...(opts.currentProjectId ? { current_project_id: opts.currentProjectId } : {}),
     ...(opts.activeFile ? { active_file: opts.activeFile } : {}),
@@ -259,6 +283,19 @@ For file operations and shell commands, use paths relative to "/workspace" or st
         const delta = chunk?.choices?.[0]?.delta;
         if (!delta || (!delta.type && !delta.content)) continue;
         const rawType = (delta.type as string) ?? "message";
+        if (!opts.gauntletHandoff?.id && typeof delta.coordination_id === "string" && delta.coordination_id.trim()) {
+          durableTaskId = delta.coordination_id.trim();
+          if (durableStopRequested) {
+            stopDurableTask((id) => {
+              const url = `${getAgentRuntime()}/v1/tasks/${encodeURIComponent(id)}/stop`;
+              if (bridge?.api) {
+                void bridge.api.request({ url, method: "POST" }).catch(() => {});
+              } else {
+                void fetch(url, { method: "POST" }).catch(() => {});
+              }
+            });
+          }
+        }
 
         if (rawType === "memory_write" && bridge) {
           const policy = await bridge.workspace.getPolicy();
@@ -301,7 +338,11 @@ For file operations and shell commands, use paths relative to "/workspace" or st
         const normalized = normalizeSSEDelta(delta as Record<string, unknown>);
         if (normalized) {
           opts.onEvent(normalized);
-          recordRunEvent(runEventTypeForSSE(normalized), {
+          const runEventType = runEventTypeForSSE(normalized);
+          if (runEventType === "error") {
+            runtimeStreamError = new Error(normalized.content || "Agent runtime reported an error.");
+          }
+          recordRunEvent(runEventType, {
             ...normalized.data,
             content: normalized.content,
             agent_name: normalized.agent_name,
@@ -339,6 +380,10 @@ For file operations and shell commands, use paths relative to "/workspace" or st
     };
     const finishSuccessfully = () => {
       if (streamEnded) return;
+      if (runtimeStreamError) {
+        finishWithError(runtimeStreamError);
+        return;
+      }
       streamEnded = true;
       recordRunEvent("done", { status: "done" });
       if (runId) bridge.runs?.end(runId, "done");
@@ -375,24 +420,25 @@ For file operations and shell commands, use paths relative to "/workspace" or st
       streamEnded = true;
       cancel();
       if (runId) bridge.runs?.end(runId, "cancelled");
-      // Stopping a visible Gauntlet must stop its durable coordinator too.
-      // Aborting only the renderer's SSE reader left GPU workers running and
+      // Stopping a coordinated mode must stop its durable coordinator too.
+      // Aborting only the renderer's SSE reader left workers running and
       // turned a deliberate stop into a confusing later reconnect.
-      if (opts.gauntletHandoff?.id) {
-        const checkpoint = opts.gauntletHandoff.id;
-        void bridge.api.request({
-          url: `${getAgentRuntime()}/v1/tasks/${encodeURIComponent(checkpoint)}/stop`,
-          method: "POST",
-        }).then((response) => {
-          if (response.status >= 200 && response.status < 300) {
-            void bridge.gauntlet?.patch(checkpoint, {
-              status: "cancelled",
-              nextAction: "Stopped by you. The preserved goal and quality bar remain available for an explicit future restart.",
-            });
-          }
-        }).catch(() => {
-          // Keep the packet active on a failed stop request so its automatic
-          // status refresh can still reveal a coordinator that is running.
+      if (durableTaskId || opts.modeFlags.swarm_mode || opts.modeFlags.gauntlet_mode) {
+        stopDurableTask((id) => {
+          void bridge.api.request({
+            url: `${getAgentRuntime()}/v1/tasks/${encodeURIComponent(id)}/stop`,
+            method: "POST",
+          }).then((response) => {
+            if (response.status >= 200 && response.status < 300 && opts.gauntletHandoff?.id === id) {
+              void bridge.gauntlet?.patch(id, {
+                status: "cancelled",
+                nextAction: "Stopped by you. The preserved goal and quality bar remain available for an explicit future restart.",
+              });
+            }
+          }).catch(() => {
+            // Keep the packet active on a failed stop request so its automatic
+            // status refresh can still reveal a coordinator that is running.
+          });
         });
       }
     };
@@ -416,6 +462,8 @@ For file operations and shell commands, use paths relative to "/workspace" or st
         await consumeChunk(value);
       }
 
+      if (runtimeStreamError) throw runtimeStreamError;
+
       recordRunEvent("done", { status: "done" });
       if (runId) bridge?.runs?.end(runId, "done");
       opts.onDone();
@@ -432,24 +480,25 @@ For file operations and shell commands, use paths relative to "/workspace" or st
 
   return () => {
     controller.abort();
-    // Stopping a visible Gauntlet must stop its durable coordinator too.
-    // Aborting only the renderer's fetch reader left GPU workers running and
+    // Stopping a coordinated mode must stop its durable coordinator too.
+    // Aborting only the renderer's fetch reader left workers running and
     // turned a deliberate stop into a confusing later reconnect (same fix as
     // the native-IPC branch above, mirrored here for the browser transport).
-    if (opts.gauntletHandoff?.id) {
-      const checkpoint = opts.gauntletHandoff.id;
-      void fetch(`${getAgentRuntime()}/v1/tasks/${encodeURIComponent(checkpoint)}/stop`, {
-        method: "POST",
-      }).then((response) => {
-        if (response.status >= 200 && response.status < 300) {
-          void bridge?.gauntlet?.patch(checkpoint, {
-            status: "cancelled",
-            nextAction: "Stopped by you. The preserved goal and quality bar remain available for an explicit future restart.",
-          });
-        }
-      }).catch(() => {
-        // Keep the packet active on a failed stop request so its automatic
-        // status refresh can still reveal a coordinator that is running.
+    if (durableTaskId || opts.modeFlags.swarm_mode || opts.modeFlags.gauntlet_mode) {
+      stopDurableTask((id) => {
+        void fetch(`${getAgentRuntime()}/v1/tasks/${encodeURIComponent(id)}/stop`, {
+          method: "POST",
+        }).then((response) => {
+          if (response.status >= 200 && response.status < 300 && opts.gauntletHandoff?.id === id) {
+            void bridge?.gauntlet?.patch(id, {
+              status: "cancelled",
+              nextAction: "Stopped by you. The preserved goal and quality bar remain available for an explicit future restart.",
+            });
+          }
+        }).catch(() => {
+          // Keep the packet active on a failed stop request so its automatic
+          // status refresh can still reveal a coordinator that is running.
+        });
       });
     }
   };
