@@ -13,12 +13,14 @@ from __future__ import annotations
 import json
 import logging
 import os
+import uuid
 from dataclasses import dataclass
 from typing import Any, Generator, Optional
 
 logger = logging.getLogger("openrouter_provider")
 
 INFERENCE_BASE = "https://openrouter.ai/api/v1"
+DEFAULT_STREAM_MAX_TOKENS = int(os.getenv("OPENROUTER_STREAM_MAX_TOKENS", "32768"))
 
 # OpenRouter uses these two headers for app attribution on its rankings page; they
 # are not authorisation and carry no secret. Absent is fine, a wrong referer is not
@@ -34,6 +36,10 @@ class StreamChunk:
     tool_name: Optional[str] = None
     tool_input: Optional[dict[str, Any]] = None
     tool_call_id: Optional[str] = None
+    agent_name: Optional[str] = None
+    event_type: Optional[str] = None
+    data: Any = None
+    pioneer_name: Optional[str] = None
 
     def as_dict(self) -> dict[str, Any]:
         d: dict[str, Any] = {"type": self.type, "content": self.content}
@@ -43,11 +49,21 @@ class StreamChunk:
             d["tool_input"] = self.tool_input
         if self.tool_call_id:
             d["tool_call_id"] = self.tool_call_id
+        if self.agent_name:
+            d["agent_name"] = self.agent_name
+        if self.event_type:
+            d["event_type"] = self.event_type
+        if self.pioneer_name:
+            d["pioneer_name"] = self.pioneer_name
+        if self.data is not None:
+            d["data"] = self.data
         return d
 
 
 class OpenRouterProvider:
     """Wraps OpenRouter's chat API. The key is fetched from provider_keys per call."""
+
+    name = "openrouter"
 
     def __init__(self, user_id: str, model: str = ""):
         self.user_id = user_id
@@ -90,6 +106,72 @@ class OpenRouterProvider:
                 payload[key] = kwargs[key]
         return payload
 
+    def chat_completion(
+        self, messages: list[dict[str, Any]], *, max_tokens: int = 4096,
+        temperature: float = 0.2, tools: list[dict[str, Any]] | None = None,
+        response_format: dict[str, Any] | None = None, timeout: float = 120.0,
+    ) -> dict[str, Any]:
+        """Make one OpenAI-compatible completion for coordinator/worker calls."""
+        import urllib.error
+        import urllib.request
+
+        payload = self._payload(messages, max_tokens, temperature, False)
+        if tools:
+            payload["tools"] = tools
+            payload["tool_choice"] = "auto"
+        if response_format:
+            payload["response_format"] = response_format
+        req = urllib.request.Request(
+            f"{INFERENCE_BASE}/chat/completions",
+            data=json.dumps(payload).encode(), headers=self._headers(stream=False), method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                return json.loads(resp.read())
+        except urllib.error.HTTPError as exc:
+            # Keep the status and provider name actionable without echoing request
+            # headers (which contain the decrypted API key) into logs or UI errors.
+            raise RuntimeError(f"OpenRouter returned HTTP {exc.code} for the selected model.") from None
+
+    def stream_chat_completion(
+        self, messages: list[dict[str, Any]], *, max_tokens: int = 4096,
+        temperature: float = 0.2, response_format: dict[str, Any] | None = None,
+        timeout: float = 300.0,
+    ):
+        """Yield text/error records from an OpenRouter SSE completion."""
+        import urllib.error
+        import urllib.request
+
+        payload = self._payload(messages, max_tokens, temperature, True)
+        if response_format:
+            payload["response_format"] = response_format
+        req = urllib.request.Request(
+            f"{INFERENCE_BASE}/chat/completions",
+            data=json.dumps(payload).encode(), headers=self._headers(stream=True), method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                for raw_line in resp:
+                    line = raw_line.decode("utf-8", errors="replace").strip()
+                    if not line.startswith("data:"):
+                        continue
+                    value = line[5:].strip()
+                    if value == "[DONE]":
+                        return
+                    try:
+                        event = json.loads(value)
+                    except json.JSONDecodeError:
+                        continue
+                    if event.get("error"):
+                        yield {"error": "OpenRouter returned an inference error for the selected model."}
+                        return
+                    delta = ((event.get("choices") or [{}])[0].get("delta") or {})
+                    text = delta.get("content") or delta.get("reasoning")
+                    if isinstance(text, str) and text:
+                        yield {"content": text}
+        except urllib.error.HTTPError as exc:
+            yield {"error": f"OpenRouter returned HTTP {exc.code} for the selected model."}
+
     def generate(
         self,
         messages: list[dict[str, str]],
@@ -123,7 +205,7 @@ class OpenRouterProvider:
     def generate_stream(
         self,
         messages: list[dict[str, str]],
-        max_tokens: int = 4096,
+        max_tokens: int = DEFAULT_STREAM_MAX_TOKENS,
         temperature: float = 0.7,
         **kwargs: Any,
     ) -> Generator[StreamChunk, None, None]:
@@ -135,6 +217,8 @@ class OpenRouterProvider:
             headers=self._headers(stream=True),
             method="POST",
         )
+        finish_reason: str | None = None
+        saw_done = False
         try:
             with urllib.request.urlopen(req, timeout=300) as resp:
                 for raw_line in resp:
@@ -143,7 +227,8 @@ class OpenRouterProvider:
                         continue
                     data_str = line[len("data:"):].strip()
                     if data_str == "[DONE]":
-                        return
+                        saw_done = True
+                        break
                     try:
                         chunk = json.loads(data_str)
                     except json.JSONDecodeError:
@@ -157,12 +242,139 @@ class OpenRouterProvider:
                         delta = choice.get("delta") or {}
                     except (AttributeError, IndexError, TypeError):
                         continue
+                    if choice.get("finish_reason") is not None:
+                        finish_reason = str(choice["finish_reason"])
                     text = delta.get("content")
                     if text:
                         yield StreamChunk(type="content", content=text)
                     reasoning = delta.get("reasoning")
                     if reasoning and not text:
                         yield StreamChunk(type="content", content=reasoning)
+            if finish_reason == "length":
+                yield StreamChunk(type="error", content="Incomplete model output: output token limit reached. Partial output is preserved; the task is not complete.")
+            elif not saw_done:
+                yield StreamChunk(type="error", content="Incomplete model output: OpenRouter closed the stream before its completion marker. Partial output is preserved; the task is not complete.")
         except Exception as e:
             logger.error(f"openrouter stream error: {e}", exc_info=True)
             yield StreamChunk(type="error", content=f"OpenRouter API error: {e}")
+
+    def chat_with_tools_stream(self, history, tools: list[dict[str, Any]], emit):
+        """Stream OpenAI-compatible text/tool deltas into the DevHarness turn.
+
+        The non-streaming adapter remains available for callers that need a single
+        result, but the desktop Code stream uses this method so text appears while
+        the model is generating and a tool call is assembled from its deltas.
+        """
+        from dev_harness.arg_repair import parse_tool_args
+        from dev_harness.base import ProviderResult
+        from dev_harness.history import StreamChunk as HarnessStreamChunk, ToolCall
+        import urllib.error
+        import urllib.request
+
+        messages = history.to_openai_messages(args_as_string=True)
+        payload = self._payload(messages, DEFAULT_STREAM_MAX_TOKENS, 0.2, True)
+        if tools:
+            payload["tools"] = tools
+            payload["tool_choice"] = "auto"
+        req = urllib.request.Request(
+            f"{INFERENCE_BASE}/chat/completions",
+            data=json.dumps(payload).encode(), headers=self._headers(stream=True), method="POST",
+        )
+        text_parts: list[str] = []
+        reasoning_parts: list[str] = []
+        tool_deltas: dict[int, dict[str, Any]] = {}
+        finish_reason: str | None = None
+        saw_done = False
+        try:
+            with urllib.request.urlopen(req, timeout=300) as resp:
+                for raw_line in resp:
+                    line = raw_line.decode("utf-8", errors="replace").strip()
+                    if not line.startswith("data:"):
+                        continue
+                    value = line[5:].strip()
+                    if value == "[DONE]":
+                        saw_done = True
+                        break
+                    try:
+                        event = json.loads(value)
+                    except json.JSONDecodeError:
+                        continue
+                    if event.get("error"):
+                        raise RuntimeError("OpenRouter returned an inference error for the selected model.")
+                    choice = ((event.get("choices") or [{}])[0] or {})
+                    delta = choice.get("delta") or {}
+                    if choice.get("finish_reason") is not None:
+                        finish_reason = str(choice["finish_reason"])
+                    content = delta.get("content")
+                    if isinstance(content, str) and content:
+                        text_parts.append(content)
+                        emit(HarnessStreamChunk(type="generation_delta", data={
+                            "channel": "text", "text": content, "model": self.model,
+                        }))
+                    reasoning = delta.get("reasoning") or delta.get("reasoning_content")
+                    if isinstance(reasoning, str) and reasoning:
+                        reasoning_parts.append(reasoning)
+                        emit(HarnessStreamChunk(type="generation_delta", data={
+                            "channel": "thinking", "text": reasoning, "model": self.model,
+                        }))
+                    for fragment in delta.get("tool_calls") or []:
+                        index = int(fragment.get("index", 0))
+                        current = tool_deltas.setdefault(index, {
+                            "id": "", "name": "", "arguments": "",
+                        })
+                        if fragment.get("id"):
+                            current["id"] = str(fragment["id"])
+                        function = fragment.get("function") or {}
+                        current["name"] += str(function.get("name") or "")
+                        current["arguments"] += str(function.get("arguments") or "")
+        except urllib.error.HTTPError as exc:
+            raise RuntimeError(f"OpenRouter returned HTTP {exc.code} for the selected model.") from None
+
+        calls: list[ToolCall] = []
+        malformed = False
+        for index, fragment in sorted(tool_deltas.items()):
+            args, valid = parse_tool_args(fragment["arguments"])
+            malformed = malformed or not valid
+            call_id = fragment["id"] or f"call_{uuid.uuid4().hex[:8]}_{index}"
+            calls.append(ToolCall(call_id=call_id, name=fragment["name"], args=args))
+
+        complete = saw_done and finish_reason != "length"
+        return ProviderResult(
+            text="".join(text_parts), tool_calls=calls, malformed_args=malformed,
+            provider_metadata={
+                "requested_model": self.model, "actual_model": self.model,
+                "provider": self.name, "fallback": False,
+                "stream_complete": complete,
+                "done_reason": finish_reason or ("stop" if complete else "stream_ended_early"),
+                "reasoning_text": "".join(reasoning_parts),
+                "partial_tool_calls": bool(tool_deltas),
+            },
+        )
+
+    def chat_with_tools(self, history, tools: list[dict[str, Any]]):
+        """DevHarness adapter: preserve OpenAI tool calls as neutral ToolCall values."""
+        from dev_harness.arg_repair import parse_tool_args
+        from dev_harness.base import ProviderResult
+        from dev_harness.history import ToolCall
+
+        messages = history.to_openai_messages(args_as_string=True)
+        body = self.chat_completion(messages, tools=tools)
+        message = ((body.get("choices") or [{}])[0].get("message") or {})
+        text = message.get("content") or message.get("reasoning") or ""
+        if isinstance(text, list):
+            text = "".join(str(item.get("text") or "") for item in text if isinstance(item, dict))
+        calls = []
+        malformed = False
+        for raw_call in message.get("tool_calls") or []:
+            function = raw_call.get("function") or {}
+            args, ok = parse_tool_args(function.get("arguments"))
+            malformed = malformed or not ok
+            calls.append(ToolCall(
+                call_id=raw_call.get("id") or f"call_{uuid.uuid4().hex[:8]}",
+                name=str(function.get("name") or ""), args=args,
+            ))
+        return ProviderResult(
+            text=str(text), tool_calls=calls, malformed_args=malformed,
+            provider_metadata={"requested_model": self.model, "actual_model": self.model,
+                               "provider": self.name, "fallback": False},
+        )

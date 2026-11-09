@@ -22,7 +22,6 @@ subagents (depth cap = 1, same rule as existing _run_subagent).
 from __future__ import annotations
 
 import asyncio
-import inspect
 import logging
 import time
 
@@ -346,27 +345,24 @@ async def _run_async(
     from dev_harness.history import History, UserMessage, StreamChunk
     from dev_harness.loop import DevHarness
     from dev_harness.router import ModelRouter
-    from providers.ollama_provider import OllamaProvider
+    from providers.coordination_client import devharness_provider
 
     if pioneer:
         system_prompt = (
             f"You embody the spirit of {pioneer['full_name']} — {pioneer['motto']}.\n\n"
             + system_prompt
         )
+    system_prompt += (
+        "\n\nYou are one worker dispatched by the coordinator. Only the coordinator can "
+        "delegate another agent unless an actual delegation tool is provided. A subprocess, "
+        "second script execution, or simulated worker is not agent delegation. Report that "
+        "capability as unavailable when you cannot perform it. Cite actual tool results; "
+        "do not label a criterion passed merely because it is marked complete in a todo list."
+    )
     history = History(system=system_prompt, turns=[UserMessage(prompt)])
-    provider_kwargs = {
-        "model": model,
-        "host": host_url,
-        # B's provider helper will consume these when integrated.  Signature
-        # filtering keeps this branch compatible with the pre-helper provider.
-        "task_mode": task_mode,
-        "context_profile": context_profile,
-    }
-    accepted = inspect.signature(OllamaProvider).parameters
-    primary = OllamaProvider(**{
-        key: value for key, value in provider_kwargs.items()
-        if key in accepted and (value is not None or key == "task_mode")
-    })
+    primary = devharness_provider(
+        model, host_url, context_profile=context_profile, task_mode=task_mode,
+    )
     # Workers don't escalate — the coordinator assigns their model, not the harness.
     router = ModelRouter(primary=primary, escalation_targets=[], enabled=False)
 

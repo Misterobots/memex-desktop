@@ -448,8 +448,10 @@ export function FileTree({ root, onFileClick, onAttachFile }: Props) {
         setImportMenuOpen(false);
       }
     };
+    const onEscape = (event: KeyboardEvent) => { if (event.key === "Escape") setImportMenuOpen(false); };
     document.addEventListener("mousedown", handleClickOutside);
-    return () => document.removeEventListener("mousedown", handleClickOutside);
+    document.addEventListener("keydown", onEscape);
+    return () => { document.removeEventListener("mousedown", handleClickOutside); document.removeEventListener("keydown", onEscape); };
   }, [importMenuOpen]);
 
   const toggleExpand = useCallback((path: string) => {

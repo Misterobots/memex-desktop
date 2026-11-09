@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { desktop } from "../../lib/desktop";
 import { useStore } from "../../lib/store";
 import { FileTree } from "../sidebar/FileTree";
 import { ConversationPane } from "../chat/ConversationPane";
@@ -28,7 +29,16 @@ export function DevView() {
 }
 
 function ProjectDevView() {
-  const { cwd, setCwd, activeSession, streamingSessions, sidePanelTabs, activeSideTabId, sidePanelOpen, setSidePanelTabs, setActiveSideTabId, setSidePanelOpen } = useStore();
+  const cwd = useStore((s) => s.cwd);
+  const setCwd = useStore((s) => s.setCwd);
+  const activeSession = useStore((s) => s.activeSession);
+  const streamingSessions = useStore((s) => s.streamingSessions);
+  const sidePanelTabs = useStore((s) => s.sidePanelTabs);
+  const activeSideTabId = useStore((s) => s.activeSideTabId);
+  const sidePanelOpen = useStore((s) => s.sidePanelOpen);
+  const setSidePanelTabs = useStore((s) => s.setSidePanelTabs);
+  const setActiveSideTabId = useStore((s) => s.setActiveSideTabId);
+  const setSidePanelOpen = useStore((s) => s.setSidePanelOpen);
   const session    = activeSession("code", cwd || undefined);
   const empty      = !session || session.messages.length === 0;
   const folderName = cwd ? cwd.split(/[/\\]/).filter(Boolean).pop() : null;
@@ -57,6 +67,20 @@ function ProjectDevView() {
     return () => observer.disconnect();
   }, []);
   useEffect(() => { saveWorkspaceView(cwd || "", { primary, openFile }); }, [cwd, primary, openFile]);
+  // Pioneers pop-out: once opened, keep the separate window mirroring the selected run.
+  // The window is read-only, so closing it never affects this run.
+  const [pioneersPoppedOut, setPioneersPoppedOut] = useState(false);
+  const pioneersSnapshot = useMemo(() => ({
+    events: session ? eventsForLatestAssistantRun(session.messages) : [],
+    active: Boolean(session && streamingSessions[session.id]),
+    workspaceKey: cwd || "unselected",
+  }), [session, streamingSessions, cwd]);
+  useEffect(() => {
+    if (pioneersPoppedOut) desktop()?.pioneers.update(pioneersSnapshot);
+  }, [pioneersPoppedOut, pioneersSnapshot]);
+  const popOutPioneers = useCallback(() => {
+    void desktop()?.pioneers.popOut(pioneersSnapshot).then(() => setPioneersPoppedOut(true)).catch(() => undefined);
+  }, [pioneersSnapshot]);
   const workspaceRef = useRef<HTMLDivElement>(null);
   const sideMenuRef = useRef<HTMLDivElement>(null);
   const poppedForMessageRef = useRef<string | null>(null);
@@ -86,8 +110,10 @@ function ProjectDevView() {
     const handler = (e: MouseEvent) => {
       if (!sideMenuRef.current?.contains(e.target as Node)) setSideMenuOpen(false);
     };
+    const onEscape = (event: KeyboardEvent) => { if (event.key === "Escape") setSideMenuOpen(false); };
     document.addEventListener("mousedown", handler);
-    return () => document.removeEventListener("mousedown", handler);
+    document.addEventListener("keydown", onEscape);
+    return () => { document.removeEventListener("mousedown", handler); document.removeEventListener("keydown", onEscape); };
   }, [sideMenuOpen]);
 
   useEffect(() => {
@@ -270,7 +296,7 @@ function ProjectDevView() {
                   workspaceKey={cwd || undefined}
                   modeOptions={CODE_MODES}
                   defaultMode="code"
-                  extraFlags={{ dev_mode: true, code_coordinator: true }}
+                  extraFlags={{ dev_mode: true }}
                   disabledReason={cwd ? undefined : "Open a project folder to start coding"}
                   placeholder={cwd ? `Ask the agent to change ${folderName}…` : "Open a folder to start…"}
                 />
@@ -481,6 +507,7 @@ function ProjectDevView() {
                         active={Boolean(streamingSessions[session.id])}
                         workspaceKey={cwd || "unselected"}
                         embedded={true}
+                        onPopOut={desktop() ? popOutPioneers : undefined}
                       />
                     ) : (
                       <div className="px-3 py-6 text-center text-xs text-faint">Start a chat session to see pioneers.</div>

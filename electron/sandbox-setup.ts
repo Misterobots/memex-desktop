@@ -94,23 +94,46 @@ export async function setupSandbox(paths: SandboxPaths, log: (line: string) => v
     }
 
     await stopEngine(paths);
-    if (hasSandboxDistro(await wslDistros())) {
-      log("Replacing the previous sandbox…");
-      await wsl(["--unregister", SANDBOX_DISTRO], { timeoutMs: 120_000 });
+    const distroExists = hasSandboxDistro(await wslDistros());
+    if (distroExists) {
+      // This distro may contain a working engine and image even when the Windows-side
+      // marker was lost (for example, after setup was interrupted). Never unregister it
+      // as an implicit repair: that destroys its disk. Reuse a recognizable Alpine/Podman
+      // install and leave an unknown/broken distro untouched for explicit inspection.
+      log("Checking the existing sandbox Linux; its data will be kept…");
+      const alpine = await wsl(["-d", SANDBOX_DISTRO, "-u", "root", "--exec", "grep", "-q", "3[.]20", "/etc/os-release"], { timeoutMs: 30_000 });
+      const podman = await wsl(["-d", SANDBOX_DISTRO, "-u", "root", "--exec", "podman", "--version"], { timeoutMs: 30_000 });
+      if (alpine.code !== 0 || podman.code !== 0) {
+        return { status: "error", message: "An existing memex-sandbox distro is not a recognized Alpine 3.20/Podman install. It was left untouched; inspect or remove that distro explicitly before retrying setup." };
+      }
     }
 
-    await mkdir(dirs.work, { recursive: true });
     const rootfs = path.join(dirs.work, ALPINE_ROOTFS.file);
-    log("Downloading the sandbox's Linux base (Alpine, about 3.5 MB)…");
-    const sum = await download(ALPINE_ROOTFS.url, rootfs, UA);
-    if (sum !== ALPINE_ROOTFS.sha256) {
-      return { status: "error", message: "The downloaded Linux base did not match its published checksum, so it was not used." };
-    }
+    let rootfsReady = false;
+    const ensureRootfs = async () => {
+      if (rootfsReady) return true;
+      await mkdir(dirs.work, { recursive: true });
+      log("Downloading the sandbox's Linux base (Alpine, about 3.5 MB)…");
+      const sum = await download(ALPINE_ROOTFS.url, rootfs, UA);
+      if (sum !== ALPINE_ROOTFS.sha256) {
+        log("The downloaded Linux base did not match its published checksum.");
+        return false;
+      }
+      rootfsReady = true;
+      return true;
+    };
 
-    log("Creating the sandbox's Linux (WSL distro)…");
-    await mkdir(dirs.distro, { recursive: true });
-    if ((await wsl(["--import", SANDBOX_DISTRO, dirs.distro, rootfs, "--version", "2"], { onLine: log, timeoutMs: 300_000 })).code !== 0) {
-      return { status: "error", message: "WSL could not create the sandbox's Linux. WSL 2 needs virtualization turned on in your PC's BIOS/UEFI." };
+    if (!distroExists) {
+      if (!(await ensureRootfs())) {
+        return { status: "error", message: "The downloaded Linux base did not match its published checksum, so it was not used." };
+      }
+      log("Creating the sandbox's Linux (WSL distro)…");
+      await mkdir(dirs.distro, { recursive: true });
+      if ((await wsl(["--import", SANDBOX_DISTRO, dirs.distro, rootfs, "--version", "2"], { onLine: log, timeoutMs: 300_000 })).code !== 0) {
+        return { status: "error", message: "WSL could not create the sandbox's Linux. WSL 2 needs virtualization turned on in your PC's BIOS/UEFI." };
+      }
+    } else {
+      log("Reusing the existing sandbox Linux; no distro replacement will occur.");
     }
 
     log("Installing the container engine (Podman, about 90 MB)…");
@@ -134,9 +157,15 @@ export async function setupSandbox(paths: SandboxPaths, log: (line: string) => v
 
     log("Building the sandbox image (agent tools: git, ripgrep, Python, Node)…");
     // The base goes in over stdin, so it does not matter whether WSL sees this folder.
-    const imported = await wsl(["-d", SANDBOX_DISTRO, "-u", "root", "--exec", "podman", "import", "-", BASE_IMAGE],
-      { input: await readFile(rootfs), onLine: log, timeoutMs: 300_000 });
-    if (imported.code !== 0) return { status: "error", message: "Importing the sandbox's base image failed (see the log above)." };
+    const baseImage = await wsl(["-d", SANDBOX_DISTRO, "-u", "root", "--exec", "podman", "image", "exists", BASE_IMAGE], { timeoutMs: 30_000 });
+    if (baseImage.code !== 0) {
+      if (!(await ensureRootfs())) {
+        return { status: "error", message: "The downloaded Linux base did not match its published checksum, so it was not used." };
+      }
+      const imported = await wsl(["-d", SANDBOX_DISTRO, "-u", "root", "--exec", "podman", "import", "-", BASE_IMAGE],
+        { input: await readFile(rootfs), onLine: log, timeoutMs: 300_000 });
+      if (imported.code !== 0) return { status: "error", message: "Importing the sandbox's base image failed (see the log above)." };
+    }
     const build = [
       "#!/bin/sh", "set -e",
       "mkdir -p /opt/memex/image",

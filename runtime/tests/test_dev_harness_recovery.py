@@ -39,7 +39,7 @@ class Gate:
         return True, ""
 
 
-def test_repeated_evidence_forces_synthesis_before_iteration_cap():
+def test_repeated_evidence_pulls_the_stuck_lever_before_iteration_cap():
     class RepeatingRouter:
         def __init__(self):
             self.calls = 0
@@ -63,9 +63,16 @@ def test_repeated_evidence_forces_synthesis_before_iteration_cap():
         )]
 
     chunks = asyncio.run(run())
-    assert router.calls == 4
-    assert any("no new evidence" in chunk.content for chunk in chunks if chunk.type == "synthesis_triggered")
+    # One useful read, then three repeats with nothing new: the stuck lever pulls,
+    # the run summarizes, and the user gets the choice instead of a silent wrap-up.
+    assert router.calls == 5
+    assert any(chunk.type == "stuck" for chunk in chunks)
     assert any(chunk.content == "Summary from collected evidence." for chunk in chunks)
+    card = next(chunk for chunk in chunks if chunk.type == "clarification_card")
+    labels = [o["label"] for o in card.data["clarification"]["options"]]
+    assert labels == ["Continue with a tweak", "Continue as is", "Stop here"]
+    rewards = [chunk.data["reward"] for chunk in chunks if chunk.type == "reward" and chunk.data["stage"] == "turn"]
+    assert rewards[0] > 0 and all(r < 0 for r in rewards[1:])
 
 
 def test_empty_model_turn_gets_one_answer_retry_then_error():
@@ -179,3 +186,38 @@ def test_approval_is_registered_before_client_can_answer():
                 approval.decisions[chunk.tool_call_id] = "approved"
         assert executed == ["call-1"]
     asyncio.run(run())
+
+
+def test_planning_then_one_failed_command_does_not_force_synthesis():
+    # Run 9bf0b163: TodoWrite, then three `file` calls that failed ("command not found").
+    # Planning counted as a stall, so one failed batch ended the run before any step ran.
+    class PlanThenFailRouter:
+        def __init__(self):
+            self.calls = 0
+
+        def complete(self, history, tools, _state):
+            self.calls += 1
+            if self.calls == 1:
+                return ProviderResult(tool_calls=[ToolCall("plan", "TodoWrite", {"todos": []})]), []
+            if self.calls == 2:
+                return ProviderResult(tool_calls=[ToolCall("f", "run_command", {"command": "file main"})]), []
+            if self.calls == 3:
+                return ProviderResult(tool_calls=[ToolCall("x", "run_command", {"command": "xxd main"})]), []
+            return ProviderResult(text="Header is NSO0."), []
+
+    async def execute(_call_id, name, args):
+        if name == "TodoWrite":
+            return "Updated todo list (0/8 complete)."
+        if args.get("command", "").startswith("file"):
+            return "[exit 127] bash: line 1: file: command not found"
+        return "00000000: 4e53 4f30  NSO0"
+
+    router = PlanThenFailRouter()
+
+    async def run():
+        return [chunk async for chunk in DevHarness(max_iterations=8).run(History(), [], execute, router)]
+
+    chunks = asyncio.run(run())
+    assert not any(chunk.type == "synthesis_triggered" for chunk in chunks)
+    assert router.calls == 4
+    assert any(chunk.content == "Header is NSO0." for chunk in chunks)

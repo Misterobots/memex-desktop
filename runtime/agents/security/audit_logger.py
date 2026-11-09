@@ -80,14 +80,27 @@ class AuditLogger:
         self.logger.setLevel(logging.INFO)
     
     def _get_default_log_file(self) -> str:
-        """Get default audit log file path."""
-        log_dir = os.path.join(
-            os.path.dirname(os.path.dirname(os.path.dirname(__file__))),
-            "logs",
-            "audit"
-        )
-        os.makedirs(log_dir, exist_ok=True)
-        return os.path.join(log_dir, "audit.log")
+        """Get default audit log file path.
+
+        In the installed app the code lives under Program Files, which the runtime
+        cannot write to; writing next to the code made every MCP tool call (web
+        search, fetch…) fail with "Access is denied". The app's data folder
+        (MEMEX_DATA_DIR) is the place for it, with the old location kept for a
+        source checkout and the temp folder as a last resort.
+        """
+        candidates = []
+        if os.getenv("MEMEX_DATA_DIR", "").strip():
+            candidates.append(os.path.join(os.environ["MEMEX_DATA_DIR"].strip(), "logs", "audit"))
+        candidates.append(os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), "logs", "audit"))
+        import tempfile
+        candidates.append(os.path.join(tempfile.gettempdir(), "memex-audit"))
+        for log_dir in candidates:
+            try:
+                os.makedirs(log_dir, exist_ok=True)
+                return os.path.join(log_dir, "audit.log")
+            except OSError:
+                continue
+        raise OSError("no writable folder for the audit log")
     
     def _build_event(
         self,

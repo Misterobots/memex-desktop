@@ -243,7 +243,7 @@ describe("desktop parity interaction contracts (mocked runtime)", () => {
     const openFiles = vi.fn().mockResolvedValue(["C:/images/reference.png"]);
     const stat = vi.fn().mockResolvedValue({ mtimeMs: 1, size: 8 });
     const readFileBase64 = vi.fn().mockResolvedValue("cG5nZGF0YQ==");
-    window.memex = { isDesktop: true, dialog: { openFiles }, fs: { stat, readFileBase64 } } as never;
+    window.memex = { isDesktop: true, dialog: { openFiles }, fs: { stat, readFileBase64 }, api: { request: vi.fn().mockResolvedValue({ status: 200, body: JSON.stringify({ mode: "direct", detail: "Images handled directly by test model." }), headers: {} }) } } as never;
     const user = userEvent.setup();
     render(<InputBar />);
 
@@ -252,7 +252,8 @@ describe("desktop parity interaction contracts (mocked runtime)", () => {
     await waitFor(() => expect(screen.getByTestId("composer-attachments").textContent).toContain("reference.png"));
     expect(readFileBase64).toHaveBeenCalledWith("C:/images/reference.png");
     expect(document.querySelector("img")?.getAttribute("src")).toBe("data:image/png;base64,cG5nZGF0YQ==");
-    await user.type(screen.getByRole("textbox"), "Use this image{enter}");
+    await waitFor(() => expect(screen.getByText("Images handled directly by test model.")).toBeTruthy());
+    await user.type(document.querySelector("textarea")!, "Use this image{enter}");
     expect(vi.mocked(streamChat).mock.calls[0][0].attachments).toEqual([
       { name: "reference.png", mimeType: "image/png", data: "cG5nZGF0YQ==", size: 8 },
     ]);

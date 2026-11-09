@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { sessionScopeKey, tabAllowed, useStore } from "../../lib/store";
 import { isDesktop } from "../../lib/desktop";
+import { currentActivity } from "../../lib/chat-narrative";
 import { MessageBubble } from "./MessageBubble";
-import type { AppTab, ChatDisplayMode, ExperienceId, MemexMode } from "../../types/memex";
+import type { AppTab, ChatDisplayMode, ExperienceId, MemexMode, Session } from "../../types/memex";
 
 const SUGGESTIONS: Array<{ tab: AppTab; label: string; description: string; desktopOnly?: boolean; code?: boolean; mode?: MemexMode }> = [
   { tab: "dev",      label: "Build code",       description: "Open the Code workspace", desktopOnly: true, code: true },
@@ -12,8 +13,14 @@ const SUGGESTIONS: Array<{ tab: AppTab; label: string; description: string; desk
 ];
 
 function WelcomeScreen() {
-  const { setActiveTab, setMode, codeEnabled, featureFlags } = useStore();
+  const store = useStore();
+  const setActiveTab = store?.setActiveTab ?? useStore.getState().setActiveTab;
+  const setMode = store?.setMode ?? useStore.getState().setMode;
+  const codeEnabled = store?.codeEnabled ?? useStore.getState().codeEnabled;
+  const featureFlags = store?.featureFlags ?? useStore.getState().featureFlags;
   const desktop = isDesktop();
+  const isAllowed = (tab: AppTab) => typeof tabAllowed === "function" ? tabAllowed({ codeEnabled, featureFlags }, tab) : true;
+
   return (
     <div className="flex-1 flex flex-col items-center justify-center px-6 select-none">
       <div className="max-w-conversation w-full text-center">
@@ -23,7 +30,7 @@ function WelcomeScreen() {
           Powered by the active Memex routing profile
         </p>
         <div className="grid grid-cols-1 min-[440px]:grid-cols-2 gap-2.5 max-w-md mx-auto">
-          {SUGGESTIONS.filter((s) => tabAllowed({ codeEnabled, featureFlags }, s.tab) && !(s.mode === "research" && featureFlags?.research === false)).map((s) => {
+          {SUGGESTIONS.filter((s) => isAllowed(s.tab) && !(s.mode === "research" && featureFlags?.research === false)).map((s) => {
             const unavailable = Boolean(s.desktopOnly && !desktop);
             return (
             <button
@@ -50,38 +57,66 @@ interface Props {
 }
 
 export function ConversationPane({ experience = "chat", workspaceKey, displayMode }: Props) {
-  const { activeSession, streamingSessions, workspaceDisplayModes } = useStore();
-  const session = activeSession(experience, workspaceKey);
-  const streaming = session ? !!streamingSessions[session.id] : false;
+  const storeResult = useStore((s) => s.activeSession(experience, workspaceKey));
+  const session: Session | null = (typeof (storeResult as any)?.activeSession === "function"
+    ? (storeResult as any).activeSession(experience, workspaceKey)
+    : storeResult) ?? null;
+  const streamingResult = useStore((s) => session ? !!s.streamingSessions[session.id] : false);
+  const streaming = typeof streamingResult === "object"
+    ? Boolean(session && (streamingResult as any)?.streamingSessions?.[session.id])
+    : Boolean(streamingResult);
+  const modesResult = useStore((s) => s.workspaceDisplayModes);
+  const workspaceDisplayModes = (typeof (modesResult as any)?.workspaceDisplayModes === "object"
+    ? (modesResult as any).workspaceDisplayModes
+    : modesResult) ?? {};
+
   const containerRef = useRef<HTMLDivElement>(null);
-  const pinnedRef    = useRef(true);              // is the user parked at the bottom?
-  const prevLenRef   = useRef(0);
+  const contentRef = useRef<HTMLDivElement>(null);
   const prevSessionIdRef = useRef<string | null>(session?.id ?? null);
+  const prevLastUserIdRef = useRef<string | null>(
+    [...(session?.messages ?? [])].reverse().find((m) => m.role === "user")?.id ?? null,
+  );
   const [atLatest, setAtLatest] = useState(true);
+  const atLatestRef = useRef(true);
 
   const messages = session?.messages ?? [];
   const last = messages[messages.length - 1];
-  // Grows as the assistant streams (content chars + event count) so the view
-  // follows the live response, not just new-message boundaries.
-  const streamSignal = (last?.content?.length ?? 0) + (last?.events?.length ?? 0);
+  const lastUserMessage = [...messages].reverse().find((m) => m.role === "user");
+  const lastEvent = last?.events?.[last.events.length - 1];
+  const lastEventData = lastEvent?.data as Record<string, unknown> | undefined;
+  const lastDeltaLength = typeof lastEventData?.text === "string" ? lastEventData.text.length : (lastEvent?.content?.length ?? 0);
+  const streamSignal = (last?.content?.length ?? 0) + (last?.events?.length ?? 0) + lastDeltaLength;
 
-  // Track whether the user is near the bottom; if they scroll up to read, we
-  // stop auto-following so we don't yank them back down.
   const handleScroll = () => {
     const el = containerRef.current;
     if (!el) return;
-    const pinned = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
-    pinnedRef.current = pinned;
-    setAtLatest(pinned);
+    const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 100;
+    setAtLatest(nearBottom);
+    atLatestRef.current = nearBottom;
   };
 
   const jumpToLatest = () => {
     const el = containerRef.current;
     if (!el) return;
-    pinnedRef.current = true;
     setAtLatest(true);
+    atLatestRef.current = true;
     el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
   };
+
+  useEffect(() => {
+    const el = containerRef.current;
+    const content = contentRef.current;
+    if (!el || !content || typeof ResizeObserver === "undefined") return;
+    let frame = 0;
+    const observer = new ResizeObserver(() => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        if (atLatestRef.current) el.scrollTop = el.scrollHeight;
+      });
+    });
+    observer.observe(content);
+    return () => { observer.disconnect(); cancelAnimationFrame(frame); };
+  }, [session?.id]);
 
   useEffect(() => {
     const el = containerRef.current;
@@ -89,22 +124,31 @@ export function ConversationPane({ experience = "chat", workspaceKey, displayMod
     const sessionChanged = prevSessionIdRef.current !== (session?.id ?? null);
     if (sessionChanged) {
       prevSessionIdRef.current = session?.id ?? null;
-      prevLenRef.current = messages.length;
-      pinnedRef.current = true;
+      prevLastUserIdRef.current = lastUserMessage?.id ?? null;
       setAtLatest(true);
+      atLatestRef.current = true;
       el.scrollTop = el.scrollHeight;
       return;
     }
-    const isNewMessage = messages.length !== prevLenRef.current;
-    prevLenRef.current = messages.length;
-    // Sending a new user message deliberately moves to the new turn. An
-    // assistant reply follows only when the reader was already at the tail.
-    if (isNewMessage && last?.role === "user") {
-      pinnedRef.current = true;
+    const isNewUserTurn = Boolean(lastUserMessage && lastUserMessage.id !== prevLastUserIdRef.current);
+    prevLastUserIdRef.current = lastUserMessage?.id ?? null;
+    if (isNewUserTurn) {
       setAtLatest(true);
+      atLatestRef.current = true;
+      el.scrollTop = el.scrollHeight;
+      return;
     }
-    if (pinnedRef.current) el.scrollTop = el.scrollHeight;
-  }, [session?.id, messages.length, last?.role, streamSignal, streaming]);
+
+    // Auto-scroll with current activity in the stream unless the reader has navigated off the latest message
+    if (streaming && atLatestRef.current) {
+      el.scrollTop = el.scrollHeight;
+      return;
+    }
+
+    const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 100;
+    setAtLatest(nearBottom);
+    atLatestRef.current = nearBottom;
+  }, [session?.id, lastUserMessage?.id, messages.length, streamSignal, streaming]);
 
   if (!session || messages.length === 0) {
     return <WelcomeScreen />;
@@ -112,7 +156,7 @@ export function ConversationPane({ experience = "chat", workspaceKey, displayMod
 
   return (
     <div ref={containerRef} onScroll={handleScroll} className="relative flex-1 overflow-y-auto">
-      <div className="max-w-conversation mx-auto px-6 py-8 space-y-7">
+      <div ref={contentRef} className="max-w-conversation mx-auto px-6 py-8 space-y-7">
         {messages.map((msg, i) => (
           <MessageBubble
             key={msg.id}
@@ -127,12 +171,20 @@ export function ConversationPane({ experience = "chat", workspaceKey, displayMod
         ))}
         <div className="h-16" />
       </div>
-      {streaming && (
+      {streaming && !atLatest && (
         <div className="sticky bottom-6 z-20 flex justify-center pointer-events-none">
-          <div className="flex items-center gap-2 bg-surface/90 backdrop-blur border border-accent/40 text-text px-4 py-1.5 rounded-full shadow-lg pointer-events-auto">
+          <button
+            type="button"
+            onClick={jumpToLatest}
+            title="Jump to latest activity"
+            className="flex items-center gap-2 bg-surface/95 backdrop-blur border border-accent/40 hover:border-accent text-text px-4 py-1.5 rounded-full shadow-lg pointer-events-auto transition-colors"
+          >
             <span className="h-1.5 w-1.5 rounded-full bg-accent animate-pulse" />
-            <span className="text-[10px] font-bold uppercase tracking-widest text-accent">Working</span>
-          </div>
+            <span className="text-[0.785rem] font-medium text-accent max-w-[260px] truncate">
+              {currentActivity(last?.events ?? []) || "Working"}
+            </span>
+            <span className="text-xs text-muted">↓</span>
+          </button>
         </div>
       )}
       {!atLatest && <button

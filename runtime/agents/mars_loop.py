@@ -23,22 +23,38 @@ from logger_setup import setup_logger
 logger = setup_logger("MarsLoop")
 
 # --- Optional Langfuse integration ---
+_langfuse = None
+USE_LANGFUSE = False
 try:
     from langfuse import Langfuse, observe
     import os
 
-    _langfuse = Langfuse(
-        secret_key=os.getenv("LANGFUSE_SECRET_KEY", "sk-lf-dev"),
-        public_key=os.getenv("LANGFUSE_PUBLIC_KEY", "pk-lf-dev"),
-        host=os.getenv("LANGFUSE_HOST", "http://localhost:3001"),
-    )
-    USE_LANGFUSE = True
-    logger.info("[MarsLoop] Langfuse tracing enabled")
+    if os.getenv("LANGFUSE_ENABLED", "true").lower() not in ("0", "false", "no") and os.getenv("LANGFUSE_SECRET_KEY"):
+        USE_LANGFUSE = True
+    else:
+        observe = lambda *a, **kw: lambda f: f  # noqa: E731
 except ImportError:
-    USE_LANGFUSE = False
     observe = lambda *a, **kw: lambda f: f  # noqa: E731
-    _langfuse = None
-    logger.warning("[MarsLoop] Langfuse not available — process rewards disabled")
+
+
+def _get_langfuse():
+    global _langfuse, USE_LANGFUSE
+    if not USE_LANGFUSE:
+        return None
+    if _langfuse is None:
+        try:
+            import os
+            from langfuse import Langfuse
+            _langfuse = Langfuse(
+                secret_key=os.getenv("LANGFUSE_SECRET_KEY", "sk-lf-dev"),
+                public_key=os.getenv("LANGFUSE_PUBLIC_KEY", "pk-lf-dev"),
+                host=os.getenv("LANGFUSE_HOST", "http://localhost:3001"),
+            )
+            logger.info("[MarsLoop] Langfuse tracing enabled")
+        except Exception as e:
+            logger.warning(f"[MarsLoop] Langfuse init failed: {e}")
+            USE_LANGFUSE = False
+    return _langfuse
 
 
 # ---------------------------------------------------------------------------

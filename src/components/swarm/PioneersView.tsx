@@ -351,11 +351,14 @@ export function PioneersView({
   active,
   workspaceKey = "global",
   embedded = false,
+  onPopOut,
 }: {
   events: MessageEvent[];
   active: boolean;
   workspaceKey?: string;
   embedded?: boolean;
+  /** When provided, shows a Pop out action that opens this run in a separate native window. */
+  onPopOut?: () => void;
 }) {
   const workers = useMemo(() => pioneersFromEvents(events), [events]);
   const coordinatorActivities = useMemo(() => controlActivitiesFromEvents(events, "coordinator"), [events]);
@@ -565,6 +568,11 @@ export function PioneersView({
           <button type="button" onClick={() => setDockMode(true)} className="rounded border border-accent/40 bg-accent/10 px-2 py-0.5 text-[9px] font-bold uppercase tracking-widest text-accent hover:bg-accent/20">
             Agent Dock
           </button>
+          {onPopOut && (
+            <button type="button" onClick={onPopOut} title="Open this run in a separate window" className="rounded border border-border/60 bg-surface2 px-2 py-0.5 text-[9px] font-bold uppercase tracking-widest text-muted hover:text-text">
+              Pop out
+            </button>
+          )}
           {!embedded && (
             <button type="button" onClick={() => setPanelOpen(false)} className="ml-1 text-faint hover:text-text" aria-label="Hide Pioneers panel">×</button>
           )}

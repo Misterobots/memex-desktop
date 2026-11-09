@@ -23,11 +23,10 @@ import re
 import time
 from pathlib import Path
 
-from ollama import Client
-
 from config import COORDINATOR_MODEL, get_ollama_options
 from logger_setup import setup_logger
 from utils.gpu_queue import get_swarm_worker_host
+from providers.coordination_client import coordinator_chat_client
 
 logger = setup_logger("Lamport")
 
@@ -522,10 +521,11 @@ def structured_llm_call(prompt: str, schema: dict, model_name: str | None = None
                         system: str = "", temperature: float = 0.3,
                         num_predict: int = 1400, timeout: int = 120,
                         host_url: str | None = None) -> dict | None:
-    """One structured-output ollama chat call. Returns parsed JSON or None."""
+    """One structured-output coordinator chat call. Returns parsed JSON or None."""
     _model = model_name or COORDINATOR_MODEL
     try:
-        client = Client(host=(host_url.rstrip("/") if host_url else get_swarm_worker_host(_model)), timeout=timeout)
+        host = host_url.rstrip("/") if host_url else get_swarm_worker_host(_model)
+        client = coordinator_chat_client(_model, host, timeout=timeout)
         messages = ([{"role": "system", "content": system}] if system else []) + \
                    [{"role": "user", "content": prompt}]
         resp = client.chat(

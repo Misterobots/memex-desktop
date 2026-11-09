@@ -13,6 +13,7 @@ import threading
 from typing import Callable, Optional
 
 _sink = threading.local()
+_MAX_DIFF = 200_000
 
 
 def set_file_change_sink(sink: Optional[Callable[[dict], None]]) -> None:
@@ -31,7 +32,11 @@ def emit_file_change(op: str, path: str, size: int, diff: Optional[str] = None) 
         return
     payload: dict = {"op": op, "path": path, "size": size}
     if diff is not None:
-        payload["diff"] = diff
+        lines = diff.splitlines()
+        payload["added"] = sum(1 for l in lines if l.startswith("+") and not l.startswith("+++"))
+        payload["removed"] = sum(1 for l in lines if l.startswith("-") and not l.startswith("---"))
+        # The chat shows it inline; keep a runaway generated file from flooding the stream.
+        payload["diff"] = diff if len(diff) <= _MAX_DIFF else diff[:_MAX_DIFF] + "\n... (diff truncated)"
     try:
         cb({"type": "file_change", "content": payload})
     except Exception:

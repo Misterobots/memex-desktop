@@ -236,7 +236,7 @@ describe("seed profiles", () => {
 });
 
 describe("installer setup markers", () => {
-  it("requires setup once per installer version and remembers completion across restarts", () => {
+  it("requires setup on a first install and remembers completion across restarts and upgrades", () => {
     const firstLaunch = new ConfigStore(USER_DATA);
     expect(firstLaunch.requireWizardForMarker("0.1.168")).toBe(true);
     expect(firstLaunch.getWizardComplete()).toBe(false);
@@ -248,9 +248,11 @@ describe("installer setup markers", () => {
     expect(nextLaunch.requireWizardForMarker("0.1.168")).toBe(false);
     expect(nextLaunch.getWizardComplete()).toBe(true);
 
-    // A later installer writes a new marker version and gets one setup pass.
-    expect(nextLaunch.requireWizardForMarker("0.1.169")).toBe(true);
-    expect(nextLaunch.getWizardComplete()).toBe(false);
+    // An upgrade writes a new marker version but keeps the finished setup: reopening the
+    // wizard on every update re-saved the local profile and rewrote routing.default.
+    expect(nextLaunch.requireWizardForMarker("0.1.169")).toBe(false);
+    expect(nextLaunch.getWizardComplete()).toBe(true);
+    expect(read()).toMatchObject({ wizardComplete: true, completedSetupMarkerVersion: "0.1.169" });
   });
 });
 

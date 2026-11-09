@@ -75,7 +75,9 @@ export function ProviderImporter() {
     await reload();
     setOpen(sourceId);
     scheduleSync();
-    setMessage({ ok: true, text: `${result.detail} Tick the ones you want to use.` });
+    setMessage({ ok: true, text: isTool
+      ? `${result.detail} Detected only: local CLI routing is not available in chat yet.`
+      : `${result.detail} Tick the ones you want to use.` });
   };
 
   const toggle = async (entry: VaultEntry, model: VaultModel) => {
@@ -97,8 +99,8 @@ export function ProviderImporter() {
   return (
     <div className="space-y-2">
       <p className="text-xs text-muted">
-        Keys are stored in this app, encrypted by your OS, and work with any profile. Models from these
-        providers run on the provider&rsquo;s hardware, not your GPU.
+        Keys are stored in this app, encrypted by your OS, and work with any profile. API models run on the
+        provider&rsquo;s hardware, not your GPU. Local CLI tools are detected separately and are not chat routes yet.
       </p>
 
       <div className="px-3 py-2 rounded-lg border border-border/40 bg-surface2/40 space-y-2">
@@ -173,7 +175,9 @@ export function ProviderImporter() {
                 </span>
                 <span className="text-sm font-medium text-text">{entry.label}</span>
                 <span className="text-xs text-muted">
-                  {entry.selected.length} of {entry.models.length} models offered · {entry.adapter.replace("_", " ")}
+                  {entry.kind === "tool"
+                    ? "Detected locally · not available for chat routing"
+                    : <>{entry.selected.length} of {entry.models.length} models offered · {entry.adapter.replace("_", " ")}</>}
                   {meter.usage[entry.id]?.supported && <> · {formatUsage(meter.usage[entry.id])}</>}
                   {entry.keyReadable === false && (
                     <span className="ml-2 text-yellow">· saved key unreadable — paste it again above; your selection is kept</span>
@@ -213,15 +217,21 @@ export function ProviderImporter() {
                   <div className="max-h-56 overflow-y-auto space-y-0.5">
                     {shown.map((m) => (
                       <label key={m.id} title={formatRates(m.pricing)} className="flex items-center gap-2 text-xs text-text cursor-pointer">
-                        <input type="checkbox" checked={entry.selected.includes(m.id)} onChange={() => toggle(entry, m)} />
+                        <input
+                          type="checkbox"
+                          checked={entry.selected.includes(m.id)}
+                          disabled={entry.kind === "tool"}
+                          title={entry.kind === "tool" ? "CLI model routing is not available in chat yet." : undefined}
+                          onChange={() => toggle(entry, m)}
+                        />
                         <span className="truncate">{m.label}</span>
                         {m.label !== m.id && <span className="text-muted truncate">{m.id}</span>}
                         {m.pricing && <span className="ml-auto pl-2 text-faint whitespace-nowrap">{formatRates(m.pricing).replace(" per 1M tokens", "/M")}</span>}
                       </label>
                     ))}
                   </div>
-                  <button disabled={busy} onClick={finish} className="px-3 py-1 rounded bg-accent/20 text-accent text-xs">
-                    Done
+                  <button disabled={busy || entry.kind === "tool"} onClick={finish} className="px-3 py-1 rounded bg-accent/20 text-accent text-xs">
+                    {entry.kind === "tool" ? "Detected" : "Done"}
                   </button>
                 </div>
               )}

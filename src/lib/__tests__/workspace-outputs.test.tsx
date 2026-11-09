@@ -60,7 +60,7 @@ describe("workspace output delivery", () => {
     expect(activityEvents(events, false).map((e) => e.content)).toEqual(["Design Studio: Generating HTML — 500 characters"]);
     expect(activityEvents(events, true)).toHaveLength(3);
   });
-  it("interleaves thinking and tools and keeps the final answer outside collapsed history", () => {
+  it("interleaves thinking and tools and keeps the answer visible after its collapsed work step", () => {
     const events: MessageEvent[] = [
       { type: "log", content: "", data: { type: "generation_delta", channel: "thinking", text: "First idea." } },
       { type: "tool_call_start", content: "read_file started", data: { tool_name: "read_file" } },
@@ -69,11 +69,11 @@ describe("workspace output delivery", () => {
     ];
     expect(responseTimeline(events, true).map((entry) => entry.kind)).toEqual(["thinking", "activity", "thinking", "response"]);
     const html = renderToStaticMarkup(<MessageBubble message={{ ...message, content: "Final result.", events }} />);
-    expect(html).toContain('aria-label="Work history"');
-    expect(html).not.toMatch(/<details[^>]*open[^>]*aria-label="Work history"/);
+    expect(html).toContain('aria-label="Work step"');
+    expect(html).not.toMatch(/<details[^>]*open[^>]*aria-label="Work step"/);
     expect(html.indexOf("First idea.")).toBeLessThan(html.indexOf("read_file"));
     expect(html.indexOf("read_file")).toBeLessThan(html.indexOf("Updated idea."));
-    expect(html.lastIndexOf("</details>")).toBeLessThan(html.indexOf("Final result."));
+    expect(html.indexOf('aria-label="Work step"')).toBeLessThan(html.indexOf("Final result."));
     expect(html.match(/Final result\./g)).toHaveLength(1);
   });
   it("preserves narrative and activity chronology instead of appending all activity after the response", () => {

@@ -5,7 +5,6 @@ import os
 import re as _re
 
 import requests
-from ollama import Client
 
 from config import COORDINATOR_MODEL, CONTEXT_WINDOWS
 from logger_setup import setup_logger
@@ -16,6 +15,7 @@ from utils.gpu_queue import (
     select_available_model,
 )
 from providers.streaming import stream_generate
+from providers.coordination_client import coordinator_chat_client
 
 logger = setup_logger("Lamport")
 
@@ -230,8 +230,12 @@ COORDINATOR_VOICE = (
 def write_coordinator_closing(*, user_input: str, worker_lines: str, verification: str,
                               project_root: str | None,
                               model_name: str | None = None,
-                              host_url: str | None = None) -> str:
+                              host_url: str | None = None,
+                              execution_evidence: str = "",
+                              on_token=None) -> str:
     """Ask the coordinator's own model to close the run in its own voice.
+
+    `on_token` receives each piece as it is generated, so the closing can stream.
 
     Returns "" when no model answers, so the caller can fall back to the plain
     counters rather than to prose written by hand here.
@@ -240,15 +244,20 @@ def write_coordinator_closing(*, user_input: str, worker_lines: str, verificatio
     prompt = (
         f"THE REQUEST: {user_input}\n\n"
         f"WHAT EACH WORKER DID:\n{worker_lines}\n\n"
-        f"INDEPENDENT VERIFICATION:\n{(verification or '(none run)')[:3000]}\n\n"
+        f"INDEPENDENT VERIFICATION:\n{(verification or '(none run)')[-12000:]}\n\n"
         f"PROJECT ROOT: {project_root or '(not declared)'}\n\n"
+        f"RECORDED EXECUTION EVIDENCE:\n{execution_evidence or '(unavailable)'}\n\n"
+        "Runtime role/provider metadata and tool results above are authoritative. "
+        "Identify the independent verifier by its verifier role, not by a builder's label. "
+        "Do not claim cleaned-up files still exist. Honor the requested output format. "
         "Write the closing message for this run. Four to eight short paragraphs, in your own "
         "voice: what you made, where it lives, what failed and how you handled it, and two or "
         "three concrete things the user can ask for next. If verification found the work "
         "incomplete, lead with that — do not bury it under the plan."
     )
     try:
-        client = Client(host=(host_url.rstrip("/") if host_url else get_swarm_worker_host(_model)), timeout=_client_timeout())
+        host = host_url.rstrip("/") if host_url else get_swarm_worker_host(_model)
+        client = coordinator_chat_client(_model, host, timeout=_client_timeout())
         content = _stream_chat(
             client,
             model=_model,
@@ -257,6 +266,7 @@ def write_coordinator_closing(*, user_input: str, worker_lines: str, verificatio
                 {"role": "user", "content": prompt},
             ],
             options={"temperature": 0.4, "num_ctx": CONTEXT_WINDOWS.get(_model, CONTEXT_WINDOWS["default"])},
+            on_token=on_token,
         )
     except Exception as e:
         logger.warning(f"[synthesizer] coordinator closing failed on {_model}: {e}")
@@ -264,7 +274,7 @@ def write_coordinator_closing(*, user_input: str, worker_lines: str, verificatio
     return (content or "").strip()
 
 
-def _stream_chat(client, *, model, messages, options, format=None):
+def _stream_chat(client, *, model, messages, options, format=None, on_token=None):
     """One ollama Client chat call, activity-gated instead of wall-clock limited.
 
     Returns the accumulated message text.
@@ -307,6 +317,8 @@ def _stream_chat(client, *, model, messages, options, format=None):
             piece = msg.get("content")
         if piece:
             parts.append(piece)
+            if on_token is not None:
+                on_token(piece)
     return "".join(parts)
 
 
@@ -339,7 +351,7 @@ def _synthesize_perspective_matrix(findings_by_perspective: dict[str, str], orig
     _host = host_url.rstrip("/") if host_url else get_swarm_worker_host(_model)
     # The Client read budget is the first-token budget, not a duration ceiling — see
     # _stream_chat. 300 here used to cap a request that asks for 8192 tokens.
-    client = Client(host=_host, timeout=_client_timeout())
+    client = coordinator_chat_client(_model, _host, timeout=_client_timeout())
 
     schema = {
         "type": "object",

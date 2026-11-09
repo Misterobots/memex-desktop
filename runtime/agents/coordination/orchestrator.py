@@ -38,6 +38,7 @@ from coordination.palace import (
     _palace_project_lookup, _palace_project_save, _team_store, _team_clear, _team_recall,
 )
 from coordination.session import CoordinatorSession, WorkerState, SCRATCHPAD_ROOT, worker_lifecycle_event
+from coordination import narration
 from coordination.synthesizer import (
     _synthesize_findings, _synthesize_perspective_matrix, write_coordinator_closing,
 )
@@ -237,6 +238,21 @@ def _run_worker_streaming(session, *, worker_id, agent, prompt, ace_token, role,
     return _future.result()
 
 
+def _code_worker_prompt(original_task, task_text, synthesis, evidence):
+    return (
+        "[Code worker task]\n" + task_text + "\n\n"
+        "[Original user request and constraints — authoritative]\n" + original_task + "\n\n"
+        "Use only tools actually provided to you. Execute this assigned step, not the other "
+        "workers' steps. Follow the user's requested paths and cleanup rules. /workspace is "
+        "the isolated default; explicitly requested temporary paths inside the sandbox are allowed. "
+        "Do not create project scaffolding, tests, dependencies, or extra files unless requested. "
+        "Preserve the outputs of earlier steps until their planned cleanup. Use the recorded "
+        "results below to reuse actual paths; do not invent a replacement directory.\n\n"
+        "[Coordinator plan]\n" + synthesis + "\n\n"
+        "[Recorded execution evidence from earlier workers]\n" + evidence
+    )
+
+
 def _build_run_diff(changes: list[dict]) -> str:
     """Join accumulated file_change payloads into one reviewable diff string.
 
@@ -413,7 +429,7 @@ def _run_debate_stage(*, session, user_input: str, parent_coordination_id: str |
         ended_at=int(time.time()),
     )
     yield {
-        "type": "message",
+        "type": "report",
         "content": (
             f"---\n**⚔️ Debate Summary**\n"
             f"- Agents: {len(agents)} | Rounds: {_rounds}\n"
@@ -676,11 +692,19 @@ def coordinate_task(
                 _sce = None
             if _sce is not None:
                 logger.error(f"[Coordinator] Session container setup failed: {_sce}", exc_info=True)
+                # With no engine at all, the cause is the sandbox being down, not Docker:
+                # say that, and where to start it. A broken container on a live engine
+                # keeps the technical error.
+                _sce_text = (
+                    "The Memex sandbox isn't running, so this run couldn't get its container. "
+                    "Start it in Settings → Code, then send the request again."
+                    if not container_engine_reachable() else f"Session container setup failed: {_sce}"
+                )
                 _finish_run(
                     session.coordination_id, status="failed",
-                    error=f"Session container setup failed: {_sce}", ended_at=int(time.time()),
+                    error=_sce_text, ended_at=int(time.time()),
                 )
-                yield {"type": "error", "content": f"Session container setup failed: {_sce}"}
+                yield {"type": "error", "content": _sce_text}
                 return
 
     try:
@@ -817,6 +841,8 @@ def coordinate_task(
                 task_title=user_input, repo_context=repo_context, host_path=host_path,
             )
 
+        if session.run_mode == "code" and _resolved_mode == "ephemeral":
+            session.project_root = "/workspace"
         session.recovery_contract["workspace_ready"] = True
         session.checkpoint()
 
@@ -903,7 +929,7 @@ def coordinate_task(
                 "type": "clarification_card",
                 "clarification": {
                     "question": question,
-                    "context": "I need a little more information before assembling the research team.",
+                    "context": "I need a little more information before I plan the work.",
                     "options": [],
                     "allow_freetext": True,
                     "card_type": "ambiguity",
@@ -1143,32 +1169,10 @@ def coordinate_task(
                 f"+ {len(impl_tasks)} implementation tasks"
             ),
         }
-        yield {"type": "message", "content": f"**📋 Task Plan: {summary}**\n\n"}
-
-        if research_tasks:
-            task_list = "\n".join(
-                f"  {i+1}. **{t['role']}** — {t['task']}"
-                for i, t in enumerate(research_tasks)
-            )
-            yield {
-                "type": "message",
-                "content": (
-                    f"**🔬 Research Phase** ({len(research_tasks)} workers, parallel):\n"
-                    f"{task_list}\n\n"
-                ),
-            }
-        if impl_tasks:
-            task_list = "\n".join(
-                f"  {i+1}. **{t['role']}** — {t['task']}"
-                for i, t in enumerate(impl_tasks)
-            )
-            yield {
-                "type": "message",
-                "content": (
-                    f"**🔨 Implementation Phase** ({len(impl_tasks)} tasks):\n"
-                    f"{task_list}\n\n"
-                ),
-            }
+        # The plan is data (a checklist in the chat), and the opening is the coordinator
+        # telling the user how it will go. Neither is answer text.
+        yield narration.plan_event(summary, research_tasks, impl_tasks)
+        yield narration.narration_event(narration.opening(summary, research_tasks, impl_tasks, user_input=user_input))
 
         session.write_to_scratchpad("00_plan.json", json.dumps(plan, indent=2))
         session.recovery_contract["plan"] = plan
@@ -1259,7 +1263,7 @@ def coordinate_task(
                 yield {"type": "log", "content": "Collective resource limitations: " + json.dumps(_resource_issues, ensure_ascii=False)}
 
             yield {
-                "type": "message",
+                "type": "narration",
                 "content": (
                     f"**🔬 Perspective Research Mode** — {len(perspectives)} lenses activated\n\n"
                     + "\n".join(f"- **{p['perspective_label']}**: {p['lens_description']}" for p in perspectives)
@@ -1439,10 +1443,8 @@ def coordinate_task(
                                 worker_id, role, pioneer["name"], WorkerState.COMPLETED.value,
                                 f"✅ {pioneer['name']} ({label}) completed in {elapsed:.1f}s",
                             )
-                            yield {
-                                "type": "message",
-                                "content": f"✅ **{pioneer['name']}** ({label}) completed in {elapsed:.1f}s\n\n",
-                            }
+                            yield narration.narration_event(narration.worker_finished(
+                                pioneer["name"], label, result, len(findings_by_perspective), len(perspectives)))
                             continue
 
                         # --- The ladder, per lens (owner ruling, 2026-10-05) ---
@@ -1501,7 +1503,7 @@ def coordinate_task(
                             error=_err,
                         )
                         yield {
-                            "type": "message",
+                            "type": "narration",
                             "content": (
                                 f"⚠️ **{pioneer['name']}** ({label}) stopped after "
                                 f"{_lens['attempts']} attempt(s) — {failure_note(_mode)}"
@@ -1562,7 +1564,7 @@ def coordinate_task(
             _lens_total = len(perspectives)
             if _contributed == 0:
                 yield {
-                    "type": "message",
+                    "type": "narration",
                     "content": (
                         f"**🧠 No perspective matrix** — none of the {_lens_total} lenses "
                         f"returned a finding, so there is nothing to synthesise.\n\n"
@@ -1575,7 +1577,7 @@ def coordinate_task(
                     if _surfaced_lenses else ""
                 )
                 yield {
-                    "type": "message",
+                    "type": "narration",
                     "content": (
                         f"**🧠 Perspective Matrix** ⚠ built from {_contributed} of "
                         f"{_lens_total} lenses — "
@@ -1583,7 +1585,7 @@ def coordinate_task(
                     ),
                 }
             else:
-                yield {"type": "message", "content": "**🧠 Perspective Matrix Complete** ✓\n\n"}
+                yield {"type": "narration", "content": "**🧠 Perspective Matrix Complete** ✓\n\n"}
 
             yield {"type": "swarm_phase", "phase_num": 4, "phase_name": "Verify", "total_phases": 4}
             swarm_run_store.update_run_phase(session.coordination_id, 4, "Verify")
@@ -1594,7 +1596,7 @@ def coordinate_task(
             failed = sum(1 for w in session.workers.values() if w.state == WorkerState.FAILED)
 
             yield {
-                "type": "message",
+                "type": "report",
                 "content": (
                     f"---\n"
                     f"**📊 Perspective Research Summary**\n"
@@ -1866,10 +1868,15 @@ def coordinate_task(
                                 ),
                             }
                             pioneer = worker.pioneer
-                            yield {
-                                "type": "message",
-                                "content": f"✅ **{pioneer['name']}** ({role}) completed\n\n",
-                            }
+                            _r_total = sum(1 for w in session.workers.values() if w.phase == "research")
+                            _r_done = sum(1 for w in session.workers.values() if w.phase == "research"
+                                          and w.state in (WorkerState.COMPLETED, WorkerState.FAILED))
+                            # A worker can return normally with an error as its result; that
+                            # is a failure to the user, not "done".
+                            yield narration.narration_event(
+                                narration.worker_failed(pioneer["name"], role, result, _r_done, _r_total)
+                                if is_failed_result(result)
+                                else narration.worker_finished(pioneer["name"], role, result, _r_done, _r_total))
                             yield {
                                 "type": "swarm_task_list",
                                 "workers": [
@@ -1904,10 +1911,11 @@ def coordinate_task(
                                     f"[Coordinator] Worker {worker_id} ({role}) failed: {e}"
                                 ),
                             }
-                            yield {
-                                "type": "message",
-                                "content": f"⚠️ Research worker **{role}** failed: {e}\n\n",
-                            }
+                            _f_total = sum(1 for w in session.workers.values() if w.phase == "research")
+                            _f_done = sum(1 for w in session.workers.values() if w.phase == "research"
+                                          and w.state in (WorkerState.COMPLETED, WorkerState.FAILED))
+                            yield narration.narration_event(narration.worker_failed(
+                                session.workers[worker_id].pioneer["name"], role, str(e), _f_done, _f_total))
                             yield {
                                 "type": "swarm_task_list",
                                 "workers": [
@@ -2076,7 +2084,12 @@ def coordinate_task(
         session.write_to_scratchpad("01_synthesis.md", f"# Synthesis\n\n{synthesis}")
         _team_store(session.coordination_id, "synthesis", synthesis)
 
-        yield {"type": "message", "content": "**🧠 Synthesis Complete** ✓\n\n"}
+        yield narration.narration_event(narration.after_synthesis(
+            research_ok=sum(1 for _r in research_results.values() if not is_failed_result(_r)),
+            research_total=len(research_results),
+            confidence=synth_confidence,
+            building=bool(impl_tasks) and not plan_mode and not ultraplan_mode,
+        ))
         yield {"type": "log", "content": f"[Coordinator] Synthesis: {len(synthesis)} chars, confidence={synth_confidence:.0%}"}
 
         # === PHASE 4: IMPLEMENTATION (serial) ===
@@ -2140,7 +2153,7 @@ def coordinate_task(
         # An ANSWER run never scaffolds a project or instructs a worker where to write,
         # even if an earlier stage left execute_code set. The clause is the mechanism by
         # which a run that promised an answer ends up with directories on disk.
-        if execute_code and session.project_root and session.deliverable != "answer":
+        if execute_code and session.project_root and session.deliverable != "answer" and session.run_mode != "code":
             yield {
                 "type": "status",
                 "content": f"📦 Setting up project structure at {session.project_root}...",
@@ -2273,6 +2286,10 @@ def coordinate_task(
                     f"task. Do NOT execute commands, SSH to servers, or make live connections.\n\n"
                     f"[Synthesis / Implementation Plan]:\n{synthesis}\n\n"
                 )
+            if session.run_mode == "code" and execute_code:
+                impl_prompt = _code_worker_prompt(
+                    user_input, task_text, synthesis, session.verification_evidence(),
+                )
             if extracted_context:
                 impl_prompt += f"[Original Context]:\n{extracted_context}"
 
@@ -2299,12 +2316,12 @@ def coordinate_task(
             _done_pioneer = worker.pioneer
             if worker.state == WorkerState.COMPLETED:
                 yield {
-                    "type": "message",
+                    "type": "narration",
                     "content": f"✅ **{_done_pioneer['name']}** — step {i+1} completed ({elapsed:.1f}s)\n\n",
                 }
             else:
                 yield {
-                    "type": "message",
+                    "type": "narration",
                     "content": (
                         f"⚠️ **{_done_pioneer['name']}** — step {i+1} failed: {worker.error}\n\n"
                     ),
@@ -2332,7 +2349,7 @@ def coordinate_task(
             # attempts on the step rather than on the run.
             _repairs_before = _structure_repairs
             _step_worker = worker
-            if structure_repair_warranted(
+            if session.run_mode != "code" and structure_repair_warranted(
                     project_root=session.project_root,
                     repairs_used=_structure_repairs,
                     worker_failure_class=(
@@ -2408,7 +2425,7 @@ def coordinate_task(
                 _step_worker = _repair_worker
                 if _repair_worker.state == WorkerState.COMPLETED:
                     yield {
-                        "type": "message",
+                        "type": "narration",
                         "content": (
                             f"✅ **{_repair_worker.pioneer['name']}** — step {i+1} recovered "
                             f"after re-running project setup\n\n"
@@ -2416,7 +2433,7 @@ def coordinate_task(
                     }
                 else:
                     yield {
-                        "type": "message",
+                        "type": "narration",
                         "content": (
                             f"⚠️ **{_repair_worker.pioneer['name']}** — step {i+1} still failing "
                             f"after {_structure_repairs} setup attempt(s): "
@@ -2502,7 +2519,7 @@ def coordinate_task(
                         )
                     else:
                         yield {
-                            "type": "message",
+                            "type": "narration",
                             "content": (
                                 f"✅ **{_ladder_pioneer['name']}** — step {i+1} recovered "
                                 f"on the corrected retry\n\n"
@@ -2551,7 +2568,7 @@ def coordinate_task(
                     "content": "",
                 }
                 yield {
-                    "type": "message",
+                    "type": "narration",
                     "content": (
                         f"**🌐 Live Preview:** [{_preview_url}]({_preview_url})\n\n"
                         f"The project is now running — check the Preview pane.\n\n"
@@ -2586,6 +2603,7 @@ def coordinate_task(
         if len(all_work) > _MAX_VERIFY_CHARS:
             all_work = all_work[:_MAX_VERIFY_CHARS] + "\n\n[...work product truncated for context window...]"
         criteria_text = "\n".join(f"- {c}" for c in verification_criteria)
+        execution_evidence = session.verification_evidence()
 
         # Coordinated coding uses the existing bounded repair/recheck gate too.
         # Preserve answer-only and plan-only scope.
@@ -2603,6 +2621,10 @@ def coordinate_task(
             f"{_root_for_verifier}"
             f"Original Task: {user_input}\n\n"
             f"Verification Criteria:\n{criteria_text}\n\n"
+            f"Recorded execution evidence (runtime records, not builder claims):\n{execution_evidence}\n\n"
+            "Use recorded tool results to verify intentionally cleaned-up temporary work. "
+            "A subprocess is not a delegated agent; worker IDs above identify actual agents. "
+            "Do not search unrelated directories for deleted test files.\n\n"
             f"Work Product:\n{all_work}"
         )
         if gauntlet_bar:
@@ -2626,10 +2648,9 @@ def coordinate_task(
             "verifier", model_name=session.model_for_role("verifier"), scope=scope,
             host_url=session.host_for_role("verifier"),
         )
-        verify_result = _run_worker(
-            session, verify_worker_id, verifier, verify_prompt,
-            child_token=_derive_worker_token(ace_token, "verifier", "Final verification"),
-            role="verifier", scope=scope,
+        verify_result = yield from _run_worker_streaming(
+            session, worker_id=verify_worker_id, agent=verifier, prompt=verify_prompt,
+            ace_token=ace_token, role="verifier", task_text="Final verification", scope=scope,
         )
 
         session.write_to_scratchpad("99_verification.md", f"# Verification\n\n{verify_result}")
@@ -2651,7 +2672,7 @@ def coordinate_task(
             "content": "Verification complete",
         }
 
-        yield {"type": "message", "content": f"**🔍 Verification**\n\n{verify_result}\n\n"}
+        yield {"type": "report", "content": f"**🔍 Verification**\n\n{verify_result}"}
 
         if gauntlet_bar:
             # A Gauntlet's completion claim is only as good as the independent critic
@@ -2677,7 +2698,7 @@ def coordinate_task(
                         ended_at=int(time.time()),
                     )
                     yield {
-                        "type": "message",
+                        "type": "narration",
                         "content": "**Gauntlet did not pass.** The independent critic found a gap. No repair was started because this answer-only run has no workspace changes to repair; choose an artifact run if a file change is required.",
                     }
                     return
@@ -2733,14 +2754,14 @@ def coordinate_task(
                     "phase": "verification",
                     "content": f"Spawned {recheck_pioneer['name']} (repair critic)",
                 }
-                recheck_result = _run_worker(
-                    session, recheck_id,
-                    _get_agent_for_role(
+                recheck_result = yield from _run_worker_streaming(
+                    session, worker_id=recheck_id,
+                    agent=_get_agent_for_role(
                         "verifier", model_name=session.model_for_role("verifier"), scope=scope,
                         host_url=session.host_for_role("verifier"),
                     ),
-                    recheck_prompt,
-                    child_token=_derive_worker_token(ace_token, "verifier", "Gauntlet repair verification"),
+                    prompt=recheck_prompt + "\n\nRecorded execution evidence:\n" + session.verification_evidence(),
+                    ace_token=ace_token, task_text="Gauntlet repair verification",
                     role="verifier", scope=scope,
                 )
                 # The original verification pass publishes a terminal worker
@@ -2796,14 +2817,14 @@ def coordinate_task(
                 "not repairing, because no project was promised. Surface to the user."
             )
             yield {
-                "type": "message",
+                "type": "narration",
                 "content": (
                     "⚠️ My verifier looked for project files that this run never agreed to "
                     "create. That is a contradiction in how the task was planned, not a "
                     "missing step — I have not scaffolded anything to satisfy it.\n\n"
                 ),
             }
-        elif execute_code and structure_repair_warranted(
+        elif execute_code and session.run_mode != "code" and structure_repair_warranted(
                 project_root=session.project_root,
                 repairs_used=_structure_repairs,
                 verification_text=verify_result):
@@ -2868,7 +2889,7 @@ def coordinate_task(
                 )
                 impl_results[f"structure_w-{_gid}"] = _gres
                 yield {
-                    "type": "message",
+                    "type": "narration",
                     "content": (
                         f"🛠 **{_gpioneer['name']}** — structure pass on step {_gi+1}: "
                         f"{session.workers[_gid].state.value}\n\n"
@@ -2902,7 +2923,7 @@ def coordinate_task(
                     "99_verification.md",
                     f"# Verification (after structure repair)\n\n{verify_result}",
                 )
-                yield {"type": "message", "content": f"**🔍 Verification after repair**\n\n{verify_result}\n\n"}
+                yield {"type": "report", "content": f"**🔍 Verification after repair**\n\n{verify_result}"}
 
         # Auto-retry if verification failed on plan-only
         _verify_lower = verify_result.lower()
@@ -2938,7 +2959,7 @@ def coordinate_task(
                     role=role, scope="codebase",
                 )
                 yield {
-                    "type": "message",
+                    "type": "narration",
                     "content": f"✅ Retry: {role} completed — {retry_result[:200]}...\n\n" if len(retry_result) > 200 else f"✅ Retry: {role} completed\n\n",
                 }
                 impl_results[f"retry_w-{retry_worker_id}"] = retry_result
@@ -2949,7 +2970,7 @@ def coordinate_task(
                 if _m:
                     _preview_url = _m.group(1).rstrip("/") + "/"
                     yield {"type": "set_preview_url", "url": _preview_url, "content": ""}
-                    yield {"type": "message", "content": f"**🌐 Live Preview:** [{_preview_url}]({_preview_url})\n\n"}
+                    yield {"type": "narration", "content": f"**🌐 Live Preview:** [{_preview_url}]({_preview_url})\n\n"}
                     if owner_id:
                         import re as _re2
                         _sm = _re2.search(r"/projects/([^/?\s]+)", _preview_url)
@@ -2966,7 +2987,7 @@ def coordinate_task(
                             _preview_url = _c2.rstrip("/") + "/"
                             _tmp2.unlink(missing_ok=True)
                             yield {"type": "set_preview_url", "url": _preview_url, "content": ""}
-                            yield {"type": "message", "content": f"**🌐 Live Preview:** [{_preview_url}]({_preview_url})\n\n"}
+                            yield {"type": "narration", "content": f"**🌐 Live Preview:** [{_preview_url}]({_preview_url})\n\n"}
                             if owner_id:
                                 import re as _re3
                                 _sm3 = _re3.search(r"/projects/([^/?\s]+)", _preview_url)
@@ -3019,18 +3040,33 @@ def coordinate_task(
         # Said out loud first: this is a blocking inference call, and an unannounced
         # one at the end of a run reads as the stream having hung.
         yield {"type": "status", "content": "💬 Coordinator: writing up what happened..."}
-        closing = write_coordinator_closing(
-            user_input=user_input,
-            worker_lines=_worker_lines,
-            verification=verify_result,
-            project_root=session.project_root,
-            model_name=session.model_for_role("coordinator"),
-            host_url=session.host_for_role("coordinator"),
-        )
+        # The closing streams to the chat as it is written, rather than arriving whole
+        # after a silent wait.
+        closing = ""
+        _streamed = False
+        try:
+            for _kind, _piece in narration.stream_in_thread(
+                write_coordinator_closing,
+                user_input=user_input,
+                worker_lines=_worker_lines,
+                verification=verify_result,
+                project_root=session.project_root,
+                execution_evidence=session.verification_evidence(),
+                model_name=session.model_for_role("coordinator"),
+                host_url=session.host_for_role("coordinator"),
+            ):
+                if _kind == "token" and _piece:
+                    _streamed = True
+                    yield {"type": "response", "content": _piece}
+                elif _kind == "result":
+                    closing = _piece or ""
+        except Exception as _close_err:
+            logger.warning(f"[Coordinator] closing failed: {_close_err}")
         if not closing:
             # No model, no prose invented here: fall back to the plain readout.
-            closing = "**📊 Coordination Summary**"
-        yield {"type": "response", "content": f"{closing}\n\n---\n{_counters}"}
+            yield {"type": "response", "content": f"**📊 Coordination Summary**\n\n---\n{_counters}"}
+        else:
+            yield {"type": "response", "content": f"\n\n---\n{_counters}" if _streamed else f"{closing}\n\n---\n{_counters}"}
 
         # SURFACE, landed. The card is emitted after the closing rather than instead of
         # it: the run produced something, and the user decides on the steps that stopped

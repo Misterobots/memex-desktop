@@ -201,22 +201,20 @@ export async function readUsage(source: ImportSource, apiKey: string, fetchFn: F
     const keyRes = await fetchFn(`${source.baseUrl}/key`, { headers, signal: AbortSignal.timeout(10000) });
     if (!keyRes.ok) return { id: source.id, supported: true, detail: `OpenRouter answered ${keyRes.status} for usage.` };
     const key = ((await keyRes.json()) as { data?: Record<string, unknown> })?.data ?? {};
-    const used = num(key.usage);
-    let limit: number | null = typeof key.limit === "number" ? key.limit : null;
-    let detail = limit === null ? "Spent on this key" : "Spent of this key's limit";
-    if (limit === null) {
-      // No per-key cap: measure against the account's credit balance instead.
-      try {
-        const cr = await fetchFn(`${source.baseUrl}/credits`, { headers, signal: AbortSignal.timeout(10000) });
-        if (cr.ok) {
-          const c = ((await cr.json()) as { data?: Record<string, unknown> })?.data ?? {};
-          if (typeof c.total_credits === "number" && c.total_credits > 0) {
-            return { id: source.id, supported: true, used: num(c.total_usage), limit: c.total_credits, detail: "Account credits used" };
-          }
+    // The account's credit balance is what the user can actually spend, so it comes first.
+    // A key's own limit is only a cap the user set; it says nothing about the balance.
+    try {
+      const cr = await fetchFn(`${source.baseUrl}/credits`, { headers, signal: AbortSignal.timeout(10000) });
+      if (cr.ok) {
+        const c = ((await cr.json()) as { data?: Record<string, unknown> })?.data ?? {};
+        if (typeof c.total_credits === "number" && c.total_credits > 0) {
+          return { id: source.id, supported: true, used: num(c.total_usage), limit: c.total_credits, detail: "Account credits used" };
         }
-      } catch { /* fall through to the key's own figure */ }
-      detail = "Spent on this key (no limit set)";
-    }
+      }
+    } catch { /* fall back to the key's own figures */ }
+    const used = num(key.usage);
+    const limit: number | null = typeof key.limit === "number" ? key.limit : null;
+    const detail = limit === null ? "Spent on this key (no limit set)" : "Spent of this key's limit";
     return { id: source.id, supported: true, used, limit, detail };
   } catch (error) {
     return { id: source.id, supported: true, detail: `Could not reach OpenRouter: ${str(error instanceof Error ? error.message : String(error))}` };

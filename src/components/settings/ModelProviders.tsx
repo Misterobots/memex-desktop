@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { desktop, type ProviderInfo, type ProviderModel } from "../../lib/desktop";
 import { splitModelIds } from "../../../electron/provider-keys";
 import { ProviderImporter } from "./ProviderImporter";
@@ -90,6 +90,7 @@ const SHOW_CAP = 60;
  */
 export function ModelProviders() {
   const bridge = desktop();
+  const readGeneration = useRef(0);
   const [providers, setProviders] = useState<ProviderInfo[] | null>(null);
   const [reason, setReason] = useState<string | null>(null);
   const [state, setState] = useState<ReadState>("idle");
@@ -114,6 +115,7 @@ export function ModelProviders() {
   const [savingSelection, setSavingSelection] = useState<string | null>(null);
 
   const read = useCallback(async () => {
+    const generation = ++readGeneration.current;
     if (!bridge?.providers?.catalog) {
       // An older preload without the channel is a failed read, not an empty one.
       setState("failed");
@@ -124,6 +126,7 @@ export function ModelProviders() {
     setState("loading");
     try {
       const catalog = await bridge.providers.catalog();
+      if (generation !== readGeneration.current) return;
       setProviders(catalog.providers);
       setReason(catalog.reason);
       setState(catalog.providers.length > 0 ? "loaded" : "failed");
@@ -132,13 +135,25 @@ export function ModelProviders() {
       // fresh selection would show a choice the server does not have.
       setDraft({});
     } catch {
+      if (generation !== readGeneration.current) return;
       setProviders(null);
       setReason("The runtime could not be asked.");
       setState("failed");
     }
   }, [bridge]);
 
-  useEffect(() => { void read(); }, [read]);
+  useEffect(() => {
+    void read();
+    const offRuntime = bridge?.harness?.onStatus?.((status) => {
+      if (status.state === "ready") void read();
+    });
+    const offProfile = bridge?.config?.onChange?.(() => { void read(); });
+    return () => {
+      ++readGeneration.current;
+      offRuntime?.();
+      offProfile?.();
+    };
+  }, [bridge, read]);
   // The importer pushes to the runtime on its own; re-read so this list shows the result.
   useEffect(() => {
     const onSynced = () => { void read(); };

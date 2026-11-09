@@ -23,6 +23,8 @@ _STATUSES = frozenset({
     "awaiting_tools",
     "recovery_required",
     "ready_to_resume",
+    # The turn ended with TodoWrite items still open: the user decides what next.
+    "needs_input",
     "completed",
     "failed",
 })

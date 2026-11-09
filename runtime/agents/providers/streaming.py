@@ -156,13 +156,59 @@ class StreamedResponse:
 def stream_generate(url: str, payload: dict, *, connect_budget: float = 10.0,
                     first_budget: float = DEFAULT_FIRST_BUDGET,
                     idle_budget: float = DEFAULT_IDLE_BUDGET, session=None):
-    """POST to Ollama's /api/generate with streaming on, returning a StreamedResponse.
+    """Stream generation from Ollama or a routed provider into a StreamedResponse.
 
     Same request shape the callers already build, except `stream` is forced true and the
-    two budgets replace the single wall clock. Accumulates `response` and `thinking` per
-    chunk; the `done` chunk supplies `model` and the eval counters, which is what the
-    callers read back out of `.json()`.
+    two budgets replace the single wall clock. Ollama's response and thinking chunks are
+    accumulated as before; provider routes are normalized into the same response shape.
     """
+    from providers.coordination_client import route_from_url
+    route = route_from_url(url)
+    if route is not None:
+        provider_id, user_id, endpoint = route
+        if endpoint.rstrip("/") != "/api/generate":
+            return StreamedResponse(400, {}, "Unsupported provider streaming endpoint.")
+        if provider_id != "openrouter":
+            from providers.coordination_client import _unsupported
+            error = _unsupported(provider_id)
+            return StreamedResponse(400, {}, str(error))
+        from providers.openrouter_provider import OpenRouterProvider
+        body = dict(payload)
+        messages = []
+        if body.get("system"):
+            messages.append({"role": "system", "content": body["system"]})
+        messages.append({"role": "user", "content": str(body.get("prompt") or "")})
+        response_format = {"type": "json_object"} if body.get("format") == "json" else None
+        options = body.get("options") or {}
+        provider = OpenRouterProvider(user_id=user_id, model=str(body.get("model") or ""))
+
+        def openrouter_chunks():
+            for item in provider.stream_chat_completion(
+                messages,
+                max_tokens=int(options.get("num_predict") or 4096),
+                temperature=float(options.get("temperature", 0.2)),
+                response_format=response_format,
+                timeout=max(connect_budget, first_budget),
+            ):
+                if item.get("error"):
+                    raise RuntimeError(str(item["error"]))
+                if item.get("content"):
+                    yield {"response": item["content"]}
+            yield {"done": True, "model": provider.model}
+
+        try:
+            parts = []
+            for item in StreamWatchdog(
+                openrouter_chunks(), first_budget=first_budget, idle_budget=idle_budget,
+            ):
+                if item.get("response"):
+                    parts.append(str(item["response"]))
+            return StreamedResponse(200, {"response": "".join(parts), "model": provider.model})
+        except StreamStalled as stall:
+            return StreamedResponse(504, {}, f"OpenRouter stream silent — read timeout: {stall}")
+        except Exception as exc:
+            return StreamedResponse(502, {}, f"OpenRouter coordinator request failed: {exc}")
+
     import requests
 
     body = dict(payload)

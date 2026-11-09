@@ -180,9 +180,11 @@ export class HarnessSupervisor {
     return promise;
   }
 
-  async stop(): Promise<void> {
+  /** `reason` is written to the harness log, so every stop can be explained afterwards. */
+  async stop(reason = "requested by the app"): Promise<void> {
     this.stopRequested = true;
     if (this.state === "stopped") return;
+    this.note(`stopping the runtime: ${reason}`);
     this.set("stopping");
     this.stopWaiters.splice(0).forEach((wake) => wake());           // cut short a restart delay
     await this.terminateChild();
@@ -211,6 +213,7 @@ export class HarnessSupervisor {
       this.restarts += 1;
       this.set("restarting");
       const wait = this.cfg.backoffMs[Math.min(attempt, this.cfg.backoffMs.length - 1)];
+      this.note(`the runtime exited on its own after ${Math.round(outcome.ranMs / 1000)} s (${outcome.reason}); restarting in ${Math.round(wait / 1000)} s`);
       attempt = outcome.ranMs >= this.cfg.stableAfterMs ? 0 : attempt + 1;
       await Promise.race([this.deps.sleep(wait), new Promise<void>((wake) => this.stopWaiters.push(wake))]);
     }
@@ -328,6 +331,15 @@ export class HarnessSupervisor {
   private lastLines(): string {
     const lines = this.tail.slice(-6).join(" | ");
     return lines ? `Last output: ${lines}` : "It printed nothing.";
+  }
+
+  /** A supervisor line in the harness log, timestamped like the runtime's own lines. */
+  private note(text: string): void {
+    // Local time, like the runtime's own lines, so the two read as one timeline.
+    const d = new Date(this.deps.now());
+    const p2 = (n: number, w = 2) => String(n).padStart(w, "0");
+    const stamp = `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${p2(d.getHours())}:${p2(d.getMinutes())}:${p2(d.getSeconds())},${p2(d.getMilliseconds(), 3)}`;
+    this.log(`${stamp} HarnessSupervisor - INFO - ${text}\n`);
   }
 
   private log(text: string): void {

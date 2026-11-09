@@ -5,12 +5,12 @@ import os
 import re as _re
 
 import requests
-from ollama import Client
 
 from config import COORDINATOR_MODEL, get_ollama_options
 from logger_setup import setup_logger
 from utils.gpu_queue import call_with_model_fallback, get_swarm_worker_host, select_available_model
 from providers.streaming import stream_generate
+from providers.coordination_client import coordinator_chat_client
 from coordination.pioneers import PERSPECTIVE_TAXONOMY
 from coordination.plan_rules import enforce_scope_contract
 
@@ -275,10 +275,9 @@ def _decompose_task_perspectives(user_input: str, history_context: str = "",
     """
     _model = model_name or COORDINATOR_MODEL
     _host = host_url.rstrip("/") if host_url else get_swarm_worker_host(_model)
-    # Pass timeout to the Client constructor — the ollama Python client does not
-    # accept timeout as a keyword argument on individual chat/generate calls.
-    # 120s gives large models (gemma4:31b, qwen3.6:27b) enough time for a cold VRAM load.
-    client = Client(host=_host, timeout=120)
+    # The provider-aware client keeps the existing Ollama timeout and stream
+    # behavior while routing API-backed role models through their own adapter.
+    client = coordinator_chat_client(_model, _host, timeout=120)
 
     schema = {
         "type": "object",

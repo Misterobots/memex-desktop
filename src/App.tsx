@@ -11,10 +11,9 @@ import { fetchRemoteSessions } from "./lib/conv-sync";
 import { recoverTerminalRuns } from "./lib/run-recovery";
 
 export default function App() {
-  const {
-    setConnections,
-    setCommandPalette, commandPaletteOpen,
-  } = useStore();
+  const setConnections = useStore((s) => s.setConnections);
+  const setCommandPalette = useStore((s) => s.setCommandPalette);
+  const commandPaletteOpen = useStore((s) => s.commandPaletteOpen);
   const [wizardDone, setWizardDone] = useState<boolean | null>(null); // null = loading
   const [runtimeReady, setRuntimeReady] = useState(false);
 
@@ -29,17 +28,22 @@ export default function App() {
     // Setup is a hard gate: don't restore sessions, initialize runtime URLs,
     // or mount the working app until this installation is configured.
     if (wizardDone !== true) return;
-    // Load active profile URLs before any requests fire, then resume sessions
-    // from the backend (cross-device / fresh-install continuity).
+    // Load active profile URLs before any requests fire, then unblock UI
+    // immediately while remote sessions and terminal run recovery finish in background.
     initRuntimeUrls().then(async () => {
+      setRuntimeReady(true);
       if (!isDesktop()) return;
-      const remote = await fetchRemoteSessions();
-      if (remote.length) useStore.getState().mergeRemoteSessions(remote);
+      try {
+        const remote = await fetchRemoteSessions();
+        if (remote.length) useStore.getState().mergeRemoteSessions(remote);
+      } catch {}
       const bridge = desktop();
       if (bridge?.runs) {
-        const runs = await bridge.runs.getRecent(1000);
-        const sessions = await recoverTerminalRuns(useStore.getState().sessions, runs, (id) => bridge.runs.getEvents(id));
-        useStore.setState({ sessions });
+        try {
+          const runs = await bridge.runs.getRecent(150);
+          const sessions = await recoverTerminalRuns(useStore.getState().sessions, runs, (id) => bridge.runs.getEvents(id));
+          useStore.setState({ sessions });
+        } catch {}
       }
     }).catch(() => {}).finally(() => setRuntimeReady(true));
 
@@ -126,7 +130,7 @@ export default function App() {
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [commandPaletteOpen]);
+  }, [commandPaletteOpen, setCommandPalette]);
 
   const handleWizardComplete = () => {
     desktop()?.config.setWizardDone();

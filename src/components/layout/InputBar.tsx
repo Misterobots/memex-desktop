@@ -10,12 +10,16 @@ import {
 import { pushSession } from "../../lib/conv-sync";
 import { extractConversationMemory } from "../../lib/memex-client";
 import { collectiveDebateContinuation, debateFocusFromPrompt } from "../../lib/collective-continuation";
-import { codeContinuationContext, isCodeContinuationPrompt } from "../../lib/code-continuation";
+import { buildCodeTurnHistory } from "../../lib/code-continuation";
+import { apiFetch } from "../../lib/api-fetch";
+import { getAgentRuntime } from "../../lib/runtime-urls";
 import { listTasksDetailed } from "../../lib/tasks-api";
 import { MODE_FLAGS, MODE_LABELS, type AppTab, type ExperienceId, type MemexMode, type ChatMessage, type MessageEvent } from "../../types/memex";
 import { ModelPickerPopover } from "./ModelPickerPopover";
 import { ContextMeter } from "./ContextMeter";
 import { RunControls } from "../chat/VerbosityControl";
+import { useDismiss } from "../../lib/use-dismiss";
+import { loadMidRunAction, saveMidRunAction, sendSteer, type MidRunAction } from "../../lib/dev-steer-api";
 
 /** General conversation intentionally excludes production-only Gauntlet work. */
 export const CHAT_MODES: MemexMode[] = ["chat", "swarm", "research", "design", "think", "plan"];
@@ -246,6 +250,8 @@ interface InputBarProps {
 
 export function InputBar({ extraFlags = {}, lockMode, lockModeLabel, placeholder, experience = "chat", workspaceKey, disabledReason, prefillText, modeOptions, defaultMode }: InputBarProps) {
   const [text, setText] = useState("");
+  const [historyIndex, setHistoryIndex] = useState(-1);
+  const draftBeforeHistoryRef = useRef("");
   const [coordinatorResume, setCoordinatorResume] = useState<{ sessionId: string; coordination_id: string; replay_worker_ids: string[] } | null>(null);
   const [modeOpen, setModeOpen] = useState(false);
   const [modeNotice, setModeNotice] = useState("");
@@ -259,16 +265,52 @@ export function InputBar({ extraFlags = {}, lockMode, lockModeLabel, placeholder
   const plusMenuRef = useRef<HTMLDivElement>(null);
   const {
     mode: globalMode, setMode, createSession, featureFlags,
-    addMessage, appendEvent, updateMessageContent, updateMessageRunId, setMessageUsage,
+    addMessage, appendEvent, applyStreamBatch, updateMessageRunId, setMessageUsage,
     setStreaming, streamingSessions, stopStreams, activeSession, selectedModel, workspaceRunPreferences, cwd
   } = useStore();
 
   const availableModes = (modeOptions ?? CHAT_MODES).filter((m) => !(m === "research" && featureFlags?.research === false));
   const mode = lockMode ?? (availableModes.includes(globalMode) ? globalMode : (defaultMode ?? availableModes[0]));
   const currentSession = activeSession(experience, workspaceKey);
+  const [visionAssistant, setVisionAssistant] = useState(() => {
+    try { return localStorage.getItem("memex.visionAssistant") ?? ""; } catch { return ""; }
+  });
+  const [visionRoute, setVisionRoute] = useState<{ mode: string; detail: string } | null>(null);
+  const hasImages = attachments.some((item) => item.mimeType.startsWith("image/"));
+  useEffect(() => {
+    setVisionRoute(null);
+    if (!hasImages) return;
+    const controller = new AbortController();
+    const query = new URLSearchParams({ model: selectedModel, ...(visionAssistant.trim() ? { assistant: visionAssistant.trim() } : {}) });
+    void apiFetch(`${getAgentRuntime()}/api/v1/vision/route?${query}`, { signal: controller.signal })
+      .then(async (response) => {
+        if (!response.ok) throw new Error("Vision route unavailable");
+        const route = await response.json();
+        if (!controller.signal.aborted) setVisionRoute(route);
+      }).catch(() => {
+        if (!controller.signal.aborted) setVisionRoute({ mode: "unavailable", detail: "Could not verify image support. Check the runtime connection or select another model." });
+      });
+    return () => controller.abort();
+  }, [hasImages, selectedModel, visionAssistant]);
   const currentSessionId = currentSession?.id;
   const streaming = currentSessionId ? !!streamingSessions[currentSessionId] : false;
   const stopStream = currentSessionId ? stopStreams[currentSessionId] : undefined;
+  // Mid-run messages: only the Code agent can take steering; everything else interrupts.
+  const canSteer = !!extraFlags.dev_mode;
+  const [midRunAction, setMidRunAction] = useState<MidRunAction>(loadMidRunAction);
+  const [midRunMenu, setMidRunMenu] = useState(false);
+  const midRunRef = useRef<HTMLDivElement>(null);
+  useDismiss(midRunMenu, useCallback(() => setMidRunMenu(false), []), midRunRef);
+  const [steerNotice, setSteerNotice] = useState("");
+  const resubmitAfterStop = useRef(false);
+  const effectiveMidRun: MidRunAction = canSteer ? midRunAction : "interrupt";
+  const submitRef = useRef<() => void>(() => {});
+  useEffect(() => {
+    if (!streaming && resubmitAfterStop.current) {
+      resubmitAfterStop.current = false;
+      submitRef.current();
+    }
+  }, [streaming]);
   const runPreferences = workspaceRunPreferences[sessionScopeKey(experience, workspaceKey)] ?? defaultRunPreferences;
   const draftKey = `${sessionScopeKey(experience, workspaceKey)}:${currentSessionId ?? "new"}`;
   const gauntletDraftKey = `${draftKey}:gauntlet-bar`;
@@ -276,6 +318,10 @@ export function InputBar({ extraFlags = {}, lockMode, lockModeLabel, placeholder
   const gauntletDraftKeyRef = useRef("");
   const skipDraftPersistRef = useRef(true);
   const skipGauntletDraftPersistRef = useRef(true);
+  useEffect(() => {
+    setHistoryIndex(-1);
+    draftBeforeHistoryRef.current = "";
+  }, [currentSessionId]);
 
   // Drafts follow the active task rather than the mounted composer. This keeps
   // a partially written request intact when the user opens the editor, tasks,
@@ -361,8 +407,10 @@ export function InputBar({ extraFlags = {}, lockMode, lockModeLabel, placeholder
     const handler = (e: MouseEvent) => {
       if (!modeRef.current?.contains(e.target as Node)) setModeOpen(false);
     };
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setModeOpen(false); };
     document.addEventListener("mousedown", handler);
-    return () => document.removeEventListener("mousedown", handler);
+    document.addEventListener("keydown", onKey);
+    return () => { document.removeEventListener("mousedown", handler); document.removeEventListener("keydown", onKey); };
   }, [modeOpen]);
 
   useEffect(() => {
@@ -370,8 +418,10 @@ export function InputBar({ extraFlags = {}, lockMode, lockModeLabel, placeholder
     const handler = (e: MouseEvent) => {
       if (!plusMenuRef.current?.contains(e.target as Node)) setPlusMenuOpen(false);
     };
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setPlusMenuOpen(false); };
     document.addEventListener("mousedown", handler);
-    return () => document.removeEventListener("mousedown", handler);
+    document.addEventListener("keydown", onKey);
+    return () => { document.removeEventListener("mousedown", handler); document.removeEventListener("keydown", onKey); };
   }, [plusMenuOpen]);
 
   const addTextAttachments = useCallback(async (paths: string[]) => {
@@ -498,6 +548,10 @@ export function InputBar({ extraFlags = {}, lockMode, lockModeLabel, placeholder
   }, [addTextAttachments]);
 
   const submit = useCallback(async () => {
+    if (hasImages && (!visionRoute || visionRoute.mode === "unavailable")) {
+      setAttachmentNotice(visionRoute?.detail ?? "Checking the supported image path. Your draft and attachments are retained.");
+      return;
+    }
     const content = text.trim();
     if (!content || streaming || disabledReason) return;
     const recoveryRequested = coordinatorResume?.sessionId === activeSession(experience, workspaceKey)?.id && content === `Resume interrupted coordination ${coordinatorResume?.coordination_id}` ? coordinatorResume : undefined;
@@ -529,6 +583,8 @@ export function InputBar({ extraFlags = {}, lockMode, lockModeLabel, placeholder
     useStore.getState().clearWorkspaceDraft(draftKey);
     useStore.getState().clearWorkspaceDraft(gauntletDraftKey);
     setText("");
+    setHistoryIndex(-1);
+    draftBeforeHistoryRef.current = "";
     setCoordinatorResume(null);
     setAttachments([]);
     setAttachmentNotice("");
@@ -546,7 +602,8 @@ export function InputBar({ extraFlags = {}, lockMode, lockModeLabel, placeholder
       id: assistantId, role: "assistant", content: "",
       events: [], timestamp: Date.now(), mode,
     } as ChatMessage);
-    const activityLabel = experience === "code" ? "Starting Code agent…"
+    const isFollowup = (session?.messages ?? []).length > 0;
+    const activityLabel = experience === "code" ? (isFollowup ? "Resuming Code agent…" : "Starting Code agent…")
       : experience === "sites" ? "Request sent — preparing the site workspace…"
       : experience === "product_design" ? "Request sent — preparing the design workspace…"
       : experience === "research" ? "Request sent — preparing research…"
@@ -561,15 +618,44 @@ export function InputBar({ extraFlags = {}, lockMode, lockModeLabel, placeholder
     syncSession();
 
     const previousMessages = session?.messages ?? [];
-    const history = previousMessages.map((m) => ({ role: m.role, content: m.content }));
-    if (experience === "code" && mode === "code" && isCodeContinuationPrompt(content)) {
-      const lastWorked = [...previousMessages].reverse().find((message) => message.role === "assistant" && message.events?.length);
-      const recovered = lastWorked ? codeContinuationContext(lastWorked.events ?? []) : "";
-      if (recovered) history.push({ role: "assistant", content: recovered });
-    }
-    history.push({ role: "user", content });
+    const history: Array<{ role: string; content: string }> = experience === "code" && mode === "code"
+      ? buildCodeTurnHistory(previousMessages, content)
+      : [...previousMessages.map((m) => ({ role: m.role, content: m.content })), { role: "user", content }];
+
 
     let accumulated = "";
+    let needsTurnBreak = false;
+    // SSE often yields many tiny token/activity deltas. Applying each delta to
+    // Zustand re-copies the session/message arrays and serializes persisted
+    // history on every token. Keep the wire stream lossless, but publish one
+    // coherent snapshot at most every 50 ms.
+    let pendingStreamEvents: MessageEvent[] = [];
+    let streamFlushTimer: ReturnType<typeof setTimeout> | undefined;
+    let contentDirty = false;
+    let lastStreamSyncAt = Date.now();
+    const flushStreamUpdates = (syncNow = false) => {
+      if (streamFlushTimer !== undefined) clearTimeout(streamFlushTimer);
+      streamFlushTimer = undefined;
+      if (pendingStreamEvents.length || contentDirty) {
+        const eventsBatch = pendingStreamEvents;
+        const contentSnap = contentDirty ? accumulated : undefined;
+        pendingStreamEvents = [];
+        contentDirty = false;
+        applyStreamBatch(sessionId, assistantId, eventsBatch, contentSnap);
+      }
+      const now = Date.now();
+      if (syncNow || now - lastStreamSyncAt >= 5000) {
+        lastStreamSyncAt = now;
+        syncSession();
+      }
+    };
+    const queueStreamEvent = (event: MessageEvent, contentChanged = false) => {
+      pendingStreamEvents.push(event);
+      contentDirty ||= contentChanged;
+      if (streamFlushTimer === undefined) {
+        streamFlushTimer = setTimeout(() => flushStreamUpdates(false), 75);
+      }
+    };
     // Create the durable contract before streaming. The hosted runtime gets a
     // copy, but resuming is always based on this desktop-owned record.
     let handoffId: string | undefined;
@@ -613,8 +699,12 @@ export function InputBar({ extraFlags = {}, lockMode, lockModeLabel, placeholder
       });
       syncSession();
     }
-    const [roleModels, roleRoutes] = await Promise.all([runRoleModels(), runRoleRoutes()]);
-    const stop = streamChat({
+    // Ordinary Code uses the composer model across coordinator and workers.
+    // Saved multi-role assignments belong to explicitly selected orchestration modes.
+    const [roleModels, roleRoutes] = mode === "code"
+      ? [{}, {}]
+      : await Promise.all([runRoleModels(), runRoleRoutes()]);
+    const stopStream = streamChat({
       messages: history,
       mode,
       model: selectedModel,
@@ -641,6 +731,7 @@ export function InputBar({ extraFlags = {}, lockMode, lockModeLabel, placeholder
       collectiveDebate: collectiveDebate ?? undefined,
       coordinatorResume: recoveryRequested ?? undefined,
       attachments: outgoingAttachments,
+      visionAssistant: visionAssistant.trim() || undefined,
       modeFlags: { ...MODE_FLAGS[mode], ...extraFlags, ...(runPreferences.reasoningEffort === "high" ? { ultrathink_mode: true } : {}) },
       sessionId,
       workspaceKey,
@@ -658,14 +749,22 @@ export function InputBar({ extraFlags = {}, lockMode, lockModeLabel, placeholder
         syncSession();
       },
       onEvent: (event) => {
-        appendEvent(sessionId, assistantId, { ...event, receivedAt: Date.now() } as MessageEvent);
-        if (event.type === "message" || event.type === "response") {
-          accumulated += event.content;
-          updateMessageContent(sessionId, assistantId, accumulated);
+        let contentChanged = false;
+        if (event.type === "tool_call_start" || event.type === "tool_call_result") {
+          needsTurnBreak = true;
         }
-        syncSession();
+        if (event.type === "message" || event.type === "response") {
+          if (needsTurnBreak && accumulated && !accumulated.endsWith("\n\n")) {
+            accumulated += accumulated.endsWith("\n") ? "\n" : "\n\n";
+          }
+          needsTurnBreak = false;
+          accumulated += event.content;
+          contentChanged = true;
+        }
+        queueStreamEvent({ ...event, receivedAt: Date.now() } as MessageEvent, contentChanged);
       },
       onDone: () => {
+        flushStreamUpdates(true);
         appendEvent(sessionId, assistantId, { type: "status", content: "Response stream ended.", receivedAt: Date.now(), data: { type: "stream_complete" } });
         setStreaming(sessionId, false);
         // Code runs through DevHarness, which deliberately bypasses the
@@ -704,6 +803,7 @@ export function InputBar({ extraFlags = {}, lockMode, lockModeLabel, placeholder
         syncSession();
       },
       onError: (err) => {
+        flushStreamUpdates(true);
         appendEvent(sessionId, assistantId, { type: "log", content: `Error: ${err.message}` });
         setStreaming(sessionId, false);
         if (handoffId && bridge?.gauntlet) {
@@ -714,8 +814,13 @@ export function InputBar({ extraFlags = {}, lockMode, lockModeLabel, placeholder
         syncSession();
       },
     });
+    const stop = () => {
+      flushStreamUpdates();
+      stopStream();
+    };
     setStreaming(sessionId, true, stop);
-  }, [coordinatorResume, text, streaming, disabledReason, mode, experience, workspaceKey, extraFlags, runPreferences, gauntletBar, attachments, draftKey, gauntletDraftKey]);
+  }, [coordinatorResume, text, streaming, disabledReason, mode, experience, workspaceKey, extraFlags, runPreferences, gauntletBar, attachments, draftKey, gauntletDraftKey, hasImages, visionRoute, visionAssistant]);
+  submitRef.current = submit;
 
   const [slashIndex, setSlashIndex] = useState(0);
   const [slashDismissed, setSlashDismissed] = useState(false);
@@ -733,6 +838,8 @@ export function InputBar({ extraFlags = {}, lockMode, lockModeLabel, placeholder
   const selectSlashCommand = useCallback((cmd: SlashCommand) => {
     if (cmd.navigateTo) {
       setText("");
+    setHistoryIndex(-1);
+    draftBeforeHistoryRef.current = "";
       setSlashDismissed(true);
       useStore.getState().setActiveTab(cmd.navigateTo);
       return;
@@ -753,7 +860,7 @@ export function InputBar({ extraFlags = {}, lockMode, lockModeLabel, placeholder
     textareaRef.current?.focus();
   }, [availableModes, lockMode, mode, setMode]);
 
-  const handleKeyDown = (e: React.KeyboardEvent) => {
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (isSlash && slashMatches.length > 0) {
       if (e.key === "ArrowDown") {
         e.preventDefault();
@@ -777,22 +884,106 @@ export function InputBar({ extraFlags = {}, lockMode, lockModeLabel, placeholder
       }
     }
 
+    if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+      const textarea = textareaRef.current;
+      const userMessages = (currentSession?.messages ?? [])
+        .filter((m) => m.role === "user" && m.content?.trim())
+        .map((m) => m.content);
+
+      if (e.key === "ArrowUp") {
+        const isAtStart = textarea ? (textarea.selectionStart === 0 && textarea.selectionEnd === 0) : !text;
+        const canRecall = historyIndex !== -1 || isAtStart;
+        if (canRecall && userMessages.length > 0) {
+          e.preventDefault();
+          if (historyIndex === -1) {
+            draftBeforeHistoryRef.current = text;
+            const newIdx = userMessages.length - 1;
+            setHistoryIndex(newIdx);
+            setText(userMessages[newIdx]);
+          } else if (historyIndex > 0) {
+            const newIdx = historyIndex - 1;
+            setHistoryIndex(newIdx);
+            setText(userMessages[newIdx]);
+          }
+          setTimeout(() => {
+            if (textareaRef.current) {
+              const len = textareaRef.current.value.length;
+              textareaRef.current.setSelectionRange(len, len);
+            }
+          }, 0);
+          return;
+        }
+      } else if (e.key === "ArrowDown") {
+        if (historyIndex !== -1) {
+          e.preventDefault();
+          if (historyIndex < userMessages.length - 1) {
+            const newIdx = historyIndex + 1;
+            setHistoryIndex(newIdx);
+            setText(userMessages[newIdx]);
+          } else {
+            setHistoryIndex(-1);
+            setText(draftBeforeHistoryRef.current);
+          }
+          setTimeout(() => {
+            if (textareaRef.current) {
+              const len = textareaRef.current.value.length;
+              textareaRef.current.setSelectionRange(len, len);
+            }
+          }, 0);
+          return;
+        }
+      }
+    }
+
     // Enter sends; Shift+Enter inserts a newline. Skip while an IME composition
     // is active so Enter can confirm candidates instead of sending.
     if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault();
-      submit();
+      if (streaming) void sendMidRun();
+      else submit();
     }
     if (e.key === "Escape" && streaming && stopStream) {
-      stopStream();
-      if (currentSessionId) {
-        const message = useStore.getState().activeSession(experience, workspaceKey)?.messages.at(-1);
-        if (message) appendEvent(currentSessionId, message.id, { type: "status", content: "Stopped by you.", data: { type: "cancelled" } });
-        setStreaming(currentSessionId, false);
-        syncSessionById(currentSessionId);
-      }
+      stopRun();
     }
   };
+
+  function stopRun(note = "Stopped by you.") {
+    stopStream?.();
+    if (currentSessionId) {
+      const message = useStore.getState().activeSession(experience, workspaceKey)?.messages.at(-1);
+      if (message) appendEvent(currentSessionId, message.id, { type: "status", content: note, data: { type: "cancelled" } });
+      setStreaming(currentSessionId, false);
+      syncSessionById(currentSessionId);
+    }
+  }
+
+  async function sendMidRun(action: MidRunAction = effectiveMidRun) {
+    const content = text.trim();
+    if (!content || !currentSessionId) return;
+    if (action === "steer" && canSteer) {
+      const accepted = await sendSteer(currentSessionId, content);
+      if (accepted) {
+        const message = useStore.getState().activeSession(experience, workspaceKey)?.messages.at(-1);
+        if (message) appendEvent(currentSessionId, message.id, { type: "status", content: `You steered: ${content}`, data: { type: "steer_sent" } });
+        setText("");
+    setHistoryIndex(-1);
+    draftBeforeHistoryRef.current = "";
+        setSteerNotice("");
+        return;
+      }
+      setSteerNotice("The run couldn't take steering right now, so your message is still here. Send it when the run finishes, or interrupt.");
+      return;
+    }
+    // Interrupt: stop the run, then send this as the next message once streaming clears.
+    resubmitAfterStop.current = true;
+    stopRun("Interrupted by you.");
+  }
+
+  function chooseMidRun(action: MidRunAction) {
+    setMidRunAction(action);
+    saveMidRunAction(action);
+    setMidRunMenu(false);
+  }
 
   return (
     <div className="memex-composer px-6 pb-5 pt-2 flex-shrink-0">
@@ -865,6 +1056,15 @@ export function InputBar({ extraFlags = {}, lockMode, lockModeLabel, placeholder
             </div>
           )}
           {attachmentNotice && <p role="status" className="mb-2 px-2 text-xs text-muted">{attachmentNotice}</p>}
+          {hasImages && <div className="mb-2 space-y-1 px-2 text-xs text-muted">
+            <p role="status">{visionRoute?.detail ?? "Checking image support…"}</p>
+            <label className="flex items-center gap-2">Local vision assistant
+              <input aria-label="Local vision assistant" className="min-w-0 flex-1 rounded border border-border bg-surface px-2 py-1" placeholder="Automatic installed model" value={visionAssistant} onChange={(event) => {
+                setVisionAssistant(event.target.value);
+                try { localStorage.setItem("memex.visionAssistant", event.target.value); } catch { /* Preference only. */ }
+              }} />
+            </label>
+          </div>}
           <div className="flex items-start gap-2">
             <div className="relative" ref={plusMenuRef}>
               <button 
@@ -895,14 +1095,15 @@ export function InputBar({ extraFlags = {}, lockMode, lockModeLabel, placeholder
               disabled={!!disabledReason}
               onChange={(e) => {
                 setText(e.target.value);
+                setHistoryIndex(-1);
                 if (!e.target.value.startsWith("/")) {
                   setSlashDismissed(false);
                 }
               }}
               onKeyDown={handleKeyDown}
-              placeholder={disabledReason ?? placeholder ?? (streaming ? "Streaming… (Esc to stop)" : "Message Memex…")}
+              placeholder={disabledReason ?? (streaming ? (effectiveMidRun === "steer" ? "Steer the run… (Enter to steer, Esc to stop)" : "Type to interrupt… (Enter to interrupt, Esc to stop)") : placeholder ?? "Message Memex…")}
               rows={1}
-              className="flex-1 min-w-0 bg-transparent px-1 text-text text-[15px] resize-none focus:outline-none placeholder-faint min-h-[24px] leading-relaxed"
+              className="memex-conversation-text flex-1 min-w-0 bg-transparent px-1 text-text resize-none focus:outline-none placeholder-faint min-h-[1.714rem] leading-relaxed"
             />
           </div>
           <div className="flex items-center justify-between mt-1.5">
@@ -959,16 +1160,50 @@ export function InputBar({ extraFlags = {}, lockMode, lockModeLabel, placeholder
               <ContextMeter />
             </div>
 
+            <div className="flex items-center gap-1.5">
+            {streaming && (
+              <div ref={midRunRef} className="relative flex items-center">
+                <button
+                  onClick={() => void sendMidRun()}
+                  disabled={!text.trim()}
+                  className="h-8 pl-3 pr-2 rounded-l-lg text-xs font-medium bg-accent text-canvas hover:bg-accentdim disabled:bg-surface2 disabled:text-faint disabled:cursor-not-allowed"
+                  title={effectiveMidRun === "steer" ? "Send to the running agent without stopping it" : "Stop the run and send this instead"}
+                >
+                  {effectiveMidRun === "steer" ? "Steer" : "Interrupt"}
+                </button>
+                <button
+                  onClick={() => setMidRunMenu((o) => !o)}
+                  className="h-8 px-1.5 rounded-r-lg border-l border-canvas/30 bg-accent text-canvas hover:bg-accentdim"
+                  title="Choose steer or interrupt"
+                  aria-label="Choose steer or interrupt"
+                >
+                  <svg width="9" height="9" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M2 3.5l3 3 3-3" /></svg>
+                </button>
+                {midRunMenu && (
+                  <div className="absolute bottom-full mb-2 right-0 w-64 bg-canvas border border-border/60 rounded-xl shadow-2xl z-50 overflow-hidden py-1">
+                    {([
+                      ["steer", "Steer", "Send to the agent while it keeps working. It reads your message after its current step."],
+                      ["interrupt", "Interrupt", "Stop the run and send your message as a new turn."],
+                    ] as const).map(([value, label, desc]) => {
+                      const unavailable = value === "steer" && !canSteer;
+                      return (
+                        <button
+                          key={value}
+                          disabled={unavailable}
+                          onClick={() => chooseMidRun(value)}
+                          className={`w-full text-left px-3 py-1.5 text-xs transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${effectiveMidRun === value ? "bg-accent/10 text-text" : "text-text/80 hover:bg-surface2/60"}`}
+                        >
+                          <span className="block font-medium">{label}{effectiveMidRun === value ? " (default)" : ""}</span>
+                          <span className="block text-[10px] text-muted leading-snug">{unavailable ? "Only Code can take steering; other modes interrupt." : desc}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
             <button
-              onClick={streaming ? () => {
-                stopStream?.();
-                if (currentSessionId) {
-                  const message = useStore.getState().activeSession(experience, workspaceKey)?.messages.at(-1);
-                  if (message) appendEvent(currentSessionId, message.id, { type: "status", content: "Stopped by you.", data: { type: "cancelled" } });
-                  setStreaming(currentSessionId, false);
-                  syncSessionById(currentSessionId);
-                }
-              } : submit}
+              onClick={streaming ? () => stopRun() : submit}
               disabled={!streaming && (!text.trim() || !!disabledReason)}
               className={`flex items-center justify-center w-8 h-8 rounded-lg transition-colors ${
                 streaming
@@ -985,7 +1220,9 @@ export function InputBar({ extraFlags = {}, lockMode, lockModeLabel, placeholder
                 </svg>
               )}
             </button>
+            </div>
           </div>
+          {steerNotice && <p className="mt-1 text-[11px] text-muted">{steerNotice}</p>}
         </div>
       </div>
     </div>

@@ -46,7 +46,37 @@ export interface UserProject {
 }
 
 export function UnifiedSidebar() {
-  const { sidebarOpen, codeEnabled: codeOn, featureFlags, shellMode, studioKind: studioKindId, setStudioKind, setShellMode, cwd, setCwd, activeTab, setActiveTab, createSession, sessions, activeSession, setActiveSession, deleteSession } = useStore();
+  const sidebarOpen = useStore((s) => s.sidebarOpen);
+  const codeOn = useStore((s) => s.codeEnabled);
+  const featureFlags = useStore((s) => s.featureFlags);
+  const shellMode = useStore((s) => s.shellMode);
+  const studioKindId = useStore((s) => s.studioKind);
+  const setStudioKind = useStore((s) => s.setStudioKind);
+  const setShellMode = useStore((s) => s.setShellMode);
+  const cwd = useStore((s) => s.cwd);
+  const setCwd = useStore((s) => s.setCwd);
+  const activeTab = useStore((s) => s.activeTab);
+  const setActiveTab = useStore((s) => s.setActiveTab);
+  const createSession = useStore((s) => s.createSession);
+  const activeSession = useStore((s) => s.activeSession);
+  const setActiveSession = useStore((s) => s.setActiveSession);
+  const deleteSession = useStore((s) => s.deleteSession);
+  const sessionMeta = useStore(
+    (s) => s.sessions.map((sess) => ({
+      id: sess.id,
+      title: sess.title,
+      pinned: sess.pinned,
+      experience: sess.experience,
+      workspaceKey: sess.workspaceKey,
+    })),
+    (a, b) => a.length === b.length && a.every((item, idx) =>
+      item.id === b[idx].id &&
+      item.title === b[idx].title &&
+      item.pinned === b[idx].pinned &&
+      item.experience === b[idx].experience &&
+      item.workspaceKey === b[idx].workspaceKey
+    )
+  );
   // Recents is how a user gets back to a conversation, so it starts open and
   // remembers the choice instead of hiding history behind a footer toggle.
   const [recentsOpen, setRecentsOpen] = useState(() => {
@@ -79,6 +109,21 @@ export function UnifiedSidebar() {
   const [expandedProjects, setExpandedProjects] = useState<Set<string>>(new Set());
   const [projectMenuOpen, setProjectMenuOpen] = useState<string | null>(null);
   const [sessionMenuOpen, setSessionMenuOpen] = useState<string | null>(null);
+  // The "…" menus close on a click anywhere else or Escape, not only on their own button.
+  useEffect(() => {
+    if (!projectMenuOpen && !sessionMenuOpen) return;
+    const close = () => { setProjectMenuOpen(null); setSessionMenuOpen(null); };
+    const onPointer = (event: PointerEvent) => {
+      if (!(event.target as Element | null)?.closest?.("[data-sidebar-menu]")) close();
+    };
+    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") close(); };
+    document.addEventListener("pointerdown", onPointer, true);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("pointerdown", onPointer, true);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [projectMenuOpen, sessionMenuOpen]);
   const [createProjectOpen, setCreateProjectOpen] = useState(false);
 
   const [projects, setProjects] = useState<UserProject[]>(() => {
@@ -213,11 +258,11 @@ export function UnifiedSidebar() {
   // Studio keeps its own threads and library beside the work, so the sidebar does not repeat them.
   const onStudio = (activeTab as AppTab) === "studio";
   const inCode = codeEnabled && (isCodeTab(activeTab) || (shellMode === "code" && (activeTab === "studio" || activeTab === "goals" || activeTab === "schedules")));
-  const pinnedSessions = sessions.filter(s => s.pinned && (s.experience === "code") === inCode);
+  const pinnedSessions = sessionMeta.filter(s => s.pinned && (s.experience === "code") === inCode);
   const navItems = WORKSPACE_NAV.filter((item) => item.modes.includes(inCode ? "code" : "chat") && tabAllowed({ codeEnabled: codeOn, featureFlags }, item.tab));
   // Run a navigation, then get out of the way when the sidebar is an overlay.
   const go = (fn: () => void) => () => { fn(); if (narrow) setOverlayOpen(false); };
-  const openSession = (s: (typeof sessions)[number]) => {
+  const openSession = (s: (typeof sessionMeta)[number]) => {
     setCwd(s.experience === "code" ? (s.workspaceKey ?? null) : null);
     setActiveSession(s.id);
     const kind = studioKindForExperience(s.experience);
@@ -331,7 +376,7 @@ export function UnifiedSidebar() {
           ) : (
             visibleProjects.map(p => {
               const isSelected = cwd === p.path;
-              const projectSessions = sessions.filter(s => sessionMatches(s, "code", p.path) && !s.pinned);
+              const projectSessions = sessionMeta.filter(s => sessionMatches(s as any, "code", p.path) && !s.pinned);
               const isExpanded = expandedProjects.has(p.path);
               
               return (
@@ -370,7 +415,7 @@ export function UnifiedSidebar() {
                           <path d="M8 3v10M3 8h10"/>
                         </svg>
                       </button>
-                      <div className="relative">
+                      <div className="relative" data-sidebar-menu>
                         <button
                           className="p-1 text-faint hover:text-text hover:bg-surface3 rounded-md transition-colors"
                           onClick={(e) => {
@@ -474,7 +519,7 @@ export function UnifiedSidebar() {
                           >
                             {s.title}
                           </button>
-                          <div className={`absolute right-1 items-center gap-0.5 bg-surface2 px-1 rounded-md shadow-sm group-hover:flex focus-within:flex ${sessionMenuOpen === s.id ? "flex" : "hidden"}`}>
+                          <div data-sidebar-menu className={`absolute right-1 items-center gap-0.5 bg-surface2 px-1 rounded-md shadow-sm group-hover:flex focus-within:flex ${sessionMenuOpen === s.id ? "flex" : "hidden"}`}>
                             <div className="relative">
                               <button
                                 className="p-1 text-faint hover:text-text rounded-sm"

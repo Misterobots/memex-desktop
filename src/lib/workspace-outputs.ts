@@ -1,5 +1,6 @@
 import type { MessageEvent } from "../types/memex";
 import { getAgentRuntime } from "./runtime-urls";
+import { isDuplicateSpawn, isNarration, isPipelineStep, isPlan } from "./chat-narrative";
 
 export interface WorkspaceOutput {
   name: string;
@@ -249,6 +250,9 @@ export function isActivityEvent(event: MessageEvent, detailed: boolean): boolean
     if (isPrivateThought(event)) return false;
     if (outputEventTypes.includes(rawType) || ["message", "response", "clarification_card"].includes(event.type)) return false;
     if (["workshop_questions", "workflow_next_steps"].includes(rawType)) return false;
+    // Said to the user, or shown as the plan checklist: never repeated in the trace.
+    if (isNarration(event) || isPlan(event)) return false;
+    if (!detailed && (isPipelineStep(event) || isDuplicateSpawn(event))) return false;
     if (!detailed && (["stream_mode", "turn_metadata"].includes(rawType) || event.type === "log")) return false;
     if (!detailed && /^(Runtime is still waiting|Stream mode:|Model queue status received)/.test(event.content)) return false;
     if (!detailed && /Generating HTML —|since the last server update/.test(event.content)) return true;
@@ -266,7 +270,8 @@ export function activityEvents(events: MessageEvent[], detailed: boolean): Messa
       if (position !== undefined) { result[position] = event; continue; }
       progressPositions.set(key, result.length);
     }
-    if (result.at(-1)?.content === event.content) continue;
+    const isToolEvent = event.type === "tool_call_start" || event.type === "tool_call_result";
+    if (!isToolEvent && event.content && result.at(-1)?.content === event.content) continue;
     result.push(event);
   }
   return result;

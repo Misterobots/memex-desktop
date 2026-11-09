@@ -65,6 +65,7 @@ export interface StreamOptions {
   memoryEnabled?: boolean;
   /** Bounded text context selected in the desktop composer. */
   attachments?: AttachmentPayload[];
+  visionAssistant?: string;
   sessionId?: string;
   /** Workspace identity sent with dev approval decisions. */
   workspaceKey?: string;
@@ -94,6 +95,7 @@ export function normalizeSSEDelta(delta: Record<string, unknown>): SSEEvent | nu
     tool_approval_needed: "status", tool_result: "tool_call_result",
     file_change: "agent_event", todo: "status", approval_requested: "status",
     approval_granted: "status", approval_denied: "status", continuation: "status",
+    narration: "status", swarm_plan: "status", report: "status", stuck: "status",
   };
   const knownTypes: EventType[] = ["message", "status", "thought", "response", "log", "agent_event", "clarification_card", "tool_call_start", "tool_call_result"];
   const isActivitySignal = rawType === "turn_metadata" || rawType === "stream_mode" || rawType === "model_queue_status";
@@ -198,13 +200,16 @@ export function streamChat(opts: StreamOptions): () => void {
 
   // Open a run record if the bridge is available
   if (bridge?.runs && opts.runMeta) {
-    const userMsg = [...opts.messages].reverse().find((m: { role: string; content: string }) => m.role === "user")?.content ?? "";
+    const rawUserMsg = [...opts.messages].reverse().find((m: { role: string; content: string }) => m.role === "user")?.content ?? "";
+    const cleanUserMsg = rawUserMsg.includes("\n\n---\n\n")
+      ? rawUserMsg.split("\n\n---\n\n").slice(1).join("\n\n---\n\n").trim()
+      : rawUserMsg;
     bridge.runs.start({
       sessionId: opts.sessionId ?? "default",
       mode:      opts.mode,
       model:     resolvedModel,
       profile:   opts.runMeta.profile,
-      message:   userMsg.slice(0, 200),
+      message:   cleanUserMsg.slice(0, 200),
     }).then((r) => {
       runId = r?.id;
       if (runId) {
@@ -219,7 +224,7 @@ export function streamChat(opts: StreamOptions): () => void {
     const ctx = `You are an AI software engineering assistant working on the project located at "${opts.currentProjectId}".
 Inside your execution sandbox, this project directory is mounted directly at "/workspace" as the root.
 All project files, source code, and repositories are located in "/workspace".
-For file operations and shell commands, use paths relative to "/workspace" or starting with "/workspace/". Do not search for "${opts.currentProjectId}" on the Linux filesystem.`;
+For your own tool calls (read_file, edit_file, write_file, run_command), always use paths relative to "/workspace" or starting with "/workspace/". Do not search for "${opts.currentProjectId}" on the Linux sandbox filesystem.\nHowever, when writing commands or instructions in your response for the user to run on their own machine, use the user's host project path ("${opts.currentProjectId}") and host-native tooling (e.g. CMake/PowerShell on Windows if path is a Windows drive path), never sandbox-only "/workspace" or "/tmp" paths.`;
     const sysIdx = enhancedMessages.findIndex(m => m.role === "system");
     if (sysIdx >= 0) enhancedMessages[sysIdx] = { ...enhancedMessages[sysIdx], content: `${enhancedMessages[sysIdx].content}\n\n${ctx}` };
     else enhancedMessages.unshift({ role: "system", content: ctx });
@@ -252,13 +257,18 @@ For file operations and shell commands, use paths relative to "/workspace" or st
       ...(opts.collectiveDebate.focus ? { debate_focus: opts.collectiveDebate.focus } : {}),
     } : {}),
     ...(opts.attachments?.length ? { attachments: opts.attachments } : {}),
+    ...(opts.visionAssistant ? { vision_assistant: opts.visionAssistant } : {}),
     ...opts.modeFlags,
   });
 
-  const consumeChunk = async (value: Uint8Array) => {
-    buf += decoder.decode(value, { stream: true });
+  const consumeChunk = async (value: Uint8Array, final = false) => {
+    buf += decoder.decode(value, { stream: !final });
     const lines = buf.split("\n");
-    buf = lines.pop() ?? "";
+    buf = final ? "" : lines.pop() ?? "";
+    // A server/proxy may close immediately after the last SSE data line rather
+    // than sending its optional line terminator. Process that final frame so a
+    // long response's tail is not silently discarded at EOF.
+    if (final && lines.length === 0 && buf) lines.push(buf);
 
     for (const line of lines) {
       if (!line.startsWith("data: ")) continue;
@@ -342,12 +352,15 @@ For file operations and shell commands, use paths relative to "/workspace" or st
           if (runEventType === "error") {
             runtimeStreamError = new Error(normalized.content || "Agent runtime reported an error.");
           }
-          recordRunEvent(runEventType, {
-            ...normalized.data,
-            content: normalized.content,
-            agent_name: normalized.agent_name,
-            pioneer_name: normalized.pioneer_name,
-          });
+          const rawDeltaType = typeof normalized.data?.type === "string" ? normalized.data.type : "";
+          if (rawDeltaType !== "generation_delta") {
+            recordRunEvent(runEventType, {
+              ...normalized.data,
+              content: normalized.content,
+              agent_name: normalized.agent_name,
+              pioneer_name: normalized.pioneer_name,
+            });
+          }
         }
 
       } catch (error) {
@@ -406,14 +419,16 @@ For file operations and shell commands, use paths relative to "/workspace" or st
         // their wire order and the done event cannot race the final chunk.
         consumeQueue = consumeQueue.then(() => consumeChunk(new Uint8Array(event.value as ArrayBufferLike)));
       } else if (event.kind === "done") {
-        void consumeQueue.then(() => {
+        void consumeQueue.then(() => consumeChunk(new Uint8Array(), true)).then(() => {
           if (status < 200 || status >= 300) {
             const detail = failureDetail ? `: ${failureDetail.slice(0, 500)}` : "";
             finishWithError(new Error(`agent_runtime returned ${status}${detail}`));
           } else finishSuccessfully();
         }).catch((error) => finishWithError(error instanceof Error ? error : new Error(String(error))));
       } else if (event.kind === "error") {
-        finishWithError(new Error(String(event.value ?? "Stream failed")));
+        void consumeQueue.then(() => consumeChunk(new Uint8Array(), true)).then(() => {
+          finishWithError(new Error(String(event.value ?? "Stream failed")));
+        }).catch((error) => finishWithError(error instanceof Error ? error : new Error(String(error))));
       }
     });
     return () => {
@@ -461,6 +476,8 @@ For file operations and shell commands, use paths relative to "/workspace" or st
         if (done) break;
         await consumeChunk(value);
       }
+
+      await consumeChunk(new Uint8Array(), true);
 
       if (runtimeStreamError) throw runtimeStreamError;
 

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { desktop, type RuntimeTopology } from "../../lib/desktop";
 import { capacityLabel, type RuntimeNode } from "../../../electron/runtime-nodes";
 
@@ -28,10 +28,12 @@ function availabilityLine(node: RuntimeNode): string {
  */
 export function RuntimeNodes() {
   const bridge = desktop();
+  const readGeneration = useRef(0);
   const [topology, setTopology] = useState<RuntimeTopology | null>(null);
   const [state, setState] = useState<ReadState>("idle");
 
   const read = useCallback(async () => {
+    const generation = ++readGeneration.current;
     if (!bridge?.runtime?.nodes) {
       // An older preload without the channel is a failed read, not an empty one.
       setState("failed");
@@ -41,17 +43,30 @@ export function RuntimeNodes() {
     setState("loading");
     try {
       const result = await bridge.runtime.nodes();
+      if (generation !== readGeneration.current) return;
       setTopology(result);
       // Loaded only when hosts actually came back; otherwise the reason is the
       // honest state, and nothing below may imply the runtime has no models.
       setState(result.nodes.length > 0 ? "loaded" : "failed");
     } catch {
+      if (generation !== readGeneration.current) return;
       setState("failed");
       setTopology(null);
     }
   }, [bridge]);
 
-  useEffect(() => { void read(); }, [read]);
+  useEffect(() => {
+    void read();
+    const offRuntime = bridge?.harness?.onStatus?.((status) => {
+      if (status.state === "ready") void read();
+    });
+    const offProfile = bridge?.config?.onChange?.(() => { void read(); });
+    return () => {
+      ++readGeneration.current;
+      offRuntime?.();
+      offProfile?.();
+    };
+  }, [bridge, read]);
 
   return (
     <div className="space-y-2">

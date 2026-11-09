@@ -108,13 +108,14 @@ def corrected_instruction(mode: str, *, task_text: str, error_text: str,
 # vocabularies come before the loose ones.
 _MODE_MARKERS = (
     (PERMISSION, (
-        "permission denied", "operation not permitted", "access denied", "eacces",
+        "permission denied", "operation not permitted", "access denied", "access is denied", "eacces",
         "read-only file system", "unauthorized", "forbidden", "epipe",
         "not allowed", "insufficient privileges",
     )),
     (TOOLING, (
         "no such tool", "unknown tool", "tool not available", "tool not found",
         "command not found", "not installed", "module not found", "nomodulenotfound",
+        "no module named", "[exit 127]", "externally-managed-environment",
         "cannot find module", "no available model", "model not found",
         "docker is not", "exec not found",
         # A read timeout against the inference engine is the machinery failing, not the

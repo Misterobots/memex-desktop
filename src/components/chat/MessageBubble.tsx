@@ -1,6 +1,6 @@
 import { CoordinatorRecovery } from "./CoordinatorRecovery";
 import type { ChatDisplayMode, ChatMessage, ExperienceId } from "../../types/memex";
-import { useEffect, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { RunInspectorPanel } from "./RunInspectorPanel";
 import { ResponseActions } from "./ResponseActions";
 import { LiveActivity } from "./LiveActivity";
@@ -13,6 +13,29 @@ import { AgentWorkTrace } from "./AgentWorkTrace";
 import { UnrealEngineSetup } from "../setup/UnrealEngineSetup";
 import { needsUnrealSetup } from "../../lib/capability-recovery";
 import { activityEvents, errorEvents, isActivityEvent, outputsFromEvents } from "../../lib/workspace-outputs";
+import { currentActivity, formatElapsed, isNarration, isPipelineStep, isPlan, isWaitNotice, withLiveText, workSummary } from "../../lib/chat-narrative";
+import { PlanChecklist } from "./PlanChecklist";
+import { ChangeCounts, FileChanges, fileChangesOf } from "./FileChanges";
+import { ToolTerminal, terminalSessionsFromEvents, type TerminalSession } from "./ToolTerminal";
+
+/** The current time, ticking each second while `active` so live elapsed time moves. */
+function useNow(active: boolean): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!active) return;
+    const id = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [active]);
+  return now;
+}
+
+function ElapsedBadge({ startedAt, active }: { startedAt?: number; active: boolean }) {
+  const now = useNow(active);
+  if (typeof startedAt !== "number") return null;
+  const elapsed = formatElapsed(now - startedAt);
+  if (!elapsed) return null;
+  return <span className="tabular-nums text-faint">{elapsed}</span>;
+}
 
 // Lazy import to avoid hard dep on ChatView context when used outside it
 import { useInspector } from "../views/ChatView";
@@ -50,7 +73,7 @@ function RunButton({ runId }: { runId: string }) {
     <button
       onClick={() => inspector ? inspector.open(runId) : setLocalOpen(true)}
       title="Inspect run"
-      className={`flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full border transition-colors
+      className={`flex items-center gap-1 text-[0.714rem] px-2 py-0.5 rounded-full border transition-colors
         ${isActive
           ? "border-accent/50 bg-accent/10 text-accent"
           : "border-border/40 bg-surface2/30 text-muted hover:text-text hover:border-border/70"}`}
@@ -70,7 +93,9 @@ function RunButton({ runId }: { runId: string }) {
 type TimelineEntry =
   | { kind: "thinking"; events: import("../../types/memex").MessageEvent[] }
   | { kind: "response"; content: string }
-  | { kind: "activity"; events: import("../../types/memex").MessageEvent[] };
+  | { kind: "activity"; events: import("../../types/memex").MessageEvent[] }
+  | { kind: "narration"; content: string }
+  | { kind: "plan" };
 
 /** Preserve the runtime event order: narrative text, then the work it describes. */
 export function responseTimeline(events: import("../../types/memex").MessageEvent[], detailed: boolean): TimelineEntry[] {
@@ -86,8 +111,21 @@ export function responseTimeline(events: import("../../types/memex").MessageEven
     if (activity.length) entries.push({ kind: "activity", events: activity });
     activity = [];
   };
+  let planShown = false;
   for (const event of events) {
-    const thinking = thinkingText(event) !== undefined;
+    if (isNarration(event)) {
+      flushResponse();
+      flushActivity();
+      entries.push({ kind: "narration", content: event.content });
+      continue;
+    }
+    if (isPlan(event)) {
+      if (!planShown) { flushResponse(); flushActivity(); entries.push({ kind: "plan" }); }
+      planShown = true;
+      continue;
+    }
+    // Router bookkeeping arrives as thoughts; it is activity, not the model thinking.
+    const thinking = thinkingText(event) !== undefined && (detailed || !isPipelineStep(event));
     if (thinking) {
       flushResponse();
       flushActivity();
@@ -107,6 +145,35 @@ export function responseTimeline(events: import("../../types/memex").MessageEven
   return entries;
 }
 
+function LiveThinkingContainer({ events, startedAt, active }: { events: import("../../types/memex").MessageEvent[]; startedAt?: number; active: boolean }) {
+  const containerRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (containerRef.current) {
+      containerRef.current.scrollTop = containerRef.current.scrollHeight;
+    }
+  }, [events]);
+  return (
+    <div aria-label="Live model thinking" className="rounded-lg border border-border/40 bg-surface2/30 p-3 text-xs">
+      <div className="flex items-center gap-2 mb-1.5 font-sans font-medium text-text text-xs">
+        <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-accent status-dot-active" />
+        <span>Thinking…</span>
+        <ElapsedBadge startedAt={startedAt} active={active} />
+      </div>
+      <div ref={containerRef} className="max-h-64 overflow-y-auto font-mono text-[0.825rem] text-muted whitespace-pre-wrap break-words">
+        <ModelThinking events={events} inline />
+      </div>
+    </div>
+  );
+}
+
+function ThinkingStep({ events }: { events: import("../../types/memex").MessageEvent[] }) {
+  const [open, setOpen] = useState(true);
+  return <details aria-label="Live model thinking" open={open} onToggle={(event) => setOpen(event.currentTarget.open)} className="rounded-lg border border-border/40 p-3">
+    <summary className="cursor-pointer text-xs text-muted">Model thinking</summary>
+    <ModelThinking events={events} inline />
+  </details>;
+}
+
 function ResponseTimeline({ events, active, waiting, verbose, fallback, hideActivity }: {
   events: import("../../types/memex").MessageEvent[];
   active: boolean;
@@ -115,33 +182,188 @@ function ResponseTimeline({ events, active, waiting, verbose, fallback, hideActi
   fallback: string;
   hideActivity?: boolean;
 }) {
-  const entries = responseTimeline(events, verbose);
-  const [expanded, setExpanded] = useState(active && !hideActivity);
-  useEffect(() => { setExpanded(active && !hideActivity); }, [active, hideActivity]);
-  // The last response block is the final answer; earlier narration stays with work.
-  let finalIndex = -1;
-  entries.forEach((entry, index) => { if (entry.kind === "response") finalIndex = index; });
-  if (entries.slice(finalIndex + 1).some((entry) => entry.kind === "thinking" || (entry.kind === "activity" && entry.events.some((event) => event.type === "tool_call_start" || event.type === "tool_call_result")))) finalIndex = -1;
-  const hasResponse = entries.some((entry) => entry.kind === "response");
-  const final = finalIndex >= 0 ? entries[finalIndex] : undefined;
-  const history = entries.filter((_, index) => index !== finalIndex);
-  const thinkingCount = history.filter((entry) => entry.kind === "thinking").length;
+  const stream = withLiveText(events);
+  const entries = responseTimeline(stream, verbose);
+  const [expanded, setExpanded] = useState(false);
+  const hasText = entries.some((entry) => entry.kind === "response" || entry.kind === "narration");
+  const renderEntry = (entry: TimelineEntry, key: string) => entry.kind === "plan" ? <PlanChecklist key={key} events={stream} />
+    : entry.kind === "narration" || entry.kind === "response" ? <MessageContent key={key} content={entry.content} />
+    : entry.kind === "thinking" ? <ModelThinking key={key} events={entry.events} inline />
+    : <LiveActivity key={key} events={entry.events} active={active} waiting={waiting} verbose={verbose} hideHeader />;
+  const placeholder = !hasText && (fallback || waiting)
+    ? <div className={waiting ? "cursor-blink" : ""}><MessageContent content={fallback} /></div> : null;
+
+  // Keep live entries in arrival order. Moving finished calls into earlier
+  // summary blocks remounted disclosures and changed what the reader had open.
+  if (active && !verbose) {
+    return <div aria-label="Live response timeline" className="space-y-3">
+      {entries.map((entry, index) => {
+        if ((entry.kind === "activity" || entry.kind === "thinking") && hideActivity) return null;
+        if (entry.kind === "thinking") return <ThinkingStep key={`live-${index}`} events={entry.events} />;
+        if (entry.kind === "activity") return <section key={`live-${index}`} aria-label="Tool activity" className="border-l border-border/60 pl-3">
+          <p className="text-xs text-muted">{workSummary(entry.events)}</p>
+          {terminalSessionsFromEvents(entry.events).length > 0
+            ? terminalSessionsFromEvents(entry.events).map(session => <div key={session.id} aria-label={session.status === "running" || session.status === "approval" ? "Live terminal" : "Completed terminal"}><ToolTerminal session={session} live={session.status === "running" || session.status === "approval"} /></div>)
+            : <LiveActivity events={entry.events} active={index === entries.length - 1} waiting={false} verbose={false} hideHeader />}
+        </section>;
+        return renderEntry(entry, `live-${index}`);
+      })}
+      {placeholder}
+    </div>;
+  }
+
+  // Thought view is for debugging: the whole trace, in order, nothing collapsed.
+  if (verbose) {
+    return <div className="space-y-2.5">{entries.map((entry, index) => renderEntry(entry, `v${index}`))}{placeholder}</div>;
+  }
+
+  // Normal view reads like Claude Code: each thing the assistant says, followed by one
+  // collapsed line for the work it did next ("Read 3 files, ran 2 commands"). While a tool
+  // or command is actively running, its simulated terminal is shown open inline; as soon as
+  // that tool completes, it folds into the "Ran a command" work step.
+  const blocks = conversationBlocks(entries);
+  let trailing: WorkBlock | null = null;
+  let liveSessions: TerminalSession[] = [];
+  if (active && blocks.at(-1)?.kind === "work") {
+    const lastWork = blocks.at(-1) as WorkBlock;
+    const allTrailingSessions = terminalSessionsFromEvents(lastWork.events);
+    liveSessions = allTrailingSessions.filter((s) => s.status === "running" || s.status === "approval");
+    const completedSessions = allTrailingSessions.filter((s) => s.status === "done" || s.status === "failed");
+    if (allTrailingSessions.length === 0) {
+      trailing = blocks.pop() as WorkBlock;
+    } else if (liveSessions.length > 0 && completedSessions.length === 0) {
+      trailing = blocks.pop() as WorkBlock;
+    } else if (liveSessions.length > 0 && completedSessions.length > 0) {
+      const splitIdx = liveSessions[0].eventIndex ?? 0;
+      if (splitIdx > 0) {
+        const completedEvents = lastWork.events.slice(0, splitIdx);
+        const liveEvents = lastWork.events.slice(splitIdx);
+        const completedSet = new Set(completedEvents);
+        const liveSet = new Set(liveEvents);
+        blocks[blocks.length - 1] = {
+          kind: "work",
+          events: completedEvents,
+          entries: lastWork.entries
+            .map((e) => (e.kind === "activity" || e.kind === "thinking"
+              ? { ...e, events: e.events.filter((ev) => completedSet.has(ev)) }
+              : e))
+            .filter((e) => (e.kind === "activity" || e.kind === "thinking" ? e.events.length > 0 : true)),
+        };
+        trailing = {
+          kind: "work",
+          events: liveEvents,
+          entries: lastWork.entries
+            .map((e) => (e.kind === "activity" || e.kind === "thinking"
+              ? { ...e, events: e.events.filter((ev) => liveSet.has(ev)) }
+              : e))
+            .filter((e) => (e.kind === "activity" || e.kind === "thinking" ? e.events.length > 0 : true)),
+        };
+      } else {
+        trailing = blocks.pop() as WorkBlock;
+      }
+    }
+  }
+  const liveThinkingEvents = active && trailing
+    ? trailing.events.filter((e) => thinkingText(e) !== undefined)
+    : [];
+  const trailingNonThinking = trailing
+    ? {
+        ...trailing,
+        entries: trailing.entries.filter((e) => e.kind !== "thinking"),
+        events: trailing.events.filter((e) => thinkingText(e) === undefined),
+      }
+    : null;
+  const hasTrailingNonThinking = Boolean(trailingNonThinking && trailingNonThinking.events.length > 0);
+  const hasPlan = entries.some((entry) => entry.kind === "plan");
+  const startedAt = stream.find((e) => typeof e.receivedAt === "number")?.receivedAt;
+  const renderWork = (block: WorkBlock) => {
+    const blockSessions = terminalSessionsFromEvents(block.events);
+    if (blockSessions.length === 0) {
+      return block.entries.map((entry, index) => entry.kind === "activity"
+        ? <LiveActivity key={index} events={entry.events} active={false} waiting={false} verbose={false} hideHeader />
+        : renderEntry(entry, `t${index}`));
+    }
+    return block.entries.map((entry, index) => {
+      if (entry.kind !== "activity") return renderEntry(entry, `t${index}`);
+      const entryEventSet = new Set(entry.events);
+      const matchingSessions = blockSessions.filter((s) => s.startEvent && entryEventSet.has(s.startEvent));
+      if (matchingSessions.length > 0) {
+        return <div key={`term-${index}`} className="space-y-2">
+          {matchingSessions.map((session) => <ToolTerminal key={session.id} session={session} />)}
+        </div>;
+      }
+      return null;
+    });
+  };
   return <div className="space-y-2.5">
-    {history.length > 0 && <details open={expanded} onToggle={(event) => setExpanded(event.currentTarget.open)} aria-label="Work history">
-      <summary className="cursor-pointer text-xs text-muted">{active ? "Work in progress" : "Previous work"}{thinkingCount > 0 ? ` · ${thinkingCount} thinking section${thinkingCount === 1 ? "" : "s"}` : ""}</summary>
-      <div className="mt-3 space-y-2.5">
-        {history.map((entry, index) => entry.kind === "thinking"
-          ? <ModelThinking key={index} events={entry.events} inline />
-          : entry.kind === "response" ? <MessageContent key={index} content={entry.content} />
-          : <LiveActivity key={index} events={entry.events} active={active} waiting={waiting} verbose={verbose} hideHeader />)}
+    {blocks.map((block, index) => block.kind === "text"
+      ? renderEntry(block.entry, `c${index}`)
+      : hideActivity ? null : <WorkStep key={`g${index}`} block={block}>{renderWork(block)}</WorkStep>)}
+    {placeholder}
+    {hasPlan && <PlanChecklist events={stream} />}
+    {!hideActivity && active && liveThinkingEvents.length > 0 && (
+      <LiveThinkingContainer events={liveThinkingEvents} startedAt={startedAt} active={active} />
+    )}
+    {!hideActivity && active && liveSessions.length > 0 && (
+      <div aria-label="Live terminal" className="space-y-2">
+        {liveSessions.map((session) => <ToolTerminal key={session.id} session={session} live />)}
       </div>
+    )}
+    {!hideActivity && active && <details open={expanded} onToggle={(event) => setExpanded(event.currentTarget.open)} aria-label="Current step" className="group">
+      <summary className="flex cursor-pointer list-none items-center gap-2 text-[0.928rem] text-muted hover:text-text">
+        <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-accent status-dot-active" />
+        <span>{currentActivity(stream) || "Working"}</span>
+        <ElapsedBadge startedAt={startedAt} active={active} />
+        <span aria-hidden className="text-faint transition-transform group-open:rotate-90">›</span>
+      </summary>
+      {trailing && (hasTrailingNonThinking && trailingNonThinking ? <div className="mt-2 ml-1 space-y-2 border-l border-border/50 pl-3">{renderWork(trailingNonThinking)}</div> : (!liveThinkingEvents.length && <div className="mt-2 ml-1 space-y-2 border-l border-border/50 pl-3">{renderWork(trailing)}</div>))}
     </details>}
-    {final?.kind === "response" ? <MessageContent content={final.content} />
-      : (!hasResponse && (fallback || waiting)) ? <div className={waiting ? "cursor-blink" : ""}><MessageContent content={fallback} /></div> : null}
   </div>;
 }
 
-export function MessageBubble({ message, isActive = false, displayMode = "normal", sessionId, experience, workspaceKey, retryPrompt }: Props) {
+/** One finished stretch of work: "Edited 2 files, ran a command +42 -3 · View changes". */
+function WorkStep({ block, children }: { block: WorkBlock; children: React.ReactNode }) {
+  const [open, setOpen] = useState<"none" | "work" | "changes">("none");
+  const changes = fileChangesOf(block.events);
+  const toggle = (what: "work" | "changes") => setOpen((current) => current === what ? "none" : what);
+  return <div aria-label="Work step">
+    <div className="flex flex-wrap items-center gap-1.5 text-[0.928rem] text-muted">
+      <button type="button" onClick={() => toggle("work")} aria-expanded={open === "work"} className="flex items-center gap-1.5 hover:text-text">
+        <span>{workSummary(block.events)}</span>
+      </button>
+      {changes.length > 0 && <>
+        <ChangeCounts changes={changes} />
+        <span aria-hidden className="text-faint">·</span>
+        <button type="button" onClick={() => toggle("changes")} aria-expanded={open === "changes"} className="underline underline-offset-2 hover:text-text">View changes</button>
+      </>}
+      <button type="button" onClick={() => toggle("work")} aria-label="Show work" className={`text-faint transition-transform ${open === "work" ? "rotate-90" : ""}`}>›</button>
+    </div>
+    <div hidden={open !== "work"} className="mt-2 ml-1 space-y-2 border-l border-border/50 pl-3">{children}</div>
+    {open === "changes" && <div className="mt-2"><FileChanges changes={changes} /></div>}
+  </div>;
+}
+
+type WorkBlock = { kind: "work"; entries: TimelineEntry[]; events: import("../../types/memex").MessageEvent[] };
+type ConversationBlock = { kind: "text"; entry: TimelineEntry } | WorkBlock;
+
+/** Text in order, with each stretch of work between two texts gathered into one block.
+ * Wait notices are dropped: they only ever described the live line. */
+export function conversationBlocks(entries: TimelineEntry[]): ConversationBlock[] {
+  const blocks: ConversationBlock[] = [];
+  for (const entry of entries) {
+    if (entry.kind === "plan") continue;
+    if (entry.kind === "narration" || entry.kind === "response") { blocks.push({ kind: "text", entry }); continue; }
+    const events = entry.events.filter((event) => !isWaitNotice(event));
+    if (!events.length) continue;
+    const kept: TimelineEntry = { ...entry, events };
+    const last = blocks.at(-1);
+    if (last?.kind === "work") { last.entries.push(kept); last.events.push(...events); }
+    else blocks.push({ kind: "work", entries: [kept], events: [...events] });
+  }
+  return blocks;
+}
+
+export const MessageBubble = memo(function MessageBubble({ message, isActive = false, displayMode = "normal", sessionId, experience, workspaceKey, retryPrompt }: Props) {
   const isUser = message.role === "user";
   // Waiting for the first token on the message that's actively streaming.
   const isWaiting = isActive && !message.content;
@@ -176,7 +398,7 @@ export function MessageBubble({ message, isActive = false, displayMode = "normal
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.92-12.28l5.07 5.07"></path></svg>
           </button>
         </div>
-        <div className="bg-userbubble rounded-2xl rounded-tr-md px-4 py-2.5 max-w-[85%] text-text text-sm whitespace-pre-wrap">
+        <div className="bg-userbubble rounded-2xl rounded-tr-md px-4 py-2.5 max-w-[85%] text-text text-[1rem] leading-relaxed whitespace-pre-wrap">
           {message.content}
           {message.attachments?.length ? (
             <div className="mt-2 flex flex-wrap gap-1.5 border-t border-white/10 pt-2 text-xs text-text/75" aria-label="Attached files">
@@ -218,7 +440,7 @@ export function MessageBubble({ message, isActive = false, displayMode = "normal
         {(message.content || isWaiting || events.length > 0) && (
           <ResponseTimeline events={events} active={isActive} waiting={isWaiting} verbose={showThoughts} fallback={message.content} hideActivity={!showActivity} />
         )}
-        {showActivity && <AgentWorkTrace events={events} active={isActive} />}
+        {showActivity && <AgentWorkTrace events={events} active={isActive} collapsed={displayMode !== "thought" && events.some(isPlan)} />}
 
         {!isActive && needsUnrealSetup(message.content) && <UnrealEngineSetup compact onContinue={(install) => {
           window.dispatchEvent(new CustomEvent("chat:prefill", { detail:
@@ -247,4 +469,4 @@ export function MessageBubble({ message, isActive = false, displayMode = "normal
       </div>
     </div>
   );
-}
+});

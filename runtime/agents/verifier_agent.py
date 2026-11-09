@@ -163,8 +163,8 @@ class LogicVerifier:
         if len(response.strip()) < 50:
             return False, f"Response suspiciously short ({len(response.strip())} chars)"
 
-        # 3. Repetition detection — flag if the same sentence repeats 5+ times
-        lines = [l.strip() for l in response.split("\n") if l.strip()]
+        # 3. Repetition detection — flag if the same sentence (>= 20 chars) repeats 5+ times
+        lines = [l.strip() for l in response.split("\n") if len(l.strip()) >= 20]
         if lines:
             from collections import Counter
             most_common_count = Counter(lines).most_common(1)[0][1]

@@ -82,8 +82,8 @@ export class HarnessService {
     }
   }
 
-  async stop(): Promise<void> {
-    await this.supervisor?.stop();
+  async stop(reason?: string): Promise<void> {
+    await this.supervisor?.stop(reason);
     this.supervisor = null;
     this.onSupervisorStatus();
   }
@@ -93,26 +93,26 @@ export class HarnessService {
     const wasRunning = this.isRunning();
     this.config.setHarnessSettings({ embedder: normalizeEmbedder(setting) });
     if (!wasRunning) return this.status();
-    await this.stop();
+    await this.stop("restart: the embedder setting changed");
     return this.startIfEnabled();
   }
 
   /** Save profile-scoped MCP servers and restart the managed harness to apply them. */
   async setExternalMcpServers(value: unknown): Promise<{ servers: import("./config-store").ExternalMcpServer[]; status: ServiceStatus }> {
     const servers = this.config.setExternalMcpServers(this.config.getActiveId(), value);
-    return { servers, status: await this.restartForProfile() };
+    return { servers, status: await this.restartForProfile("MCP server settings were saved") };
   }
 
   /** Restart the managed runtime after switching profiles with profile-scoped MCP settings. */
-  async restartForProfile(): Promise<ServiceStatus> {
+  async restartForProfile(reason = "the active profile changed"): Promise<ServiceStatus> {
     if (process.env.MEMEX_MANAGED_HARNESS !== "1" && !this.config.getHarnessSettings().managed) return this.status();
-    await this.stop();
+    await this.stop(`restart: ${reason}`);
     return this.startIfEnabled();
   }
 
   /** User-controlled opt-in. Stopping happens before changing the saved flag, so an external profile is never overwritten. */
   async setManaged(enabled: boolean): Promise<ServiceStatus> {
-    await this.stop();
+    await this.stop(enabled ? "restart: the built-in runtime was switched on" : "the built-in runtime was switched off");
     this.config.setHarnessSettings({ managed: enabled });
     this.unavailable = null;
     this.announce();

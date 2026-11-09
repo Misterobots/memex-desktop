@@ -1,5 +1,6 @@
 import { useEffect, useState, type CSSProperties } from "react";
 import { useStore } from "../../lib/store";
+import { applyAppearanceToDocument, DEFAULT_APPEARANCE } from "../../lib/workspace-themes";
 import { StatusBar } from "./StatusBar";
 import { UnifiedSidebar } from "./UnifiedSidebar";
 import { ChatView } from "../views/ChatView";
@@ -18,7 +19,10 @@ import { DiffReviewContext, useDiffReviewStore } from "../../hooks/useDiffReview
 import { IDENTITY_CHANGED_EVENT, refreshFeatureFlags } from "../../lib/user-permissions";
 
 function AppShellInner() {
-  const { activeTab, uiScale, uiDensity } = useStore();
+  const activeTab = useStore((s) => s.activeTab);
+  const uiScale = useStore((s) => s.uiScale);
+  const uiDensity = useStore((s) => s.uiDensity);
+  const appearance = useStore((s) => s.appearance);
   const diffReview = useDiffReviewStore();
   const [exportOpen, setExportOpen] = useState(false);
 
@@ -42,18 +46,17 @@ function AppShellInner() {
     return () => window.removeEventListener("keydown", handler);
   }, []);
 
-  // Keep Tailwind's rem-based typography and spacing in sync with the user's
-  // persisted UI scale. This intentionally affects app chrome only; generated
-  // files and previews retain their own dimensions.
+  // Keep Tailwind's rem-based typography, spacing, and theme CSS variables in
+  // sync with the user's persisted UI scale and Appearance preferences.
   useEffect(() => {
-    const root = document.documentElement;
-    root.style.setProperty("--memex-ui-scale", String(uiScale));
-    root.style.fontSize = `${14 * uiScale}px`;
-    return () => {
-      root.style.removeProperty("--memex-ui-scale");
-      root.style.fontSize = "14px";
-    };
-  }, [uiScale]);
+    const prefs = appearance ?? DEFAULT_APPEARANCE;
+    applyAppearanceToDocument(prefs, uiScale, document.documentElement);
+    if (prefs.mode !== "system" || typeof window.matchMedia !== "function") return;
+    const media = window.matchMedia("(prefers-color-scheme: light)");
+    const onSchemeChange = () => applyAppearanceToDocument(prefs, uiScale, document.documentElement);
+    media.addEventListener?.("change", onSchemeChange);
+    return () => media.removeEventListener?.("change", onSchemeChange);
+  }, [uiScale, appearance]);
 
   return (
     <DiffReviewContext.Provider value={diffReview}>

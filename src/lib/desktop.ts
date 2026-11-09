@@ -623,8 +623,24 @@ export interface MemexBridge {
     export: (params: RenderParams) => Promise<OpenScadResult>;
   };
 
+  pioneers: {
+    popOut: (snapshot: PioneersSnapshot) => Promise<{ opened: boolean; error?: string }>;
+    update: (snapshot: PioneersSnapshot) => void;
+    getSnapshot: () => Promise<PioneersSnapshot | null>;
+    isOpen: () => Promise<boolean>;
+    close: () => Promise<void>;
+    onSnapshot: (cb: (snapshot: PioneersSnapshot) => void) => () => void;
+  };
+
   onQuickSubmit: (cb: (text: string) => void) => void;
   onOpenPath:    (cb: (path: string) => void) => void;
+}
+
+/** Run state mirrored from the main window into the Pioneers pop-out. */
+export interface PioneersSnapshot {
+  events: import("../types/memex").MessageEvent[];
+  active: boolean;
+  workspaceKey: string;
 }
 
 declare global {

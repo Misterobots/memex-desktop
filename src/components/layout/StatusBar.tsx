@@ -12,8 +12,7 @@ const DOT: Record<string, string> = {
 
 /** Session token total — provider cost is shown when the runtime reports it. */
 function SessionUsage() {
-  const { activeSession } = useStore();
-  const session = activeSession();
+  const session = useStore((s) => s.activeSession());
   if (!session) return null;
 
   let inTok = 0, outTok = 0, costUsd = 0;
@@ -42,7 +41,8 @@ function SessionUsage() {
 }
 
 export function StatusBar() {
-  const { connections, sidebarOpen } = useStore();
+  const connections = useStore((s) => s.connections);
+  const sidebarOpen = useStore((s) => s.sidebarOpen);
 
   // The harness is the desktop application's connection. Memory and a direct
   // Ollama endpoint are useful local capabilities, but they are optional: the

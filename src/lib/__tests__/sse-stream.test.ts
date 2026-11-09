@@ -129,4 +129,40 @@ describe("streamChat terminal errors", () => {
     await vi.waitFor(() => expect(onDone).toHaveBeenCalledTimes(1));
     expect(onError).not.toHaveBeenCalled();
   });
+
+  it("preserves a long response split across transport chunks and a final unterminated SSE frame", async () => {
+    const expected = "long-response-🧪-".repeat(12_000);
+    const frames = Array.from({ length: 240 }, (_, index) => {
+      const start = Math.floor(expected.length * index / 240);
+      const end = Math.floor(expected.length * (index + 1) / 240);
+      return `data: ${JSON.stringify({ choices: [{ delta: { content: expected.slice(start, end) } }] })}\n\n`;
+    });
+    // The final data frame intentionally has no trailing newline, which some
+    // proxies omit when closing a long-running response.
+    frames.push(`data: ${JSON.stringify({ choices: [{ delta: { content: "stream-tail" } }] })}`);
+    const bytes = new TextEncoder().encode(frames.join(""));
+    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(new Response(new ReadableStream({
+      start(controller) {
+        for (let offset = 0; offset < bytes.length; offset += 733) controller.enqueue(bytes.slice(offset, offset + 733));
+        controller.close();
+      },
+    }), { status: 200, headers: { "Content-Type": "text/event-stream" } }))));
+    let done!: () => void;
+    let fail!: (error: Error) => void;
+    const finished = new Promise<void>((resolve, reject) => { done = resolve; fail = reject; });
+    const received: string[] = [];
+
+    streamChat({
+      messages: [{ role: "user", content: "continue" }],
+      mode: "chat",
+      modeFlags: {},
+      model: "qwen3:14b",
+      onEvent: (event) => { if (event.type === "message" || event.type === "response") received.push(event.content); },
+      onDone: done,
+      onError: fail,
+    });
+
+    await finished;
+    expect(received.join("")).toBe(`${expected}stream-tail`);
+  });
 });

@@ -91,6 +91,8 @@ def _fake_modules(chunks, boom):
     router_mod.ModelRouter = ModelRouter
     provider_mod = types.ModuleType("providers.ollama_provider")
     provider_mod.OllamaProvider = OllamaProvider
+    coordination_mod = types.ModuleType("providers.coordination_client")
+    coordination_mod.devharness_provider = lambda model, host, **kw: OllamaProvider(model=model, **kw)
     modules = {
         "dev_harness": types.ModuleType("dev_harness"),
         "dev_harness.history": history_mod,
@@ -98,6 +100,7 @@ def _fake_modules(chunks, boom):
         "dev_harness.router": router_mod,
         "providers": types.ModuleType("providers"),
         "providers.ollama_provider": provider_mod,
+        "providers.coordination_client": coordination_mod,
     }
     with patch.dict(sys.modules, modules):
         yield q, observed

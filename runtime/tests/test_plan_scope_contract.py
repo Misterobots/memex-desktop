@@ -115,3 +115,10 @@ def test_no_scope_other_than_codebase_can_carry_build_roles(scope):
     p = plan(scope=scope, impl=[{"role": "coder", "task": "t"}])
     enforce_scope_contract(p, "forecast the outlook", has_repo=True)
     assert p["implementation_tasks"] == []
+
+
+def test_code_implementation_does_not_invent_research_work():
+    from coordination.plan_rules import enforce_scope_contract
+    plan = {"scope": "codebase", "implementation_tasks": [{"role": "coder", "task": "Run temporary script"}], "research_tasks": []}
+    enforce_scope_contract(plan, "Write a Python script to calculate 385")
+    assert plan["research_tasks"] == []

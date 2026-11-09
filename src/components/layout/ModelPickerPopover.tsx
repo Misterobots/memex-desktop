@@ -140,7 +140,8 @@ async function readGatewayModels(): Promise<CatalogModel[]> {
 // Component
 // ---------------------------------------------------------------------------
 export function ModelPickerPopover() {
-  const { selectedModel, setSelectedModel } = useStore();
+  const selectedModel = useStore((s) => s.selectedModel);
+  const setSelectedModel = useStore((s) => s.setSelectedModel);
   const meter = useProviderMeter();
   const meterStyle = useMeterStyle();
 
@@ -569,8 +570,10 @@ export function ModelPickerPopover() {
     const handler = (e: MouseEvent) => {
       if (!ref.current?.contains(e.target as Node)) setOpen(false);
     };
+    const onEscape = (event: KeyboardEvent) => { if (event.key === "Escape") setOpen(false); };
     document.addEventListener("mousedown", handler);
-    return () => document.removeEventListener("mousedown", handler);
+    document.addEventListener("keydown", onEscape);
+    return () => { document.removeEventListener("mousedown", handler); document.removeEventListener("keydown", onEscape); };
   }, [open]);
 
   const filtered = models.filter((m) =>
@@ -672,7 +675,13 @@ export function ModelPickerPopover() {
   // who actually serves it and names what the table still resolves for everything else
   // — the two are different models, and a note that only mentioned one would hide that.
   const selectedRow = models.find((row) => matchesModel(row.id, selectedModel));
-  const gatewayOwner = pickSource === "gateway" ? (selectedRow?.gateway ?? "provider") : null;
+  // Whether the model is served by a provider key comes from the model itself, not from
+  // how it was picked: `pickSource` starts as "engine" on every launch, so a saved
+  // OpenRouter pick used to read as local and was offered a VRAM preload.
+  const vaultProvider = meter.entries.find((e) => e.selected.includes(selectedModel))?.id
+    ?? meter.entries.find((e) => e.models.some((m) => m.id === selectedModel))?.id;
+  const gatewayOwner = selectedRow?.gateway ?? vaultProvider
+    ?? (pickSource === "gateway" ? "provider" : null);
   const routingNote = gatewayOwner
     ? `served by your ${gatewayOwner} key · routing.${routed?.route.slot ?? DEFAULT_SLOT} still names ${routed?.route.target?.model ?? "(nothing)"}`
     : routed?.route.slot ? `routed from routing.${routed.route.slot} on ${routed.engineLabel}` : "";

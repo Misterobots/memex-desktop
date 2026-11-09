@@ -1,5 +1,5 @@
-import { beforeEach, describe, expect, it } from "vitest";
-import { foldDesignIntoStudio, foldResearchIntoChat, useStore } from "../store";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { coalesceStreamEvents, foldDesignIntoStudio, foldResearchIntoChat, persistedSessions, quotaSafeStorage, useStore } from "../store";
 
 describe("experience-owned sessions", () => {
   it("restores the last Code folder after the Chat shell clears its own workspace scope", () => {
@@ -96,6 +96,68 @@ describe("experience-owned sessions", () => {
     expect(useStore.getState().streamingSessions[chatId]).toBe(true);
     expect(useStore.getState().streamingSessions[goalId]).not.toBe(true);
     expect(useStore.getState().stopStreams[chatId]).toBe(stop);
+  });
+
+  it("appends a batch of streamed events in one session update", () => {
+    const id = useStore.getState().createSession("chat");
+    useStore.getState().addMessage(id, { id: "assistant", role: "assistant", content: "", events: [], timestamp: 1 } as never);
+    const first = { type: "message", content: "Hello" } as const;
+    const second = { type: "thought", content: "Working" } as const;
+
+    useStore.getState().appendEvents(id, "assistant", [first, second]);
+
+    expect(useStore.getState().sessions.find((session) => session.id === id)?.messages[0].events).toEqual([first, second]);
+  });
+
+  it("coalesces adjacent generation_delta events of the same channel while preserving tool boundaries", () => {
+    const events = coalesceStreamEvents(
+      [{ type: "log", content: "", data: { type: "generation_delta", channel: "thinking", text: "First " } }],
+      [
+        { type: "log", content: "", data: { type: "generation_delta", channel: "thinking", text: "thought." } },
+        { type: "log", content: "", data: { type: "generation_delta", channel: "text", text: "Hello " } },
+        { type: "log", content: "", data: { type: "generation_delta", channel: "text", text: "world!" } },
+        { type: "tool_call_start", content: "run_command started.", data: { tool_name: "run_command", tool_call_id: "c1" } },
+        { type: "log", content: "", data: { type: "generation_delta", channel: "text", text: "After tool." } },
+      ],
+    );
+
+    expect(events).toHaveLength(4);
+    expect((events[0].data as any).text).toBe("First thought.");
+    expect((events[1].data as any).text).toBe("Hello world!");
+    expect(events[2].type).toBe("tool_call_start");
+    expect((events[3].data as any).text).toBe("After tool.");
+  });
+
+  it("keeps the active response out of repeated localStorage snapshots until the stream finishes", () => {
+    const session = {
+      id: "streaming-session", title: "", experience: "chat", messages: [
+        { id: "user", role: "user", content: "question", events: [] },
+        { id: "assistant", role: "assistant", content: "", events: [] },
+      ],
+    } as any;
+    const longAnswer = "live-response-".repeat(2_000);
+    const live = { ...session, messages: [...session.messages] };
+    live.messages[1] = { ...live.messages[1], content: longAnswer, events: [{ type: "message", content: longAnswer }] };
+
+    const duringStream = persistedSessions([live], { "streaming-session": true });
+    expect(JSON.stringify(duringStream)).not.toContain("live-response-");
+    expect(live.messages[1].content).toBe(longAnswer);
+
+    const completed = persistedSessions([live], {});
+    expect(JSON.stringify(completed)).toContain("live-response-");
+  });
+
+  it("does not let a localStorage quota error interrupt conversation state updates", () => {
+    const storage = { getItem: vi.fn(() => null), setItem: vi.fn(() => {
+      throw new DOMException("storage full", "QuotaExceededError");
+    }), removeItem: vi.fn() };
+    const safeStorage = quotaSafeStorage(storage);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+
+    expect(() => safeStorage.setItem("memex-desktop", "large state")).not.toThrow();
+    expect(storage.setItem).toHaveBeenCalledWith("memex-desktop", "large state");
+    warn.mockRestore();
+    vi.restoreAllMocks();
   });
 
   it("does not expose a Chat session on a non-conversational destination", () => {

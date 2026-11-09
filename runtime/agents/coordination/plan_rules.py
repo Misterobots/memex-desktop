@@ -99,7 +99,7 @@ def enforce_scope_contract(plan: dict, user_input: str, *, has_repo: bool = Fals
         plan["implementation_tasks"] = [{"role": "architect", "task": user_input}]
         adjustments.append("supplied the architect step a codebase run is missing")
 
-    if not (plan.get("research_tasks") or []):
+    if scope != CODEBASE and not (plan.get("research_tasks") or []):
         plan["research_tasks"] = [{"role": "researcher", "task": user_input}]
         adjustments.append("supplied a default research task")
 

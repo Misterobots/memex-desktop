@@ -217,6 +217,16 @@ describe("staying up", () => {
 });
 
 describe("stopping", () => {
+  it("writes why it stopped or restarted the runtime to the harness log", async () => {
+    const r = rig({ stableAfterMs: 10 * 60_000 });
+    await r.sup.start();
+    r.children[0].exit(3);
+    await until(() => r.sup.status().state === "ready" && r.children.length === 2);
+    expect(r.log.join("")).toMatch(/HarnessSupervisor - INFO - the runtime exited on its own after \d+ s \(.*3.*\); restarting in \d+ s/);
+    await r.sup.stop("restart: the embedder setting changed");
+    expect(r.log.join("")).toContain("HarnessSupervisor - INFO - stopping the runtime: restart: the embedder setting changed");
+  });
+
   it("kills the process tree, clears the connection and the pid file", async () => {
     const r = rig();
     await r.sup.start();

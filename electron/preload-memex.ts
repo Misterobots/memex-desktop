@@ -449,6 +449,20 @@ contextBridge.exposeInMainWorld("memex", {
   // the matching main-process registration for why.
   hooks: bridgeNamespace("hooks", { getAll: "list", save: "save", delete: "delete" }),
 
+  // Pioneers pop-out window: the main window pushes snapshots, the pop-out reads them.
+  pioneers: {
+    popOut: (snapshot: unknown) => ipcRenderer.invoke("pioneers:popout", snapshot),
+    update: (snapshot: unknown) => ipcRenderer.send("pioneers:update", snapshot),
+    getSnapshot: () => ipcRenderer.invoke("pioneers:getSnapshot"),
+    isOpen: () => ipcRenderer.invoke("pioneers:isOpen") as Promise<boolean>,
+    close: () => ipcRenderer.invoke("pioneers:close"),
+    onSnapshot: (cb: (snapshot: unknown) => void) => {
+      const listener = (_e: unknown, snapshot: unknown) => cb(snapshot);
+      ipcRenderer.on("pioneers:snapshot", listener);
+      return () => { ipcRenderer.removeListener("pioneers:snapshot", listener); };
+    },
+  },
+
   // Quick submit / open path relays (set by the React app)
   onQuickSubmit: (cb: (text: string) => void) => { (window as any).__memexQuickSubmit = cb; },
   onOpenPath:    (cb: (path: string) => void) => { (window as any).__memexOpenPath    = cb; },

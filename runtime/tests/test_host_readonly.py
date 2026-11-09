@@ -44,6 +44,9 @@ def test_marker_round_trips_and_ignores_real_container_names():
 
 def test_reads_lists_and_searches_with_workspace_paths(readonly_target):
     assert "return 'hello'" in sandbox_ops.execute_tool("read_file", {"path": "/workspace/src/app.py"})
+    # offset and limit line slicing (including string/float parsing from models like Qwen)
+    assert sandbox_ops.execute_tool("read_file", {"path": "/workspace/src/app.py", "offset": "2.0", "limit": "1.0"}).strip() == "return 'hello'"
+    assert sandbox_ops.execute_tool("read_file", {"path": "/workspace/src/app.py", "offset": 1, "limit": 1}).strip() == "def main():"
     assert "src/" in sandbox_ops.execute_tool("list_directory", {"path": "."})
     assert sandbox_ops.execute_tool("glob", {"pattern": "*.py"}).strip() == "src/app.py"
     hits = sandbox_ops.execute_tool("grep", {"pattern": "hello"})

@@ -23,3 +23,17 @@ it("retains nested provider deltas and worker thinking events", () => {
   expect(html).toContain("Nested output.");
   expect(html).toContain("Worker output.");
 });
+
+
+it("renders live model thinking stream while active and thinking", async () => {
+  const { MessageBubble } = await import("./MessageBubble");
+  const events = [
+    { type: "log", content: "", data: { type: "generation_delta", channel: "thinking", text: "Analyzing the binary..." } },
+    { type: "log", content: "", data: { type: "generation_delta", channel: "thinking", text: " Found 13 instruction sites." } },
+  ];
+  const html = renderToStaticMarkup(
+    <MessageBubble message={{ id: "msg-1", role: "assistant", content: "", events: events as any } as any} isActive />
+  );
+  expect(html).toContain('aria-label="Live model thinking"');
+  expect(html).toContain("Analyzing the binary... Found 13 instruction sites.");
+});

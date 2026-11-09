@@ -21,11 +21,12 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
+import os
 import re
 import time
 from typing import Awaitable, Callable
 
-from dev_harness.history import History, StreamChunk, ToolResult
+from dev_harness.history import History, StreamChunk, ToolResult, UserMessage, AssistantMessage
 
 logger = logging.getLogger("dev_harness.loop")
 
@@ -33,8 +34,42 @@ _STREAM_CHUNK_SIZE = 80
 _SYNTHESIS_LEVELS = {"off": None, "conservative": 3, "balanced": 2, "aggressive": 1}
 
 
-def _tool_output_failed(output: str) -> bool:
-    return bool(re.search(r"\b(error|failed|not found|cannot|could not|timed out|denied)\b", output[:300], re.I))
+# How often the loop may answer for the user within one run. Each continuation is still
+# scored by the per-turn reward, so a run that is going nowhere meets the stuck lever.
+_MAX_PLAN_CONTINUATIONS = 5
+_MAX_OFFER_CONTINUATIONS = 4
+_MAX_LENGTH_CONTINUATIONS = int(os.getenv('MEMEX_DEV_HARNESS_MAX_LENGTH_CONTINUATIONS', '10'))
+_OFFER = re.compile(
+    r"(would you like (me )?to|do you want me to|shall i|should i (go ahead|proceed|continue|start)|"
+    r"want me to|let me know if you('d| would) like|if you('d| would) like, i can|i can (also )?(help|proceed|start) .{0,60}if you)",
+    re.IGNORECASE,
+)
+
+
+def _ends_with_offer(text: str) -> bool:
+    """True when the reply closes by offering to do more instead of doing it."""
+    tail = (text or "").strip()[-400:]
+    return bool(tail) and bool(_OFFER.search(tail))
+
+
+def _tool_output_failed(output: str, tool_name: str = "") -> bool:
+    """True when a tool output represents an execution/tool failure rather than
+    normal source code or stdout that happens to mention words like 'error'."""
+    head = (output or "")[:400]
+    if not head.strip():
+        return False
+    if re.search(
+        r"^\s*(?:🔒\s*SECURITY BLOCK:|Error(?: reading| writing| editing| listing| running|:)|"
+        r"Refused:|Sandbox error:|Tool execution error:|Missing required argument|"
+        r"Unknown (?:tool|MCP tool):|MCP tool error:|Subagent [^\n]*failed:|"
+        r"\[(?:git )?exit (?!0\])\d+\]|Traceback \(most recent call last\):)",
+        head,
+        re.IGNORECASE,
+    ):
+        return True
+    if tool_name in {"read_file", "write_file", "edit_file", "list_directory", "glob", "grep", "run_command", "git"}:
+        return False
+    return bool(re.search(r"^\s*(?:error|failed|not found|cannot|could not|timed out|denied)\b", head, re.I))
 
 
 def _evidence_fingerprint(output: str) -> str:
@@ -89,6 +124,7 @@ class DevHarness:
         approval=None,
         gate=None,
         checkpoint=None,
+        steering=None,
     ):
         """Async generator yielding StreamChunk objects (caller serialises to SSE).
 
@@ -110,18 +146,39 @@ class DevHarness:
         as a durability failure and stops before the next tool executes.
         """
         from dev_harness.router import HarnessState
+        from dev_harness.progress import ProgressTracker, TurnSignals, verify_final
 
         state = HarnessState()
-        event_loop = asyncio.get_event_loop()
+        event_loop = asyncio.get_running_loop() if hasattr(asyncio, 'get_running_loop') else asyncio.get_event_loop()
         force_final_next = False
         stalled_tool_batches = 0
         seen_evidence: set[str] = set()
         empty_completion_retries = 0
         pending_todos = []
         plan_continuations = 0
+        offer_continuations = 0
+        consecutive_length_continuations = 0
+        # Reinforcement: a reward per turn, the stuck lever it drives, and one
+        # verifier/corrector round on the final answer (dev_harness/progress.py).
+        tracker = ProgressTracker()
+        stuck_report = None
+        corrected = False
+        todos_done = 0
+        task_text = next((t.content for t in reversed(history.turns) if isinstance(t, UserMessage)), "")
 
         for _ in range(self.max_iterations):
             state.turn += 1
+
+            # --- steering: what the user sent while the last turn ran ---
+            steer = steering() if steering else []
+            if steer:
+                from dev_harness.steering import as_user_turn
+                history.add_user(as_user_turn(steer))
+                task_text = as_user_turn(steer)
+                tracker.rearm()
+                force_final_next = False
+                for msg in steer:
+                    yield StreamChunk(type="status", data={"type": "steer", "content": f"Steering received: {msg}"}, content=f"Steering received: {msg}")
 
             # --- one model turn (blocking call + escalation, off the event loop) ---
             final_turn = force_final_next or state.turn == self.max_iterations
@@ -180,14 +237,47 @@ class DevHarness:
             completion = getattr(result, "provider_metadata", {}) or {}
             incomplete = completion.get("stream_complete") is False or completion.get("done_reason") == "length"
             if incomplete:
-                if result.text:
-                    yield StreamChunk(type="content", content=result.text)
+                if not streaming and result.text:
+                    for i in range(0, len(result.text), _STREAM_CHUNK_SIZE):
+                        yield StreamChunk(type="content", content=result.text[i : i + _STREAM_CHUNK_SIZE])
+                has_output = bool(
+                    (result.text or "").strip()
+                    or str(completion.get("reasoning_text") or "").strip()
+                    or completion.get("partial_tool_calls")
+                    or result.tool_calls
+                )
+                if (
+                    completion.get("done_reason") == "length"
+                    and has_output
+                    and consecutive_length_continuations < _MAX_LENGTH_CONTINUATIONS
+                    and state.turn < self.max_iterations
+                ):
+                    consecutive_length_continuations += 1
+                    partial_note = result.text or ""
+                    reasoning_tail = str(completion.get("reasoning_text") or "").strip()[-1500:]
+                    if not partial_note and reasoning_tail:
+                        partial_note = f"[Internal reasoning before output limit]\n{reasoning_tail}"
+                    history.add_assistant(partial_note)
+                    history.add_user(
+                        "Your previous turn reached the per-turn output token limit before completing. "
+                        "Keep internal reasoning concise, execute the next required tool call or continue "
+                        "your response directly from where you left off without repeating earlier sections."
+                    )
+                    if checkpoint is not None:
+                        await checkpoint("running", state.turn, [], "")
+                    yield StreamChunk(
+                        type="status",
+                        content="Turn reached output token limit — continuing automatically.",
+                    )
+                    continue
                 reason = "output token limit reached" if completion.get("done_reason") == "length" else "provider stream ended without a completion packet"
                 if checkpoint is not None:
                     await checkpoint("failed", state.turn, [], reason)
                 yield StreamChunk(type="model_metadata", data=completion)
                 yield StreamChunk(type="error", content=f"Incomplete model output: {reason}. Partial output is preserved; the task is not complete.")
                 return
+
+            consecutive_length_continuations = 0
 
             if final_turn and result.tool_calls:
                 logger.warning("[dev_harness] model requested tools on reserved final turn; suppressing them")
@@ -220,8 +310,8 @@ class DevHarness:
                 _checkpoint_call(call, index)
                 for index, call in enumerate(result.tool_calls)
             ]
-            continue_plan = bool(pending_todos) and not result.tool_calls and not final_turn and plan_continuations < 2
-            checkpoint_status = "awaiting_tools" if pending_tools else "running" if continue_plan else "needs_input" if pending_todos else "completed"
+            continue_plan = bool(pending_todos) and not result.tool_calls and not final_turn and plan_continuations < _MAX_PLAN_CONTINUATIONS
+            checkpoint_status = "awaiting_tools" if pending_tools else "running"
             if checkpoint is not None and not await checkpoint(
                 checkpoint_status, state.turn, pending_tools, ""
             ):
@@ -232,22 +322,72 @@ class DevHarness:
                 return
 
             # Stream any assistant prose (preamble before tools, or the final answer).
-            if result.text:
+            if result.text and result.tool_calls:
                 for i in range(0, len(result.text), _STREAM_CHUNK_SIZE):
                     yield StreamChunk(type="content", content=result.text[i : i + _STREAM_CHUNK_SIZE])
 
             if not result.tool_calls:
+                if stuck_report is not None:
+                    if checkpoint is not None:
+                        await checkpoint("needs_input", state.turn, [], "Progress stalled")
+                    if result.text:
+                        yield StreamChunk(type="content", content=result.text)
+                    yield _stuck_card(stuck_report, pending_todos)
+                    return
+                if (self.synthesis_level != "off"
+                        and result.text.strip()):
+                    verdict = verify_final(task_text, result.text)
+                    if re.search(r"\b(looping|repeating|repeat|already tried|already told)\b", task_text, re.I):
+                        from difflib import SequenceMatcher
+                        prior = next((t.content for t in reversed(history.turns[:-1]) if isinstance(t, AssistantMessage) and t.content.strip()), "")
+                        normalize = lambda value: " ".join(re.findall(r"\w+", value.casefold()))
+                        if len(result.text) >= 160 and prior and SequenceMatcher(None, normalize(prior), normalize(result.text)).ratio() >= 0.8:
+                            verdict = {"passed": False, "score": 0, "reason": "The answer repeats advice the user rejected. Inspect new evidence or explain the concrete blocker."}
+                    yield StreamChunk(type="reward", content="", data={"type": "reward", "stage": "verifier", "turn": state.turn, **verdict})
+                    if not verdict["passed"]:
+                        yield StreamChunk(type="status", content="Draft did not pass verification.", data={"type": "generation_rejected"})
+                        if corrected or final_turn:
+                            if checkpoint is not None:
+                                await checkpoint("failed", state.turn, [], verdict["reason"])
+                            yield StreamChunk(type="error", content="Answer verification failed: " + verdict["reason"])
+                            return
+                        corrected = True
+                        history.add_user("A check of your answer found a problem: " + verdict["reason"]
+                                         + ". Correct the answer: fix what the check found and give the complete answer again.")
+                        yield StreamChunk(type="status", content="Checking the answer found a problem; correcting it.")
+                        continue
                 if continue_plan:
                     plan_continuations += 1
                     history.add_user("The task plan still contains unfinished items: " + "; ".join(pending_todos)
                         + ". Continue the authorized work with tools and update TodoWrite as work completes. If blocked or awaiting a user decision, explain the blocker explicitly.")
                     yield StreamChunk(type="status", content="Continuing unfinished task-plan items.")
                     continue
+                # An offer ("Would you like me to…?") is not a finished task: the model is
+                # handing back a turn it could take itself, which is why the user kept
+                # having to type "continue". Take it, within the reward and the ceiling;
+                # a real decision (a choice of approach, missing information) still ends
+                # the turn because it is not phrased as an offer.
+                if (not final_turn and offer_continuations < _MAX_OFFER_CONTINUATIONS
+                        and state.turn < self.max_iterations and _ends_with_offer(result.text)):
+                    offer_continuations += 1
+                    history.add_user(
+                        "Yes, go ahead. Keep working on the original request with the most useful next step, "
+                        "without asking first. Stop to ask only when a decision is genuinely mine: a choice "
+                        "between approaches, something risky or irreversible, or information you can't find.")
+                    yield StreamChunk(type="status", content="Continuing without waiting for a reply.")
+                    continue
+                if checkpoint is not None and not await checkpoint("needs_input" if pending_todos else "completed", state.turn, [], ""):
+                    yield StreamChunk(type="error", content="Durable checkpoint unavailable; final answer was not accepted.")
+                    return
+                if result.text:
+                    for i in range(0, len(result.text), _STREAM_CHUNK_SIZE):
+                        yield StreamChunk(type="content", content=result.text[i : i + _STREAM_CHUNK_SIZE])
                 if pending_todos:
                     yield StreamChunk(type="status", content="This response leaves unfinished task-plan items.", data={"type": "task_incomplete", "pending": pending_todos})
                 return
 
             # --- execute tool calls ---
+            signals = TurnSignals()
             tool_results: list[ToolResult] = []
             batch_added_evidence = False
             batch_only_failures = True
@@ -311,6 +451,19 @@ class DevHarness:
                             tool_name=call.name,
                             tool_call_id=call.call_id,
                         )
+                        if call.name == "install_tool":
+                            # A rejected install stops the run: confirm it and restate the
+                            # request, rather than letting the model look for another way in.
+                            from dev_harness.install_guard import rejection_reply
+                            reply = rejection_reply(call.args)
+                            if decision == "timeout":
+                                reply = reply.replace("you rejected installing", "the install request timed out for", 1)
+                            history.add_tool_results([ToolResult(call_id=call.call_id, name=call.name, output=denied, is_error=True)])
+                            history.add_assistant(reply)
+                            if checkpoint is not None:
+                                await checkpoint("completed", state.turn, [], "")
+                            yield StreamChunk(type="content", content=reply)
+                            return
                         tool_results.append(
                             ToolResult(call_id=call.call_id, name=call.name, output=denied, is_error=True)
                         )
@@ -325,7 +478,13 @@ class DevHarness:
                     output, extra_chunks = raw, ()
                 for ec in extra_chunks:
                     if ec.type == "todo" and isinstance(ec.data, dict):
-                        pending_todos = [str(item.get("content", "")) for item in ec.data.get("todos", []) if isinstance(item, dict) and item.get("status") != "completed"]
+                        items = [item for item in ec.data.get("todos", []) if isinstance(item, dict)]
+                        pending_todos = [str(item.get("content", "")) for item in items if item.get("status") != "completed"]
+                        done_now = sum(1 for item in items if item.get("status") == "completed")
+                        signals.todos_completed += max(0, done_now - todos_done)
+                        todos_done = done_now
+                    if ec.type == "file_change":
+                        signals.files_changed += 1
                     yield ec
                 yield StreamChunk(
                     type="tool_result",
@@ -335,27 +494,48 @@ class DevHarness:
                 )
                 tool_results.append(
                     ToolResult(call_id=call.call_id, name=call.name, output=output,
-                               is_error=_tool_output_failed(output))
+                               is_error=_tool_output_failed(output, call.name))
                 )
-                failed = _tool_output_failed(output)
+                failed = _tool_output_failed(output, call.name)
                 batch_only_failures = batch_only_failures and failed
-                if not failed and call.name not in {"TodoWrite", "todo_write"}:
+                planning_call = call.name in {"TodoWrite", "todo_write"}
+                if not planning_call and tracker.repeated(call.name, call.args):
+                    signals.repeated_calls += 1
+                if failed and not planning_call:
+                    signals.failures.append((call.name, output))
+                if not failed and not planning_call:
                     fingerprint = _evidence_fingerprint(output)
                     if fingerprint not in seen_evidence:
                         seen_evidence.add(fingerprint)
                         batch_added_evidence = True
+                        signals.new_evidence += 1
 
             history.add_tool_results(tool_results)
+            # A batch that only updates the plan is neither progress nor a stall: writing
+            # TodoWrite used to count toward giving up, so one failed command right after
+            # planning ended the run before any of the plan was attempted.
+            planning_only = bool(result.tool_calls) and all(
+                call.name in {"TodoWrite", "todo_write"} for call in result.tool_calls)
             no_progress = batch_only_failures or not batch_added_evidence
-            stalled_tool_batches = stalled_tool_batches + 1 if no_progress else 0
-            threshold = _SYNTHESIS_LEVELS[self.synthesis_level]
-            if threshold is not None and stalled_tool_batches >= threshold and state.turn < self.max_iterations:
+            if not planning_only:
+                stalled_tool_batches = stalled_tool_batches + 1 if no_progress else 0
+            signals.planning_only = planning_only
+            reward = tracker.record(signals)
+            yield StreamChunk(type="reward", content="", data={
+                "type": "reward", "stage": "turn", "turn": state.turn, "reward": round(reward, 2),
+                "average": round(tracker.ema, 2), "new_evidence": signals.new_evidence,
+                "todos_completed": signals.todos_completed, "files_changed": signals.files_changed,
+                "failures": len(signals.failures), "repeated_calls": signals.repeated_calls,
+            })
+            # The stuck lever: the reward has stayed flat or negative long enough that more
+            # turns are guesses. Summarize what is known, then let the user decide.
+            if (self.synthesis_level != "off" and stuck_report is None and tracker.stuck()
+                    and state.turn < self.max_iterations):
+                stuck_report = tracker.diagnosis()
                 force_final_next = True
-                yield StreamChunk(
-                    type="synthesis_triggered",
-                    content="Recent tool calls added no new evidence; synthesizing the findings next.",
-                    data={"level": self.synthesis_level, "reason": "diminishing_returns", "stalled_batches": stalled_tool_batches},
-                )
+                yield StreamChunk(type="stuck", content=f"I'm not making progress: {stuck_report['reason']}. "
+                                  "I'll summarize what I have, then ask how you'd like to continue.",
+                                  data={"type": "stuck", **stuck_report})
             if checkpoint is not None and not await checkpoint("running", state.turn, [], ""):
                 yield StreamChunk(
                     type="error",
@@ -373,3 +553,24 @@ class DevHarness:
                 "failed", self.max_iterations, [],
                 "Agentic loop iteration budget exhausted.",
             )
+
+
+def _stuck_card(report: dict, pending_todos: list) -> StreamChunk:
+    """The stuck lever's question to the user, on the existing clarification card."""
+    left = f" {len(pending_todos)} plan step{'s' if len(pending_todos) != 1 else ''} still open." if pending_todos else ""
+    return StreamChunk(type="clarification_card", content="I'm stuck. How would you like to continue?", data={
+        "clarification": {
+            "question": "I'm stuck. How would you like to continue?",
+            "context": f"Why: {report['reason']}.{left}",
+            "options": [
+                {"label": "Continue with a tweak", "value": report["tweak"],
+                 "description": "Keep going, with the change described here"},
+                {"label": "Continue as is", "value": "Continue the plan as it was.",
+                 "description": "Keep going without changes"},
+                {"label": "Stop here", "value": "Stop here. I'll take it from here; don't make further changes.",
+                 "description": "End the run and hand it back to you"},
+            ],
+            "allow_freetext": True,
+            "card_type": "stuck",
+        },
+    })

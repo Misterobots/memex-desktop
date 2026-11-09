@@ -85,7 +85,7 @@ export type MemexMode =
  */
 export const MODE_FLAGS: Record<MemexMode, Record<string, boolean>> = {
   chat:     {},
-  code:     { dev_mode: true, code_coordinator: true },
+  code:     { dev_mode: true },
   // Collective is perspective research: the coordinator only enters Perspective
   // Research Mode when it is orchestrating (swarm_mode) *and* asked to research
   // (research_mode). Either flag on its own yields a build loop or a single

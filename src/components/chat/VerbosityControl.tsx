@@ -1,3 +1,5 @@
+import { useCallback, useRef, useState } from "react";
+import { useDismiss } from "../../lib/use-dismiss";
 import { defaultRunPreferences, sessionScopeKey, useStore } from "../../lib/store";
 import { pushSession } from "../../lib/conv-sync";
 import type { ChatDisplayMode, ExperienceId, OutputDetail, ReasoningEffort, ReasoningSummary } from "../../types/memex";
@@ -27,6 +29,9 @@ export function VerbosityControl({ experience, workspaceKey }: { experience: Exp
 export function RunControls({ experience, workspaceKey }: { experience: ExperienceId; workspaceKey?: string }) {
   const { workspaceRunPreferences, setWorkspaceRunPreferences, setWorkspaceDisplayMode } = useStore();
   const preferences = workspaceRunPreferences[sessionScopeKey(experience, workspaceKey)] ?? defaultRunPreferences;
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDetailsElement>(null);
+  useDismiss(open, useCallback(() => setOpen(false), []), ref);
   const updateSummary = (reasoningSummary: ReasoningSummary) => {
     setWorkspaceRunPreferences(experience, workspaceKey, { reasoningSummary });
     const displayMode: ChatDisplayMode = reasoningSummary === "detailed" ? "thought"
@@ -34,7 +39,7 @@ export function RunControls({ experience, workspaceKey }: { experience: Experien
       : reasoningSummary === "none" ? "none" : "normal";
     setWorkspaceDisplayMode(experience, workspaceKey, displayMode);
   };
-  return <details className="relative">
+  return <details ref={ref} open={open} onToggle={(event) => setOpen(event.currentTarget.open)} className="relative">
     <summary className="list-none cursor-pointer rounded-md border border-border/60 bg-surface px-2 py-1 text-xs text-muted hover:text-text">Run controls</summary>
     <div className="absolute bottom-full right-0 z-50 mb-2 w-72 rounded-xl border border-border/70 bg-canvas p-3 shadow-2xl">
       <p className="mb-2 text-[10px] font-medium uppercase tracking-wider text-muted">This workspace</p>

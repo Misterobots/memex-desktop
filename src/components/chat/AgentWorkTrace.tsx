@@ -126,7 +126,7 @@ function WorkerEventList({ events }: { events: MessageEvent[] }) {
   });
   const visible = shown.slice(-visibleCount);
   return <>
-    {shown.length > visible.length && <button type="button" onClick={() => setVisibleCount((count) => count + 12)} className="mb-1 text-[10px] text-accent hover:underline">Show {shown.length - visible.length} earlier updates</button>}
+    {shown.length > visible.length && <button type="button" onClick={() => setVisibleCount((count) => count + 12)} className="mb-1 text-[0.714rem] text-accent hover:underline">Show {shown.length - visible.length} earlier updates</button>}
     <ol className="ml-3.5 border-l border-border/60 pl-2.5 pb-1.5 text-muted">
       {visible.length ? visible.map((event, index) => {
         if (thinkingText(event) !== undefined) return <li key={index}><ModelThinking events={[event]} /></li>;
@@ -136,8 +136,8 @@ function WorkerEventList({ events }: { events: MessageEvent[] }) {
           && event.data?.safe_summary === true;
         if (isSafeSummary) return <li key={index} className="py-0.5 leading-5">
           <details className="text-xs">
-            <summary className="cursor-pointer text-blue-100">Progress summary</summary>
-            <p className="ml-2 mt-1 border-l border-blue-300/35 pl-2 text-muted">{event.content}</p>
+            <summary className="cursor-pointer text-text">Progress summary</summary>
+            <p className="ml-2 mt-1 border-l border-accent/35 pl-2 text-muted">{event.content}</p>
           </details>
         </li>;
         const tool = activityPresentation(event);
@@ -156,7 +156,7 @@ function WorkerEventList({ events }: { events: MessageEvent[] }) {
   </>;
 }
 
-export function AgentWorkTrace({ events, active }: { events: MessageEvent[]; active: boolean }) {
+export function AgentWorkTrace({ events, active, collapsed = false }: { events: MessageEvent[]; active: boolean; /** The plan checklist already shows progress; keep the roster closed. */ collapsed?: boolean }) {
   const agents = agentWorkFromEvents(events);
   if (!agents.length) return null;
   const working = agents.filter((agent) => agent.state === "working").length;
@@ -186,9 +186,9 @@ export function AgentWorkTrace({ events, active }: { events: MessageEvent[]; act
   const roots = agents.filter((agent) => !agent.parentId || !knownIds.has(agent.parentId));
 
   return (
-    <details className="mt-3 border-t border-border/60 pt-2 text-xs" open={active}>
+    <details className="mt-3 border-t border-border/60 pt-2 text-xs" open={active && !collapsed}>
       <summary className="flex cursor-pointer list-none items-center gap-2 text-muted hover:text-text">
-        <span className="text-[10px] font-medium uppercase tracking-wider">Agents</span>
+        <span className="text-[0.714rem] font-medium uppercase tracking-wider">Agents</span>
         <span>{working ? `${working} working` : `${agents.length} recorded`}</span>
         <span className="ml-auto text-muted">›</span>
       </summary>

@@ -17,8 +17,8 @@ import {
   app, ipcMain, BrowserWindow, dialog, shell, safeStorage,
 } from "electron";
 import {
-  readFileSync, writeFileSync, readdirSync, statSync, mkdirSync, existsSync, unlinkSync, realpathSync,
-  rmSync, renameSync, copyFileSync, cpSync,
+  readFileSync, writeFileSync, readdirSync, mkdirSync, existsSync, unlinkSync, realpathSync,
+  renameSync, promises as fsPromises,
 } from "fs";
 import { exec, execFile }      from "child_process";
 import { promisify } from "util";
@@ -71,6 +71,7 @@ import { discoverUnrealInstalls, validateUnrealRoot } from "./unreal-engine";
 import type { SkillApprovalContext, SkillApprovalStore } from "./skill-approval-store";
 import { scanApprovedLocalSkills } from "./local-skill-scan";
 import { ManagedGpuLaneManager } from "./gpu-lanes";
+import { installDialog } from "./install-approval";
 
 const execAsync = promisify(exec);
 const execFileAsync = promisify(execFile);
@@ -333,62 +334,68 @@ export function registerAllIpc(ctx: IpcContext): void {
   // ── File system (workspace-gated) ─────────────────────────────────────────
   ipcMain.handle("fs:readFile", async (_e, path: string) => {
     if (!await firewall.checkRead(path, getMain())) throw new Error("Permission denied");
-    return readFileSync(path, "utf-8");
+    return fsPromises.readFile(path, "utf-8");
   });
   ipcMain.handle("fs:readFileBase64", async (_e, path: string) => {
     if (!await firewall.checkRead(path, getMain())) throw new Error("Permission denied");
-    return readFileSync(path).toString("base64");
+    const buf = await fsPromises.readFile(path);
+    return buf.toString("base64");
   });
   ipcMain.handle("fs:stat", async (_e, path: string) => {
     if (!await firewall.checkRead(path, getMain())) throw new Error("Permission denied");
-    const stat = statSync(path);
+    const stat = await fsPromises.stat(path);
     return { mtimeMs: stat.mtimeMs, size: stat.size };
   });
   ipcMain.handle("fs:previewWrite", async (_e, path: string) => {
     // Returns current file content so the renderer can show a diff before committing.
     // No permission check here — this is a read for preview only, not a write.
-    try { return readFileSync(path, "utf-8"); } catch { return ""; }
+    try { return await fsPromises.readFile(path, "utf-8"); } catch { return ""; }
   });
   ipcMain.handle("fs:writeFile", async (_e, path: string, content: string) => {
     if (!await firewall.checkWrite(path, getMain())) throw new Error("Permission denied");
-    writeFileSync(path, content, "utf-8");
+    await fsPromises.writeFile(path, content, "utf-8");
   });
   ipcMain.handle("fs:readDir", async (_e, path: string) => {
     if (!await firewall.checkRead(path, getMain())) throw new Error("Permission denied");
-    return readdirSync(path).map((name) => {
-      const full = join(path, name);
-      return { name, path: full, isDir: statSync(full).isDirectory() };
-    });
+    const dirents = await fsPromises.readdir(path, { withFileTypes: true });
+    return Promise.all(dirents.map(async (dirent) => {
+      const full = join(path, dirent.name);
+      let isDir = dirent.isDirectory();
+      if (dirent.isSymbolicLink()) {
+        try { isDir = (await fsPromises.stat(full)).isDirectory(); } catch { isDir = false; }
+      }
+      return { name: dirent.name, path: full, isDir };
+    }));
   });
   ipcMain.handle("fs:mkdir", async (_e, path: string) => {
     if (!await firewall.checkMkdir(path, getMain())) throw new Error("Permission denied");
-    mkdirSync(path, { recursive: true });
+    await fsPromises.mkdir(path, { recursive: true });
   });
   ipcMain.handle("fs:delete", async (_e, path: string) => {
     if (!await firewall.checkWrite(path, getMain())) throw new Error("Permission denied");
     if (!existsSync(path)) return false;
-    const stat = statSync(path);
+    const stat = await fsPromises.stat(path);
     if (stat.isDirectory()) {
-      rmSync(path, { recursive: true, force: true });
+      await fsPromises.rm(path, { recursive: true, force: true });
     } else {
-      unlinkSync(path);
+      await fsPromises.unlink(path);
     }
     return true;
   });
   ipcMain.handle("fs:rename", async (_e, oldPath: string, newPath: string) => {
     if (!await firewall.checkWrite(oldPath, getMain())) throw new Error("Permission denied");
     if (!await firewall.checkWrite(newPath, getMain())) throw new Error("Permission denied");
-    renameSync(oldPath, newPath);
+    await fsPromises.rename(oldPath, newPath);
     return true;
   });
   ipcMain.handle("fs:copy", async (_e, srcPath: string, destPath: string) => {
     if (!await firewall.checkRead(srcPath, getMain())) throw new Error("Permission denied");
     if (!await firewall.checkWrite(destPath, getMain())) throw new Error("Permission denied");
-    const stat = statSync(srcPath);
+    const stat = await fsPromises.stat(srcPath);
     if (stat.isDirectory()) {
-      cpSync(srcPath, destPath, { recursive: true });
+      await fsPromises.cp(srcPath, destPath, { recursive: true });
     } else {
-      copyFileSync(srcPath, destPath);
+      await fsPromises.copyFile(srcPath, destPath);
     }
     return true;
   });
@@ -637,6 +644,13 @@ export function registerAllIpc(ctx: IpcContext): void {
   }) => {
     const main = getMain();
     if (!main) return { approved: false, scope: "once" as const };
+    // Installing software is reviewed every time, as a form: never a remembered grant,
+    // never "auto-approve" (runtime/agents/dev_harness/install_guard.py).
+    if (opts.toolName === "install_tool") {
+      main.show(); main.focus();
+      const { response } = await dialog.showMessageBox(main, installDialog(opts.toolInput));
+      return { approved: response === 0, scope: "once" as const };
+    }
     const owner = getCurrentUid();
     const workspaceKey = JSON.stringify(firewall.getPolicy().roots.slice().sort());
     const stored = permissions.isApproved(owner, workspaceKey, opts.toolName);
@@ -720,11 +734,14 @@ export function registerAllIpc(ctx: IpcContext): void {
   });
   ipcMain.handle("config:requireWizard", () => config.requireWizard());
   ipcMain.handle("config:setActive", async (_e, id: string) => {
+    const previous = config.getActiveId();
     const ok = config.setActive(id);
     if (ok) {
       getMain()?.webContents.send("config:changed", config.getActivePublic());
       startHealthLoop();
-      await harness?.restartForProfile();
+      // Re-selecting the profile already in use changes nothing the runtime reads, so
+      // it must not restart (and drop any run in flight).
+      if (id !== previous) await harness?.restartForProfile(`the active profile changed from ${previous} to ${id}`);
     }
     return ok;
   });
@@ -1292,7 +1309,7 @@ export function registerAllIpc(ctx: IpcContext): void {
     config.setActive(profile.id);
     getMain()?.webContents.send("config:changed", config.getActivePublic());
     startHealthLoop();
-    await harness?.restartForProfile();
+    await harness?.restartForProfile("a profile was saved from setup");
     return profile;
   });
 

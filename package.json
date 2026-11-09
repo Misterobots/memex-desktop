@@ -1,6 +1,6 @@
 {
   "name": "memex-desktop",
-  "version": "0.1.173",
+  "version": "0.1.198",
   "description": "Memex Desktop — local-first AI development harness",
   "author": "Misterobots",
   "main": "dist-electron/main.js",
@@ -67,6 +67,7 @@
         "filter": [
           "**/*",
           "!scratchpad/**",
+          "!context_sessions/**",
           "!**/__pycache__/**",
           "!**/*.pyc"
         ]

@@ -836,4 +836,27 @@ describe("ModelPickerPopover — gateway models", () => {
     await waitFor(() => expect(screen.getByText(/nothing here to load into VRAM/i)).toBeTruthy());
     expect(screen.queryByRole("button", { name: /pre-load/i })).toBeNull();
   });
+
+  it("offers no VRAM preload for a saved provider-key model after a fresh launch", async () => {
+    // The real failure: the pick was saved without a source, the gateway list had not
+    // loaded, and another model sat in VRAM, so the picker offered to load an
+    // OpenRouter model into the local GPU.
+    useLocalEngines(async () => [engineRow(OLLAMA, "qwen3:14b")]);
+    window.memex!.config.getActive = vi.fn().mockResolvedValue({ ...LOCAL_PROFILE, defaultModel: "qwen/qwen3-coder-next" });
+    apiFetch.mockResolvedValue(modelsPayload([]));
+    window.memex!.ollama!.getLoadedModels = vi.fn().mockResolvedValue([{ name: "llama-guard3:1b", sizeGb: 5.6, vramGb: 5.6 }]);
+    window.memex!.vault = {
+      list: async () => [{ id: "openrouter", adapter: "openai", kind: "api", label: "OpenRouter", baseUrl: "https://openrouter.ai/api/v1",
+        models: [{ id: "qwen/qwen3-coder-next", pricing: { inputPerM: 0.2, outputPerM: 0.8 } }], selected: ["qwen/qwen3-coder-next"], importedAt: "" }],
+      refresh: async () => null, usage: async () => [],
+    } as never;
+    window.dispatchEvent(new Event("memex:providers-synced"));
+
+    const user = userEvent.setup();
+    render(<ModelPickerPopover />);
+    await user.click(await screen.findByRole("button", { name: /qwen3-coder-next/i }));
+
+    await waitFor(() => expect(screen.getByText(/llama-guard3/i)).toBeTruthy());
+    await waitFor(() => expect(screen.queryByRole("button", { name: /pre-load/i })).toBeNull());
+  });
 });

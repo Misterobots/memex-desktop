@@ -94,3 +94,45 @@ def test_approval_endpoints_enforce_owner_and_reject_expired_requests(monkeypatc
                 raise AssertionError("expired approval succeeded")
             except HTTPException as error: assert error.status_code == 404
     asyncio.run(run())
+
+
+def test_task_subagent_applies_persona_and_framework(monkeypatch):
+    import dev_harness.loop
+    import dev_harness.router
+    source = Path(__file__).resolve().parents[1] / "agents" / "main.py"
+    tree = ast.parse(source.read_text(encoding="utf-8"))
+    node = next(n for n in tree.body if isinstance(n, ast.AsyncFunctionDef) and n.name == "_run_subagent")
+    namespace = {
+        "_asyncio": asyncio, "time": time, "logger": logging.getLogger(__name__),
+        "_build_dev_providers": lambda *args: (None, []),
+        "DEV_TOOL_DEFINITIONS": [], "_MAX_SUBAGENT_ITERS": 3,
+        "_brief": lambda value, limit=120: str(value)[:limit],
+    }
+    exec(compile(ast.Module(body=[node], type_ignores=[]), str(source), "exec"), namespace)
+
+    captured_history = []
+    class Harness:
+        def __init__(self, **kwargs): pass
+        async def run(self, history, *args, **kwargs):
+            captured_history.append(history)
+            yield StreamChunk(type="content", content="Verified properly")
+
+    monkeypatch.setattr(dev_harness.loop, "DevHarness", Harness)
+    monkeypatch.setattr(dev_harness.router, "ModelRouter", lambda **kwargs: None)
+
+    async def run():
+        seen = asyncio.Queue()
+        task = asyncio.create_task(namespace["_run_subagent"](
+            "owner", "model", "Verify code", "Check edge cases", "verifier", None,
+            event_sink=seen.put_nowait, framework="falsification"
+        ))
+        summary, _ = await asyncio.wait_for(task, 1)
+        assert summary == "Verified properly"
+        assert len(captured_history) == 1
+        subagent_system = captured_history[0].system
+        assert "YOUR ASSIGNED FRAMEWORK: Falsification Testing" in subagent_system
+        assert "LICENSED MOVES" in subagent_system
+        first_event = await seen.get()
+        assert first_event.data["framework"] == "falsification"
+        assert first_event.data["role"] == "verifier"
+    asyncio.run(run())

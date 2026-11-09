@@ -239,3 +239,16 @@ def test_recheck_preserves_goal_and_criteria_when_evidence_overlaps_them():
     assert "Work Product:\nUpdated evidence" in prompt
     assert "Root: /workspace/app" in prompt
     assert prompt.count("Updated evidence") == 1
+
+
+def test_code_worker_preserves_original_scope_and_prior_execution_evidence():
+    prompt = orchestrator._code_worker_prompt(
+        "Only create /tmp/test; do not scaffold; clean up afterwards",
+        "Write the script", "Use the temporary directory from step 1",
+        '{"tool_name":"run_command","output":"/tmp/test-abc"}',
+    )
+    assert "Only create /tmp/test; do not scaffold; clean up afterwards" in prompt
+    assert "/tmp/test-abc" in prompt
+    assert "Use only tools actually provided" in prompt
+    assert "build_web_app" not in prompt
+    assert "not the other workers' steps" in prompt

@@ -500,6 +500,7 @@ def chat_swarm(
     host_path: str | None = None,
     role_models: dict | None = None,
     role_routes: dict | None = None,
+    code_coordinator: bool = False,
 ):
     """Generator: yield status/message/error events for the UI."""
     AGENT_STATE.labels(agent_name="Router").set(2)
@@ -979,7 +980,12 @@ def chat_swarm(
         # ---------------------------------------------------------------------------
         # Intent routing
         # ---------------------------------------------------------------------------
-        if swarm_mode:
+        if code_coordinator:
+            intent = "COORDINATE"
+            confidence = 1.0
+            reasoning = "Code coordinator requested"
+            yield {"type": "status", "content": "Code: starting coordinator and workers..."}
+        elif swarm_mode:
             # Fast keyword scan to protect media intents without a full LLM router call.
             # The full route() call (tier-4 LLM) can take 5–30 s when qwen3:8b is cold
             # (evicted from VRAM by a prior 30B inference).  We use two sub-millisecond
@@ -1110,7 +1116,7 @@ def chat_swarm(
         # this broader, unqualified substring list has no negation/context awareness and would
         # otherwise clobber a correct swarm_mode decision on any prompt that merely mentions one
         # of these words for any reason (e.g. "this is a real refactor, not a prototype").
-        if not swarm_mode and any(kw in _lower for kw in _design_keywords) and intent not in ("IMAGE", "ACTION_FIGURE"):
+        if not (swarm_mode or code_coordinator) and any(kw in _lower for kw in _design_keywords) and intent not in ("IMAGE", "ACTION_FIGURE"):
             intent = "DESIGN"; confidence = 0.95; reasoning = "Keyword override: design/UI keywords"
         if _lower.strip().startswith("/standardize-doc"):
             intent = "DOC_STANDARDS"; confidence = 1.0; reasoning = "Slash command: /standardize-doc"
@@ -1372,6 +1378,7 @@ def chat_swarm(
             "solving_corrector_n_passes": solving_corrector_n_passes,
             "solving_corrector_max_time": solving_corrector_max_time,
             "swarm_mode": swarm_mode,
+            "code_coordinator": code_coordinator,
             "context_profile": context_profile,
             "role_models": role_models or {},
             "role_routes": role_routes or {},

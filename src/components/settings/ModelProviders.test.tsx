@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { ModelProviders } from "./ModelProviders";
 import type { ProviderCatalog } from "../../lib/desktop";
 
@@ -78,6 +78,34 @@ afterEach(() => {
 });
 
 describe("ModelProviders", () => {
+  it("recovers on readiness and ignores an older response after profile change", async () => {
+    let ready: (status: { state: string }) => void = () => {};
+    let changed: () => void = () => {};
+    let finishOld: (value: typeof CATALOG) => void = () => {};
+    const offReady = vi.fn();
+    const offProfile = vi.fn();
+    const request = vi.fn()
+      .mockResolvedValueOnce({ providers: [], reason: "startup fetch failed", checkedAt: "" })
+      .mockImplementationOnce(() => new Promise(resolve => { finishOld = resolve; }))
+      .mockResolvedValueOnce(CATALOG);
+    window.memex = {
+      providers: { catalog: request },
+      harness: { onStatus: (cb: typeof ready) => { ready = cb; return offReady; } },
+      config: { onChange: (cb: typeof changed) => { changed = cb; return offProfile; } },
+    } as unknown as typeof window.memex;
+    const view = render(<ModelProviders />);
+    await waitFor(() => expect(screen.getByText(/startup fetch failed/)).toBeTruthy());
+    act(() => ready({ state: "ready" }));
+    act(() => changed());
+    await waitFor(() => expect(screen.getByText("NVIDIA NIM")).toBeTruthy());
+    await act(async () => finishOld({ providers: [], reason: "startup fetch failed", checkedAt: "" }));
+    expect(screen.queryByText(/startup fetch failed/)).toBeNull();
+    expect(screen.getByText("NVIDIA NIM")).toBeTruthy();
+    view.unmount();
+    expect(offReady).toHaveBeenCalledOnce();
+    expect(offProfile).toHaveBeenCalledOnce();
+  });
+
   it("lists each provider with the state the runtime actually reported", async () => {
     stubBridge({ catalog: async () => CATALOG });
     render(<ModelProviders />);

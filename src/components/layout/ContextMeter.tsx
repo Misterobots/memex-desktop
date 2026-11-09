@@ -13,7 +13,9 @@ import type { ChatMessage } from "../../types/memex";
  * the last 3 — important on mobile where long threads fill the window fast.
  */
 export function ContextMeter() {
-  const { activeSession, selectedModel, replaceMessages } = useStore();
+  const selectedModel = useStore((s) => s.selectedModel);
+  const replaceMessages = useStore((s) => s.replaceMessages);
+  const activeSession = useStore((s) => s.activeSession);
   const [win, setWin]   = useState<number | null>(null);
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -29,8 +31,10 @@ export function ContextMeter() {
   useEffect(() => {
     if (!open) return;
     const h = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false); };
+    const onEscape = (event: KeyboardEvent) => { if (event.key === "Escape") setOpen(false); };
     document.addEventListener("mousedown", h);
-    return () => document.removeEventListener("mousedown", h);
+    document.addEventListener("keydown", onEscape);
+    return () => { document.removeEventListener("mousedown", h); document.removeEventListener("keydown", onEscape); };
   }, [open]);
 
   const session = activeSession();

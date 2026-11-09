@@ -66,6 +66,19 @@ def canonical_role(role: str) -> str:
     return _ROLE_ALIASES.get(role_lower, role_lower)
 
 
+def _provider_for_model(model: str, uid: Optional[str]) -> str:
+    """Resolve provider ownership from the same registry/selection used by chat."""
+    try:
+        from providers.model_client import provider_of
+        return provider_of(model, str(uid or "")) or "ollama"
+    except Exception as exc:
+        logger.warning("Could not resolve provider for selected model %s: %s", model, exc)
+        # Store/registry failure is not evidence that a selected API model is
+        # local. Carry an unresolved provider to the adapter boundary, which
+        # fails closed instead of sending the id to an Ollama host.
+        return "unresolved"
+
+
 # Roles a coordination run may bind a model to. Kept as a constant because the
 # single-model path must bind *every* one of them: a role left out of the map
 # falls through to _SWARM_ROLE_ENV_MAP in for_role() and reloads the fan-out
@@ -191,10 +204,16 @@ class RoleModelSnapshot:
             if not isinstance(raw, dict) or not raw.get("requested_model"):
                 continue
             requested = str(raw["requested_model"])
+            provider = str(raw.get("provider") or "ollama")
+            # Older coordination checkpoints wrote the default Ollama label even
+            # for provider-owned ids. Re-resolve those bindings from the owner's
+            # saved provider selection so a resumed run cannot replay the bad route.
+            if provider == "ollama" and not raw.get("engine_kind"):
+                provider = _provider_for_model(requested, payload.get("owner_id"))
             models[canonical_role(str(role))] = RoleModelBinding(
                 requested_model=requested,
                 actual_model=str(raw.get("actual_model") or requested),
-                provider=str(raw.get("provider") or "ollama"),
+                provider=provider,
                 fallback=bool(raw.get("fallback", False)),
                 engine_id=str(raw["engine_id"]) if raw.get("engine_id") else None,
                 engine_kind=str(raw["engine_kind"]) if raw.get("engine_kind") else None,
@@ -263,6 +282,7 @@ def get_model_for_role(
 
 def _normalise_desktop_role_models(
     role_models: Optional[Mapping[str, str]],
+    uid: Optional[str] = None,
 ) -> dict[str, RoleModelBinding]:
     """Normalise a caller-supplied role->model map into bindings.
 
@@ -280,7 +300,7 @@ def _normalise_desktop_role_models(
         model = str(raw_model or "").strip()
         if role not in _SWARM_ROLES or not model:
             continue
-        bound[role] = RoleModelBinding(model, model)
+        bound[role] = RoleModelBinding(model, model, provider=_provider_for_model(model, uid))
     return bound
 
 
@@ -393,10 +413,13 @@ def snapshot_role_models(
     team-builder resolution rather than inventing a model â ``church.py`` passes
     ``None`` for UI tier labels like ``Home-AI-Swarm`` that are not Ollama ids.
     """
-    desktop = _normalise_desktop_role_models(role_models)
+    desktop = _normalise_desktop_role_models(role_models, uid)
     desktop.update(_normalise_desktop_role_routes(role_routes))
     if not team_builder_roles and selected_model:
-        binding = RoleModelBinding(selected_model, selected_model)
+        binding = RoleModelBinding(
+            selected_model, selected_model,
+            provider=_provider_for_model(selected_model, uid),
+        )
         models = {role: binding for role in _SWARM_ROLES}
         models.update(desktop)
         return RoleModelSnapshot(
@@ -409,7 +432,9 @@ def snapshot_role_models(
     for role in _SWARM_ROLES:
         default = _SWARM_ROLE_ENV_MAP.get(role)
         requested = get_model_for_role(uid, role, default=default)
-        models[role] = RoleModelBinding(requested, requested)
+        models[role] = RoleModelBinding(
+            requested, requested, provider=_provider_for_model(requested, uid),
+        )
     models.update(desktop)
     return RoleModelSnapshot(
         uid, models, context_profile,

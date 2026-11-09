@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PioneersView } from "./PioneersView";
 import type { MessageEvent } from "../../types/memex";
 
@@ -41,5 +41,18 @@ describe("Pioneers hierarchy interaction", () => {
     expect(screen.getByText("Conflict check is covered")).toBeTruthy();
     expect(screen.getAllByText("Compared the persisted baseline").length).toBeGreaterThan(0);
     expect(screen.getByRole("button", { name: "Close pioneer details" })).toBeTruthy();
+  });
+
+  it("offers Pop out alongside Agent Dock only when a pop-out handler is supplied", async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(<PioneersView events={events} active={false} embedded />);
+    expect(screen.queryByRole("button", { name: "Pop out" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Agent Dock" })).toBeTruthy();
+
+    const onPopOut = vi.fn();
+    rerender(<PioneersView events={events} active={false} embedded onPopOut={onPopOut} />);
+    await user.click(screen.getByRole("button", { name: "Pop out" }));
+    expect(onPopOut).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("button", { name: "Agent Dock" })).toBeTruthy();
   });
 });

@@ -15,8 +15,10 @@ export function SettingsMenu() {
     const close = (event: MouseEvent) => {
       if (root.current && !root.current.contains(event.target as Node)) setOpen(false);
     };
+    const onEscape = (event: KeyboardEvent) => { if (event.key === "Escape") setOpen(false); };
     document.addEventListener("mousedown", close);
-    return () => document.removeEventListener("mousedown", close);
+    document.addEventListener("keydown", onEscape);
+    return () => { document.removeEventListener("mousedown", close); document.removeEventListener("keydown", onEscape); };
   }, []);
 
   useEffect(() => {

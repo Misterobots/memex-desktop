@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { RuntimeNodes } from "./RuntimeNodes";
 import type { RuntimeTopology } from "../../lib/desktop";
 
@@ -42,6 +42,34 @@ afterEach(() => {
 });
 
 describe("RuntimeNodes", () => {
+  it("recovers on readiness and ignores an older response after profile change", async () => {
+    let ready: (status: { state: string }) => void = () => {};
+    let changed: () => void = () => {};
+    let finishOld: (value: typeof TOPOLOGY) => void = () => {};
+    const offReady = vi.fn();
+    const offProfile = vi.fn();
+    const request = vi.fn()
+      .mockResolvedValueOnce({ nodes: [], reason: "startup fetch failed", checkedAt: "" })
+      .mockImplementationOnce(() => new Promise(resolve => { finishOld = resolve; }))
+      .mockResolvedValueOnce(TOPOLOGY);
+    window.memex = {
+      runtime: { nodes: request },
+      harness: { onStatus: (cb: typeof ready) => { ready = cb; return offReady; } },
+      config: { onChange: (cb: typeof changed) => { changed = cb; return offProfile; } },
+    } as unknown as typeof window.memex;
+    const view = render(<RuntimeNodes />);
+    await waitFor(() => expect(screen.getByText(/startup fetch failed/)).toBeTruthy());
+    act(() => ready({ state: "ready" }));
+    act(() => changed());
+    await waitFor(() => expect(screen.getByText("Lovelace")).toBeTruthy());
+    await act(async () => finishOld({ nodes: [], reason: "startup fetch failed", checkedAt: "" }));
+    expect(screen.queryByText(/startup fetch failed/)).toBeNull();
+    expect(screen.getByText("Lovelace")).toBeTruthy();
+    view.unmount();
+    expect(offReady).toHaveBeenCalledOnce();
+    expect(offProfile).toHaveBeenCalledOnce();
+  });
+
   it("lists each reported host with what it holds", async () => {
     const nodes = vi.fn().mockResolvedValue(TOPOLOGY);
     stubBridge({ nodes });

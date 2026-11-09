@@ -1708,3 +1708,503 @@ Final installed 0.1.165 navigation acceptance: after the user completed Permissi
 - Working tree review: broad existing user changes and untracked plans/tests remain; they were preserved. The task-created `.cache/runtime-test-deps` directory was removed after verification. No commit, installer, or installation was produced.
 - Live acceptance remains open: fresh listener/process inspection found no Memex/Ollama processes and no listeners on ports 8008 or 11434. The installed executable is `C:\Program Files\Memex Desktop\Memex Desktop\Memex Desktop.exe`, product version 0.1.173.0, SHA-256 `7226B138DD0082854D85B2DB844F16B4B425B49F609E85C3314EBA4A401FFADC`; it does not contain this uninstalled working diff. Therefore no live Gemma coordinator/worker/verifier request, interrupted desktop restart, or native UI inspection was performed. Exact in-flight model-generation continuation also remains outside this worker-boundary checkpoint contract.
 - Handoff: source behavior and deterministic restart/HTTP/renderer acceptance are verified; next acceptance gate is to run the installed updated build with runtime and Ollama online, interrupt an isolated Code coordination after a completed worker and during a second worker, then resume from the composer and inspect retained tool results, explicit replay, fresh verifier completion, and native status/thinking/tool rendering. Keep package/install identity separate from this source verification.
+
+### Provider routing and app-owned agent sandbox — active handoff (2026-11-04)
+- Objective: let API provider models selected in the desktop answer through their declared runtime adapter; make the app-owned per-session sandbox available for Code coordination without requiring Docker Desktop; retain bounded read-only project inspection when no sandbox engine is available.
+- Expected behavior: API keys stay encrypted in the desktop vault and are synchronized only to the active runtime; provider routing must use the selected provider/adapter or fail with an actionable provider-specific error, never silently ask Ollama to load a remote model. The sandbox setup is explicit, reports WSL/restart/setup/running states, and exposes an engine only after mutual-TLS health succeeds. Session containers have no host project mounts unless an existing explicitly authorized project mode calls for one. When an engine is absent, linked-project read/list/search is bounded and confined to the linked root, while every write/command path fails closed.
+- Acceptance evidence: routing tests cover selected remote model, provider key ownership, supported adapters, unsupported protocols, and no silent Ollama fallback; sandbox tests cover engine config, path conversion, isolated container creation, identity/network routing and teardown; read-only fallback tests cover traversal/symlinks, file/output limits, and rejection of all mutating tools. Packaged Windows/WSL setup and a native Code turn remain separate required acceptance.
+- Current source checkpoint: commits `ed1544b2` and `21cce6ff` add the desktop provider vault/importer, API model routing, per-session app-owned WSL/Podman engine, read-only fallback, pricing and usage display; `8400f038` corrects the fallback wording to “Memex sandbox”; `05c31e99` includes the surrounding runtime/UI/test changes. This continuation has focused source tests, a successful source build, and native sandbox setup in a disposable app profile, but no installer or provider-backed live turn.
+- Gap found during continuation: Claude Code and Codex are detected as local tools, but `syncVaultToRuntime` skips them and runtime `model_client` does not dispatch CLI adapters. The importer nevertheless tells the user to select their models to use. Keep discovery, but label those rows as detected-only and do not present model selection as active chat routing until a safe CLI execution contract is implemented and verified.
+- Follow-up source change: the importer now reports local CLI tools as detected-only, disables their model selection and Done action, and reserves the select-to-use instruction for API providers. Existing saved CLI selections are displayed as detected-only and are not treated as routed models. A new `ProviderImporter.test.tsx` covers this behavior.
+- Focused source verification (2026-11-04): `npx vitest run src/components/settings/ProviderImporter.test.tsx electron/__tests__/provider-vault.test.ts electron/__tests__/sandbox-pure.test.ts` passed, 3 files / 29 tests; `npm run typecheck` passed. Runtime `python -m pytest runtime/tests/test_model_client.py runtime/tests/test_provider_selection.py runtime/tests/test_session_sandbox.py runtime/tests/test_sandbox_engine.py runtime/tests/test_host_readonly.py` passed 41 with 6 skips. The skipped tests are the `model_client` tests requiring `phidata`/`phi`, absent from the host environment; provider-id classification/selection tests passed. No packaged setup or live provider/sandbox run was attempted because the current environment lacks the sandbox install marker/config and the API services are offline.
+- Environment inspection before setup (read-only, 2026-11-04): WSL 2 is installed (3.0.4.0); `memex-sandbox` exists and contains Alpine 3.20.3, Podman 5.2.5, and both Memex images. The normal profile's `%APPDATA%\\memex-desktop\\sandbox` had only the `wsl` directory, without `installed.json`, TLS client files, or engine config. Docker Desktop's Linux engine pipe is unavailable. No listener was found on 8008/8009/11434 and no Memex/Ollama process was running.
+- Safety correction and acceptance: `setupSandbox` no longer unregisters an existing distro. It validates an existing Alpine 3.20/Podman install, reuses it, skips Alpine base import if the base image exists, and leaves unknown/broken registered distros untouched with an actionable error. In a separate disposable app profile (`%TEMP%\\memex-sandbox-qa-20261104-1037`), the source-built 0.1.173 app's explicit SetupWizard control reused the existing distro, completed Podman/package and TLS setup, rebuilt `localhost/memex/dev-sandbox:1` from cache, wrote its app-side marker/config, and reported **Running**. The app's TLS ping passed; a separate Python Requests mTLS `GET /_ping` returned HTTP 200. A disposable Podman container ran as uid 1000 (`dev`) with `/workspace` empty and no host mounts; `podman run --rm` removed it. The QA Electron process was stopped afterward and its engine listener was confirmed closed. No distro was unregistered, no container remains, and the normal profile or SaltMedia project was not changed.
+- Focused source verification (2026-11-04): `npx vitest run src/components/settings/ProviderImporter.test.tsx electron/__tests__/provider-vault.test.ts electron/__tests__/sandbox-pure.test.ts electron/__tests__/sandbox-setup.test.ts` passed, 4 files / 30 tests; `npm run typecheck` and `npm run build:electron` passed. Runtime `python -m pytest runtime/tests/test_model_client.py runtime/tests/test_provider_selection.py runtime/tests/test_session_sandbox.py runtime/tests/test_sandbox_engine.py runtime/tests/test_host_readonly.py` passed 41 with 6 skips. The skipped tests are the `model_client` tests requiring `phidata`/`phi`, absent from the host environment; provider-id classification/selection tests passed. `git diff --check` passed.
+- Remaining acceptance: no package/installer or installed app was produced. The provider-routing live check remains blocked: agent runtime ports 8008/8009 are offline and no provider-backed request was sent. The Python Docker SDK / `phi` dependency needed to exercise the runtime's exact Docker-client path is absent on this host; the app's mTLS health and Podman CLI isolation path passed, but an end-to-end runtime-created session container was not exercised. Next: when the user runtime is online, test one low-risk provider-backed Code request in a clean disposable workspace, then exercise a session container through the runtime Docker SDK. Keep installed/native and provider-live claims separate from this source-build sandbox setup.
+- Routing defect diagnosis (2026-11-04): the latest Code session selected `inclusionai/ling-3.1-flash`, but `role_model_resolver` created selected-model bindings with the default `provider="ollama"`; `CoordinatorSession.host_for_role` then chose an Ollama host, and `coordination/devharness_worker.py` constructed `OllamaProvider` directly. The three coordinator JSON/chat helpers (`decomposer.py`, `frameworks.py`, `synthesizer.py`) also instantiate `ollama.Client` directly. Runtime logs confirm the Code coordinator, workers and synthesis attempted `http://[::1]:11434`; OpenRouter was not called. Expected behavior: resolve the selected model against the user's provider selection, route coordinator and worker calls through OpenRouter, and fail closed with a provider-specific error for remote providers without an implemented coordinator adapter. Acceptance remains a fresh Code request showing OpenRouter adapter/provider metadata and no Ollama request, plus a tool-using worker call and runtime sandbox evidence; no live provider credentials/request may be claimed from source-only checks.
+- Routing fix (2026-11-04): role bindings now resolve provider ownership (including legacy snapshots that carried the incorrect default), coordinator chat/JSON calls and the coordinator's streaming decomposition/synthesis calls use provider-aware clients, OpenRouter workers use OpenAI-compatible tool calls, and the ordinary DevHarness path selects OpenRouter when that provider owns the chosen id. Other provider-owned models without a coordinator/worker adapter fail with a provider-specific error instead of falling through to Ollama. Source review and `git diff --check` only; no tests, typecheck, package, install, or live provider request performed. Next acceptance remains a fresh Code request with runtime and OpenRouter credentials available, verifying provider metadata and confirming zero Ollama requests, then checking one sandboxed tool call and runtime-created session container.
+- Settings recovery follow-up (2026-11-04): Model Hosts and runtime provider disclosure must refresh after managed runtime readiness and profile/address changes, clear stale startup errors after a successful response, and ignore superseded responses. Verify failure-to-ready recovery and response ordering with focused component checks. The user's screenshot is a Model Hosts fetch failure; health-loop success alone does not qualify these panels. Native panel/request acceptance remains pending until exercised in the running desktop; no visual acceptance inferred from bundle contents.
+
+- Run eea160b5 repair contract (2026-11-04): ordinary Code must use the composer model for every role without stale desktop multi-role overrides, retain Code identity through coordinator dispatch, and create an ephemeral workspace without host mounts by default. Explicit task/project modes remain explicit. Worker prompts must distinguish real agent delegation from subprocesses; verifier receives recorded tool results and role/provider identities, emits progress while running, and missing/failed verification cannot become success. Evidence required: focused routing/mode/isolation/verification tests, built checkout identity, and a fresh provider-backed Code run with 385 output, confirmed cleanup, actual worker/verifier records and container mount inspection. Do not change saved keys, role assignments, or project files. Prior run has finished; it is not acceptance evidence for the repairs.
+
+## Response stream memory pressure checkpoint (2026-11-06)
+
+**Reported behavior:** Memex Desktop's memory rises sharply when a response stream starts.
+
+**Source finding:** `InputBar` handled every SSE delta with separate Zustand writes for event history and accumulated response text, then scheduled conversation sync. Each write rebuilt the session/message arrays and Zustand persistence serialized the persisted session history. This multiplied allocations at token/event rate and caused repeated full-history work while the UI also recomputed the response timeline.
+
+**Implemented in the current working diff:** stream deltas remain lossless in a local accumulator and pending event list, while the renderer publishes a combined batch at most every 50 ms. A batch appends all received events in one store update and updates accumulated text once; completion, error, and stop flush pending data immediately. Session sync now occurs per flush instead of per individual delta. Added a store regression for batch append.
+
+**Acceptance ledger:**
+
+| Check | Status | Evidence |
+| --- | --- | --- |
+| TypeScript typecheck | passed | `npm run typecheck` on current working diff |
+| Store/SSE/conversation focused tests | passed, 44 tests | `npx vitest run src/lib/__tests__/store.test.ts src/lib/__tests__/sse-stream.test.ts src/components/chat/ConversationPane.test.tsx` |
+| Measured desktop process memory before/after a long live response | not performed | Requires runtime measurement in the actual desktop process |
+| Packaged build and installed acceptance | not performed | No package/installer produced or installed |
+
+Commit: not created. Packaged version: source package reports `0.1.184`; no package produced for this change. Installed acceptance: not performed. Next action: if the spike remains visible in the running desktop after this batching change, capture renderer and Electron process heap/RSS across a long response to distinguish retained event history from transient persist/render allocations.
+
+### Long response retention follow-up (2026-11-06)
+
+The user reported long streamed answers arriving incomplete after the 0.1.184 build. Source review found three contributing failure paths: localStorage serialization included the growing active response and its duplicate event text on each batch; quota exceptions could escape a Zustand write and prevent the stream callback from completing; the Electron bridge error path could finish before queued chunks were drained. The SSE parser also discarded a final unterminated `data:` line at EOF.
+
+Implemented: in-progress assistant content/events are excluded from repeated local snapshots and written when the stream ends; localStorage write errors are caught so quota pressure cannot throw through live state updates; bridge success and error completion drain queued chunks and flush the decoder/SSE tail. Added a stress regression that feeds about 200 KB across arbitrary byte boundaries and an unterminated final frame, plus storage quota and active snapshot tests.
+
+Verification: `npm run typecheck` passed; focused SSE/store/recovery/narrative suite passed 59/59. `git diff --check` passed with only existing CRLF conversion warnings. Package version advanced from 0.1.184 to 0.1.185 for this follow-up. Installer packaging and installed acceptance were not yet performed at the time of this entry.
+
+**Packaging result (2026-11-06):** version `0.1.185` typecheck and renderer/Electron builds passed; NSIS installer produced at `release/package-0.1.185/Memex Desktop Setup 0.1.185.exe` (267,560,990 bytes; SHA-256 `AFC1B2FA94C36A0363226B077214D0C0ADAD28D51D3DFFC05C2E0AAFBA692F35`). The unpacked executable reports file version `0.1.185` and product version `0.1.185.0`. Verified the packaged `resources/harness/agents` does not contain `context_sessions`. Installed acceptance remains not performed; the prior 0.1.184 artifact remains untouched in its separate output folder.
+
+### OpenRouter long-stream follow-up (2026-11-06)
+
+Further user report: long answers appeared all at once and ended mid-sentence. The Code-mode route used OpenRouter's non-streaming `chat_with_tools` because the provider lacked the DevHarness streaming adapter. The separate normal-chat stream also defaulted to 4,096 output tokens and discarded whether OpenRouter ended with `finish_reason=length` or closed before `[DONE]`.
+
+Implemented: OpenRouter now streams text deltas into the live Code response while assembling fragmented tool-call IDs/names/arguments for the DevHarness. Its default output budget is 8,192 tokens. Both Code and plain-chat adapters mark length-limited or prematurely closed output as incomplete, preserving partial text while emitting an error instead of reporting a complete answer. Focused runtime verification passed 15/15: OpenRouter stream/tool assembly and token-limit cases, provider routing, Code run contract, and worker event stream.
+
+Package version advanced to `0.1.186`; installer packaging and installed acceptance are pending.
+
+**Packaging result (2026-11-06):** `0.1.186` typecheck and Vite/Electron build passed. NSIS installer: `release/package-0.1.186/Memex Desktop Setup 0.1.186.exe`, 267,561,334 bytes, SHA-256 `E1E07E30368009E24DABCA320137CF996E501C4B8C9A1DDC8E3ED5974239510C`; unpacked executable file/product versions are `0.1.186` / `0.1.186.0`. Packaged runtime contains no `context_sessions`. This is package/build evidence only; no external OpenRouter request was made and installed-app acceptance remains pending.
+
+## UI refinement request (2026-11-06) — responsive conversation width, Pioneer pop-out, visual palette
+
+User-requested before the next installation:
+
+1. **Conversation/composer width:** on larger desktop views, streamed conversation content and composer should use the available central workspace width instead of staying at a narrow fixed 768 px; at narrow widths they must remain contained with no horizontal page overflow.
+2. **Pioneer/Agent view:** add a third, explicit Pop out action that opens a separate native window. The pop-out must show the same selected run and update while that run streams; closing/focusing it must not change or stop the main window's run. Existing embedded and floating dock modes remain reachable.
+3. **Palette:** preserve Memex iconography and overall interaction feel while replacing the near-black/bright-green/off-white dominance with layered, differentiated surfaces and clearer semantic accents. Keep status colors legible and ensure controls/text retain contrast.
+
+Acceptance checks: responsive width assertions at narrow and wide container sizes; interaction/IPC coverage for open, snapshot updates, focus-existing, and close behavior; renderer typecheck/build and focused tests; inspect actual changed code and CSS against the original request. Package/install and native visual acceptance are tracked separately. No install, commit, or push is part of this implementation pass.
+
+**Continuation (2026-11-06, Pioneer pop-out):** Implemented source for item 2 of the UI refinement request. `electron/pioneers-popout.ts` owns one separate BrowserWindow (loads the same renderer at `#pioneers-popout`), keeps the latest snapshot, focuses/restores the existing window instead of duplicating it, forwards `pioneers:update` snapshots, and drops updates after the window closes; it never touches the main window or run. Bridge: `window.memex.pioneers` (preload-memex.ts, desktop.ts). Renderer: `PioneersPopout` (read-only mirror via `embedded` PioneersView), `main.tsx` hash routing, a **Pop out** button beside Agent Dock (only when `onPopOut` is supplied), and DevView pushes snapshots while popped out. Embedded and floating dock modes are unchanged. Items 1 (`max-w-conversation` now `min(100vw-3rem, 1120px)`) and 3 (tailwind palette) were already in the working diff.
+
+Verification on the current working diff: `electron/__tests__/pioneers-popout.test.ts` (5), `PioneersPopout.test.tsx` (2) and the added Pop out case in `PioneersView.interaction.test.tsx` pass; stream/store/narrative suites pass; `npm run typecheck` passes. **Not performed:** responsive width assertions at narrow/wide sizes, packaged/native pop-out check (real second window, live update while streaming, close/focus leaving the main run intact), native palette contrast review, any commit or installer.
+
+**Stream-not-surfacing report (2026-11-06):** the installed app is `Memex Desktop.exe` product version `0.1.184.0` (`C:\Program Files\Memex Desktop\...`), which predates the 0.1.185/0.1.186 stream fixes (batched writes/quota-safe persistence, tail drain, OpenRouter streaming). Source review of the stream path (api:stream IPC -> consumeQueue -> 50 ms flush) found no new defect. Root cause is *not proven*; acceptance requires installing 0.1.186+ (or this diff) and reproducing a long Code run.
+
+**Packaging result (2026-11-06, 0.1.187):** typecheck, full vitest (1111 + width contract tests) and build:electron passed; NSIS installer `release/package-0.1.187/Memex Desktop Setup 0.1.187.exe`, 267,569,279 bytes, SHA-256 `450AD13C3F61723493EB432A224C04F800564942E1F81EEE7A5D247F55BF4EBA`; unpacked executable file/product version 0.1.187 / 0.1.187.0. Contents: Pioneer pop-out, wider conversation, new palette, plus the 0.1.185/0.1.186 stream fixes. A first build wrongly bundled `runtime/agents/context_sessions` (local session files); `package.json` extraResources now excludes `context_sessions/**` and the rebuilt package contains none. electron-builder had to run outside the sandbox (it reads `C:\Users\panca\node_modules`). Package/build evidence only: not installed, no native pop-out/visual/stream acceptance, no commit.
+
+### OpenRouter DevHarness StreamChunk attribute regression fix (2026-11-06, 0.1.188)
+
+User-reported stream errors after installing 0.1.187 traced in `%APPDATA%\memex-desktop\logs\harness.log` and `run-events.jsonl` (runs at 19:10, 19:11, 22:35, 22:38, 22:41, 22:44 with `deepseek/deepseek-v4.1-flash-1017`): `_dev_harness_stream` in `runtime/agents/main.py` raised `AttributeError: 'StreamChunk' object has no attribute 'agent_name'` on the first `generation_delta` token because `OpenRouterProvider.chat_with_tools_stream` emitted its local `openrouter_provider.StreamChunk` dataclass (which lacked `agent_name`, `event_type`, and `pioneer_name`) instead of `dev_harness.history.StreamChunk`.
+
+Implemented: `OpenRouterProvider.chat_with_tools_stream` now emits `dev_harness.history.StreamChunk`; standalone `StreamChunk` dataclasses in `openrouter_provider.py`, `anthropic_provider.py`, `github_models_provider.py`, `google_provider.py`, and `nvidia_provider.py` now also define `agent_name`, `event_type`, `pioneer_name`, and `data`; and `_dev_harness_stream` in `runtime/agents/main.py` accesses `agent_name` and `event_type` via `getattr(..., None)`.
+
+Verification: `py_compile` on all modified runtime files passed; `runtime/tests/test_openrouter_streaming.py`, `test_coordination_provider_routes.py`, and `test_code_run_contract.py` passed 6/6 under the runtime Python environment; `npm run typecheck` and `npm run build:electron` passed.
+
+**Packaging result (2026-11-06, 0.1.188):** NSIS installer `release/package-0.1.188/Memex Desktop Setup 0.1.188.exe` (267569376 bytes, SHA-256 `9B27D9FBE65C112F605315196B71107CE81D0B14B5561BD8BF25D6853F189771`); unpacked executable file/product version `0.1.188` / `0.1.188.0`; verified `context_sessions` is absent and packaged `resources/harness/agents` contains the `HarnessStreamChunk` and `main.py` fixes. Installed live OpenRouter run, native Pioneer pop-out window verification, and native visual/layout inspection remain pending user installation. Commit: not created.
+
+### Simulated terminal stream lifecycle for tool/command usage (2026-11-07)
+
+**User request & expected behavior:** Show tool/command usage in the response stream as a simulated terminal being used, and fold each terminal into the `"Ran a command"` (`WorkStep`) summary row as soon as that particular command or tool call completes (not always expanded inline and not always hidden while running).
+
+**Acceptance criteria:**
+1. While a tool call / command is actively running (`tool_start` or `tool_approval_needed` has arrived and its matching `tool_result` has not arrived yet), `MessageBubble` renders a live simulated terminal (`ToolTerminal`) open and visible inline in the stream with the shell/tool header, `$ <command>` prompt line, running status/cursor, and any in-flight `tool_progress`.
+2. As soon as that tool call completes (`tool_result` arrives, or a subsequent unnamed tool starts), the inline live terminal folds into the `"Ran a command"` (`WorkStep`) summary row even while the assistant turn is still streaming.
+3. Clicking `"Ran a command"` (`WorkStep`) expands the folded step and reveals the `ToolTerminal` card(s) with `$ <command>`, stdout/stderr output, exit code badge (`exit 0` / `exit N`), and Copy action.
+
+**Implemented:**
+- Added `src/components/chat/ToolTerminal.tsx` (`ToolTerminal`, `terminalSessionsFromEvents`, `formatTerminalCommand`) pairing `tool_start`, `tool_progress`, `tool_approval_needed`, and `tool_result` events into `TerminalSession` records with shell labels (`bash`, `git`, `fs · read`, `fs · write`, `fs · edit`, `search · grep`, etc.), command lines, working directory, actor badge, progress, output paging, and exit status.
+- Updated `ResponseTimeline` in `src/components/chat/MessageBubble.tsx` so active trailing work blocks render running sessions open inline (`aria-label="Live terminal"`), fold completed sessions immediately into `WorkStep` (`"Ran a command"`), and split mixed trailing blocks so earlier completed commands fold while a newly started command stays open inline.
+- Updated `activityEvents` in `src/lib/workspace-outputs.ts` so consecutive tool lifecycle events (`tool_call_start` / `tool_call_result`) or events with empty `content` are not dropped by duplicate-status-text collapsing.
+- Added `src/components/chat/ToolTerminal.test.tsx` covering live-open rendering while running, automatic folding into `"Ran a command"` upon `tool_result`, click-to-expand terminal output/exit badge, and mixed completed + running tool calls in one active stretch of work.
+
+**Verification:** `npx vitest run src/components/chat/ToolTerminal.test.tsx src/lib/__tests__/chat-narrative.test.tsx src/lib/__tests__/workspace-outputs.test.tsx src/components/chat/AgentWorkTrace.test.tsx` passed (4 files, 44 tests); `npm run typecheck` passed. Packaged build for this terminal change: not performed (`0.1.188` predates this source change). Installed acceptance: not performed. Commit: not created.
+
+### Stream response scroll-anchoring fix (2026-11-07)
+
+**Reported behavior:** The conversation view forced `scrollTop` to the bottom on every response stream update (`streamSignal`), yanking the viewport whenever tokens or tool events arrived.
+
+**Source finding & implementation:** `ConversationPane.tsx` included `streamSignal` in a `useEffect` that executed `if (pinnedRef.current) el.scrollTop = el.scrollHeight` on every 50 ms stream flush, and `handleScroll` re-pinned whenever `scrollHeight - scrollTop - clientHeight < 80`. Updated `src/components/chat/ConversationPane.tsx` so automatic scrolling to `el.scrollHeight` happens only when switching sessions or when the user submits a new prompt (`lastUserMessage?.id` changes); streaming response updates never mutate `el.scrollTop`, and instead only update `atLatest` so the `"Jump to latest activity"` (`↓`) button appears whenever streamed content extends past the current viewport. Added a streaming-growth regression in `src/components/chat/ConversationPane.test.tsx`.
+
+**Verification:** `npx vitest run src/components/chat/ConversationPane.test.tsx src/components/chat/ToolTerminal.test.tsx` passed (2 files, 4 tests); `npm run typecheck` passed. Packaged build for this change: not performed (`0.1.188` predates this source change). Installed acceptance: not performed. Commit: not created.
+
+### Settings menu categorization, search, and summary header (2026-11-07)
+
+**User request & expected behavior:** Replace the single 23-section vertical list in Settings with a structured, easy-to-navigate Settings experience.
+
+**Implemented:**
+- Reorganized `src/components/views/SettingsView.tsx` into a two-pane layout with a persistent left category navigation sidebar (`General & Appearance`, `Models & Providers`, `Runtime & Routing`, `Workspace & Safety`, `Tools & Integrations`, `Account & Access`, plus `All Settings`), showing only the selected category's sections by default.
+- Added an instant search filter (`Search settings`) in `SettingsView.tsx` that searches across all 22+ sections by title, category, description, and keywords (`SECTION_KEYWORDS`), displaying matching sections with category badges and a one-click `Clear filter` action.
+- Added a top status summary header (`Profile`, `Local Runtime`, `Permissions`, and `v{appVersion}`) whose pills navigate directly to their owning category.
+- Connected `SettingsSectionNavigation` (`Jump to a setting`) via `onSelectSection` so clicking any section anchor switches to its category and scrolls to the section.
+- Added category mapping, tab-switching, and cross-category search tests in `src/components/settings/SettingsSectionNavigation.test.tsx`.
+
+**Verification:** `npx vitest run src/components/settings/SettingsSectionNavigation.test.tsx src/lib/__tests__/identity-setting.test.tsx src/lib/__tests__/admin-setting.test.tsx` passed (3 files, 10 tests); `npm run typecheck` passed. Packaged build for this change: not performed (`0.1.188` predates this source change). Installed acceptance: not performed. Commit: not created.
+
+### Recent stream inspection & usability/work/experience improvements (2026-11-07)
+
+**Inspected stream artifacts:** `%APPDATA%\memex-desktop\run-events.jsonl` (runs `010d4087-d08d-4088-b933-bb2c1417762b`, 10,060 events, and `9b19436e-57ad-4f40-97b8-eb396e197381`, 3,463 events across 37 turns with `deepseek/deepseek-v4.1-flash-1017` on `E:\Games\NS2\Games\OOT\nup-to-windows-cpp`) and `%APPDATA%\memex-desktop\logs\harness.log`.
+
+**Findings & implemented source improvements:**
+1. **False-positive tool failure detection on source code reads (`runtime/agents/dev_harness/loop.py`):** In run `9b19436e` (turns 35 & 37), reading C++ code containing `error = "BFRES: model array does not point at an FMDL";` and `// ... conversion failure` was misclassified by `_tool_output_failed` as a failed tool call (`reward: -0.35`, `is_error: True`), dragging the run's EMA down to `0.16` while the agent was succeeding. Updated `_tool_output_failed(output, tool_name)` to match explicit tool/execution error prefixes (`Error reading/writing/editing/listing/running/:`, `Refused:`, `[exit N]`, `[git exit N]`, `Traceback`, etc.) rather than English words like `"error"` or `"failed"` inside source files.
+2. **Stale `recent_failures` causing a false `"I'm stuck"` card after a successful 37-turn run (`runtime/agents/dev_harness/progress.py`):** At `seq: 3462` of run `9b19436e`, after the agent fixed `BfresReader.cpp`, verified 300 models, and wrote its final summary, `ProgressTracker.diagnosis()` emitted an `"I'm stuck"` clarification card blaming a Turn-3 `web_fetch` 404 from 34 turns earlier. Updated `ProgressTracker.record()` so `recent_failures` clears whenever a non-planning turn achieves positive reward (`reward > 0` with no failures).
+3. **Token delta event bloat (`src/lib/store.ts`):** Runs `010d4087` and `9b19436e` accumulated 10,060 and 3,463 events respectively because every 1–3 word `generation_delta` (`channel: "text"` or `"thinking"`) was stored and synced as a separate `MessageEvent` (`PUT /v1/conversations/...` taking 150–440 ms per flush). Added `coalesceStreamEvents` in `src/lib/store.ts` (`appendEvent` / `appendEvents`) to merge adjacent `generation_delta` events of the same channel while keeping tool boundaries exact.
+4. **Linux sandbox vs. Windows host command confusion (`src/lib/sse-stream.ts`):** At the end of run `010d4087`, the agent gave the user `/tmp/zigpkg/ziglang/zig c++ ...` commands to paste locally, which failed in Windows PowerShell (`E:\Games\NS2\Games\OOT\nup-to-windows-cpp`). Updated the workspace system prompt in `src/lib/sse-stream.ts` so the agent uses `/workspace` for its own sandbox tools (`read_file`, `edit_file`, `run_command`) but writes user-facing commands using the host project path (`currentProjectId`) and host-native tooling (CMake/PowerShell on Windows).
+5. **Multi-turn `message.content` paragraph separation & floating status pill (`src/components/layout/InputBar.tsx`, `src/components/chat/ConversationPane.tsx`):** Added paragraph breaks (`\n\n`) between tool-separated assistant prose turns in `InputBar.tsx` so multi-turn transcripts don't run sentences together on copy/fallback, and updated `ConversationPane.tsx` so the sticky bottom `Working` pill only appears when scrolled away from the bottom (`!atLatest`), shows the live activity label (`currentActivity`), and jumps to the latest activity on click.
+
+**Verification:** `npx vitest run src/lib/__tests__/store.test.ts src/components/chat/ConversationPane.test.tsx src/components/chat/ToolTerminal.test.tsx src/components/settings/SettingsSectionNavigation.test.tsx` passed (4 files, 42 tests); Python verification of `_tool_output_failed` and `ProgressTracker` passed; `npm run typecheck` and `npm run build:electron` passed.
+
+**Packaging result (2026-11-07, 0.1.189):** NSIS installer `release/package-0.1.189/Memex Desktop Setup 0.1.189.exe` (267,596,613 bytes, SHA-256 `3E1C5934E5682008F464EF6F8B79AAE49F0E19A4E354F45D1446F86AF47920E0`); unpacked executable `release/package-0.1.189/win-unpacked/Memex Desktop.exe` file/product version `0.1.189` / `0.1.189.0`; `context_sessions` verified absent (`False`). Bundles:
+- Responsive conversation/composer width (`max-w-conversation`), layered ink-and-slate palette, and native Pioneer pop-out window (`0.1.187`).
+- OpenRouter DevHarness `StreamChunk` attribute fix (`0.1.188`).
+- Simulated terminal stream lifecycle (`ToolTerminal.tsx` + `MessageBubble.tsx`: live terminal open while running, automatically folded into `"Ran a command"` on `tool_result`, click-to-expand with output and exit code badge).
+- Stream scroll-anchoring fix (`ConversationPane.tsx`: no forced scroll-to-bottom on streaming updates; live activity jump pill when scrolled up).
+- Two-pane categorized & searchable Settings menu (`SettingsView.tsx` + `SettingsSectionNavigation.tsx`).
+- DevHarness false-positive tool failure fix (`loop.py`), stale `recent_failures` clearing (`progress.py`), token delta coalescing (`store.ts`), multi-turn prose separator (`InputBar.tsx`), and Windows host vs. `/workspace` sandbox command guidance (`sse-stream.ts`).
+Installed acceptance: user installed `0.1.189` at `14:23:29` and ran three `deepseek/deepseek-v4.1-flash-1017` Code runs (`405001f0`, `2e208de1`, `cc262b65`). Commit: not created.
+
+### OpenRouter `finish_reason: "length"` stream termination fix (2026-11-07)
+
+**Reported behavior:** User reported `"why does the stream continue to ge stopped before done"` after installing `0.1.189`.
+
+**Inspected stream artifacts & root cause:**
+- Inspected `%APPDATA%\memex-desktop\run-events.jsonl` across all three post-`0.1.189` runs:
+  - Run `405001f0-89f6-481b-8e74-a4d801d9ab2a` (`14:24:49`–`14:25:42`, 16 tool calls): stopped at `seq: 2199` with `done_reason: "length"`, `stream_complete: false`, and `error: "Incomplete model output: output token limit reached. Partial output is preserved; the task is not complete."` while emitting `channel: "thinking"`.
+  - Run `2e208de1-7666-4b32-85b5-3919b6b8415e` (`14:33:47`–`14:38:21`, 72 tool calls, 36 turns): stopped at `seq: 8615` with `done_reason: "length"`, `stream_complete: false` while emitting `channel: "thinking"` (`"Let me do one quick semantic validation on a couple of files and then"`).
+  - Run `cc262b65-6d43-43b9-a3f6-0dd5c4235090` (`16:30:46`–`16:31:06`): stopped on Turn 1 at `seq: 2326` with `done_reason: "length"` after ~2,300 `thinking` tokens calculating BFRES offsets before emitting a single tool call or content token.
+- Root cause:
+  1. `DEFAULT_STREAM_MAX_TOKENS` in `runtime/agents/providers/openrouter_provider.py` was hardcoded to `8192`. For reasoning models (`deepseek/deepseek-v4.1-flash-1017`), `max_tokens` covers both internal chain-of-thought (`reasoning`) and visible output/tool calls. When the model spent 8,192 tokens thinking through binary offsets, OpenRouter returned `finish_reason: "length"`.
+  2. `DevHarness.run` (`runtime/agents/dev_harness/loop.py` line 235) treated `done_reason == "length"` as a hard fatal termination (`return`), aborting the entire multi-turn run immediately instead of continuing to the next turn.
+  3. `src/lib/sse-stream.ts` (`recordRunEvent`) was writing every token-level `generation_delta` (`thinking` and `text`) to `%APPDATA%\memex-desktop\run-events.jsonl` via IPC (`bridge.runs.addEvent`), growing `run-events.jsonl` past `108.1 MB` (~8,600 IPC writes per run).
+
+**Implemented fixes:**
+1. **`runtime/agents/providers/openrouter_provider.py`:** Raised `DEFAULT_STREAM_MAX_TOKENS` from `8192` to `32768` (configurable via `OPENROUTER_STREAM_MAX_TOKENS`) and recorded `reasoning_text` and `partial_tool_calls` in `ProviderResult.provider_metadata`.
+2. **`runtime/agents/dev_harness/loop.py`:** Added automatic turn continuation (`_MAX_LENGTH_CONTINUATIONS = 3`) when a DevHarness turn hits `done_reason == "length"` during internal reasoning or partial tool assembly (`has_reasoning_or_tools`), preserving the tail of the reasoning on the neutral history, prompting the model to keep internal reasoning concise and execute the next tool call or continue directly, and continuing the loop instead of aborting the stream.
+3. **`src/lib/sse-stream.ts`:** Skipped `recordRunEvent` for raw `generation_delta` token events so `run-events.jsonl` records coarse-grained run events (`tool_call`, `permission`, `status`, `error`, `done`) without thousands of per-token IPC writes.
+4. **`runtime/agents/mars_loop.py`:** Made module-level Langfuse client initialization lazy unless `LANGFUSE_SECRET_KEY` is explicitly configured so importing `VerifierResult` does not open background Langfuse threads.
+
+**Verification & Packaging (`0.1.190`):**
+- Python unit tests: `python -m pytest runtime/tests/test_openrouter_streaming.py runtime/tests/test_incremental_generation.py runtime/tests/test_dev_progress.py runtime/tests/test_dev_harness_recovery.py runtime/tests/test_dev_checkpoint_statuses.py` passed (`28 passed in 0.44s`).
+- Frontend & Electron compilation: `npm run typecheck && npm run build:electron` passed (`exit 0`).
+- Packaged installer (`0.1.190`):
+  - Artifact: `release/package-0.1.190/Memex Desktop Setup 0.1.190.exe`
+  - Size: `267,596,873` bytes
+  - SHA-256: `3929774C7D226EAD428CEC8535EB4A5A482F8301605CA7E84A1F1DA3B1F0C664`
+  - Unpacked binary identity: `release/package-0.1.190/win-unpacked/Memex Desktop.exe` (`FileVersion: 0.1.190`, `ProductVersion: 0.1.190.0`)
+  - Excluded runtime session data (`resources/harness/agents/context_sessions`): verified absent (`False`).
+- Installed acceptance: not performed (awaiting user install and live stream verification).
+- Commit: not created.
+
+### UI Scale Stream Fix & Code Workspace Appearance / Codex Themes (`0.1.191`, 2026-11-07)
+
+**Reported behavior:**
+1. `"The text/stream isn't affected by the UI scale settings. This needs to be fixed."`
+2. `"In fact, I'd lve the Code composer/stream workspace to be color customizable like Claude Code and Codex are (see screenshot) with some 'built-in' combos."` (User provided a reference screenshot of the Codex Appearance settings showing Mode, Theme presets including ChatGPT & Codex themes: Absolutely, Ayu, Catppuccin, Dracula, Everforest, GitHub, Gruvbox, Linear, Lobster, plus Accent, Background, Foreground, Font, and UI/Code font size).
+
+**Root cause of stream/composer ignoring UI scale:**
+- `AppShell.tsx` sets `document.documentElement.style.fontSize = "${14 * uiScale}px"`, but `src/index.css` had `html, body, #root { font-size: 14px; }` and `pre, code { font-size: 12.5px; }`, so `body` and `#root` remained locked at `14px` and `pre`/`code` at `12.5px` regardless of `html`'s root font size.
+- Stream and composer components (`MessageContent.tsx`, `InputBar.tsx`, `MessageBubble.tsx`, `ToolTerminal.tsx`, `LiveActivity.tsx`, `FileChanges.tsx`, `ConversationPane.tsx`, `AgentWorkTrace.tsx`) used arbitrary pixel utility classes (`text-[15px]`, `text-[13px]`, `text-[11px]`, `text-[10px]`) instead of `rem`-relative sizing, preventing them from scaling with `uiScale` or `uiFontSize`/`codeFontSize`.
+
+**Acceptance criteria & expected user behavior:**
+1. **UI Scale & Font Sizing:**
+   - Changing `Text scale` (`90%`, `100%`, `110%`, `125%`) or `UI font size` (`px`) and `Code font size` (`px`) immediately scales assistant stream markdown, composer textarea, work steps, simulated terminals (`ToolTerminal`), inline code, `<pre>` blocks, and file diffs.
+   - `body` and `#root` inherit root font sizing (`1rem`) rather than overriding with fixed `14px`; `pre` and `code` use `var(--memex-code-font-size)` scaled by `uiScale`.
+2. **Code Workspace & App Color Customization + Built-In Combos:**
+   - Built-in theme presets in `src/lib/workspace-themes.ts` covering Memex & Claude Code / Codex palettes:
+     - Memex Ink (Default), ChatGPT, Claude Code, Absolutely, Ayu, Catppuccin, Dracula, Everforest, GitHub, Gruvbox, Linear, Lobster (with both Dark and Light palettes).
+   - Customizable visual style controls in `Appearance & layout` (`SettingsView.tsx`) matching the user's screenshot:
+     - **Mode:** System / Light / Dark visual cards.
+     - **Theme preset selector:** Grouped dropdown / selector with `Aa` color preview badges and one-click preset application, plus Copy / Import theme JSON buttons.
+     - **Custom color overrides:** Accent, Background (`canvas`), Surface (`surface`), and Foreground (`text`) color pickers + hex inputs, with automatic derived shades (`surface2`, `surface3`, `border`, `muted`, `faint`, `accentdim`, `userbubble`, `terminal`) and a Reset to theme defaults action.
+     - **Typography & Advanced:** Font family (`System`, `Inter / Sans`, ` Editorial Serif`, `Monospace`), Code font family (`Cascadia / System Mono`, `JetBrains Mono`, `Fira Code`, `Consolas`), `UI font size` (`12`–`20` px), `Code font size` (`10`–`18` px), and `Contrast` slider (`30`–`100`).
+   - Dynamic CSS variables (`--memex-color-*`) wired into `tailwind.config.js` (`rgb(var(--memex-color-...) / <alpha-value>)`) so all Tailwind color utilities (`bg-canvas`, `bg-surface`, `bg-surface2`, `bg-surface3`, `border-border`, `text-text`, `text-muted`, `text-faint`, `bg-accent`, `text-accent`, `bg-userbubble`, etc.) and opacity modifiers (`bg-surface/90`, `border-border/60`, `bg-accent/15`) respond live across the Code composer, stream, terminal cards, and app shell.
+   - Persisted in Zustand store (`appearance` state in `src/lib/store.ts`) across restarts.
+
+**Dependencies & required evidence:**
+- Unit & DOM tests verifying `uiScale`, `uiFontSize`, `codeFontSize`, theme preset selection, custom hex overrides, and CSS variable application (`src/lib/__tests__/workspace-themes.test.ts`, `src/components/settings/SettingsSectionNavigation.test.tsx`, `src/lib/__tests__/store.test.ts`).
+- Full TypeScript & Vite/Electron build (`npm run typecheck && npm run build:electron`) and packaged NSIS installer (`0.1.191`).
+
+**Verification & Packaging (`0.1.191`):**
+- Frontend unit & DOM tests: `npx vitest run src/lib/__tests__/workspace-themes.test.ts src/components/settings/SettingsSectionNavigation.test.tsx src/lib/__tests__/store.test.ts src/components/chat/ToolTerminal.test.tsx src/components/chat/ConversationPane.test.tsx` passed (`5 test files, 46 tests passed`).
+- TypeScript & Vite/Electron production build: `npm run typecheck && npm run build:electron` passed (`exit 0`).
+- Packaged installer (`0.1.191`):
+  - Artifact: `release/package-0.1.191/Memex Desktop Setup 0.1.191.exe`
+  - Size: `267,614,676` bytes
+  - SHA-256: `1684DD7E44FD9E2852E1CA92EC3326644B0B34BB51387859CD9DE972124550A4`
+  - Unpacked binary identity: `release/package-0.1.191/win-unpacked/Memex Desktop.exe` (`FileVersion: 0.1.191`, `ProductVersion: 0.1.191.0`)
+  - Excluded runtime session data (`resources/harness/agents/context_sessions`): verified absent (`False`).
+- Installed acceptance: not performed (awaiting user install and live verification).
+- Commit: not created.
+
+### Electron App Responsiveness & Performance Overhaul (`0.1.192`, 2026-11-08)
+
+**Reported behavior:**
+- `"Can you investigate why the memex electron app is so 'clunky' and slow responsiveness? Operationally everything is working, it just act like it's on a taxed system"`
+
+**Root causes identified across Electron main process & React renderer:**
+1. **Unbounded 139 MB `run-events.jsonl` read & parsed synchronously on the Electron main thread (`electron/run-store.ts`, `src/App.tsx`, `src/lib/run-recovery.ts`):**
+   - `%APPDATA%\memex-desktop\run-events.jsonl` grew unbounded to **138,927,845 bytes (~139 MB)** (`audit.jsonl` also grew to ~2.9 MB).
+   - `RunStore.getEventsForRun(runId)` called `readFileSync(this.eventsPath, "utf-8").split("\n")` and `JSON.parse()` on every line of the 139 MB file synchronously on the Electron main thread.
+   - Worse, `App.tsx` blocked initial UI rendering (`if (!runtimeReady) return null`) on `bridge.runs.getRecent(1000)` + `recoverTerminalRuns(...)`, which looped over every historical assistant message lacking `stream_complete` and called `bridge.runs.getEvents(run.id)` sequentially—forcing Electron's main thread to read and parse the 139 MB JSONL file multiple times in a row (often >500 MB–1 GB of synchronous main-thread work).
+   - `RunStore.addEvent` and `WorkspaceFirewall.audit` also called synchronous `appendFileSync` on every tool/stream event and every file-read firewall check without log rotation or size caps.
+2. **Synchronous multi-megabyte `localStorage.setItem` on every Zustand `set()` call (`src/lib/store.ts`):**
+   - Zustand's `persist` middleware ran synchronously on every `set()` action—including tab switches (`setActiveTab`), sidebar toggles, `health:status` polls every 30s (`setConnections`), and twice every 50ms during streaming (`appendEvents` + `updateMessageContent`).
+   - Every `set()` cloned all 50 sessions (`persistedSessions`) and ran synchronous `JSON.stringify` + `localStorage.setItem` on the UI thread, causing noticeable frame drops on every click, keystroke, and stream batch.
+   - In addition, `setConnections` created a new object reference every 30s even when `agentRuntime`, `mempalace`, and `ollama` statuses were unchanged, triggering a full-store notification and `localStorage` write.
+3. **Full-session HTTP/IPC `pushSession` (`PUT /v1/conversations/:id`) triggered every 50ms during streaming (`src/components/layout/InputBar.tsx`):**
+   - `flushStreamUpdates` ran every 50ms during streaming and called `appendEvents(...)`, `updateMessageContent(...)`, and `syncSession()` (`pushSession`). Calling `syncSession()` 20 times per second serialized the entire session JSON and saturated IPC + the local Python runtime with continuous `PUT /v1/conversations/:id` requests throughout streaming.
+4. **Unscoped `useStore()` subscriptions & un-memoized `MessageBubble` + 1s timer re-renders (`src/components/chat/MessageBubble.tsx`, `src/components/chat/ConversationPane.tsx`, `src/components/layout/*`):**
+   - Components across the shell (`AppShell`, `StatusBar`, `UnifiedSidebar`, `DevView`, `ConversationPane`, `ModelPickerPopover`, `ContextMeter`) subscribed to the entire Zustand store without selectors or shallow equality, causing every streaming chunk to re-render the entire application chrome, sidebar, file explorer header, status bar, and model picker.
+   - `MessageBubble` was not wrapped in `React.memo`, so every historical message in a thread re-parsed its Markdown and event timeline on every streaming update of the latest message.
+   - Inside `ResponseTimeline` (`MessageBubble.tsx`), `useNow(active)` ticked every 1,000ms and re-ran `withLiveText`, `responseTimeline`, `conversationBlocks`, `terminalSessionsFromEvents`, and Markdown rendering for the entire active message just to update the `elapsed` counter text.
+5. **Synchronous filesystem I/O in `electron/ipc-handlers.ts`:**
+   - `fs:readDir`, `fs:readFile`, `fs:readFileBase64`, `fs:stat`, `fs:previewWrite`, and `fs:writeFile` used synchronous `readdirSync`/`statSync`/`readFileSync`/`writeFileSync` on the Electron main thread, stalling window input and IPC whenever `FileTree` expanded folders or read files.
+
+**Acceptance criteria & expected user behavior:**
+1. **Bounded, indexed, non-blocking `RunStore` & `WorkspaceFirewall` (`electron/run-store.ts`, `electron/workspace-firewall.ts`):**
+   - `RunStore` automatically compacts/trims oversized `run-events.jsonl` (>8 MB) and `runs.jsonl` (>2 MB) on startup and rotation, keeping recent runs and events while immediately shrinking the user's 139 MB `run-events.jsonl` down to a fast, bounded size (<4 MB).
+   - `RunStore` maintains an in-memory index of recent runs and per-run events (`Map<string, RunEvent[]>`) and flushes disk appends asynchronously so `getRecentRuns`, `getEventsForRun`, and `addEvent` never block the Electron main thread with full-file synchronous reads or writes.
+   - `WorkspaceFirewall.audit` buffers/writes audit lines asynchronously and rotates `audit.jsonl` when it exceeds 2 MB.
+2. **Non-blocking startup & bounded run recovery (`src/App.tsx`, `src/lib/run-recovery.ts`):**
+   - `App.tsx` sets `runtimeReady` immediately after `initRuntimeUrls()` so the UI renders without waiting on remote HTTP fetches or run recovery.
+   - `recoverTerminalRuns` only queries `getRecent(100)` and only inspects runs matching recent incomplete messages.
+3. **Debounced off-critical-path `localStorage` persistence & batched stream updates (`src/lib/store.ts`, `src/components/layout/InputBar.tsx`):**
+   - `quotaSafeStorage.setItem` coalesces and debounces `JSON.stringify` + `localStorage.setItem` off the synchronous interaction path (flushing on idle/timeout and on `beforeunload`/`pagehide`), while `persistedSessions` bounds per-message persisted events so historical tool traces cannot bloat `localStorage`.
+   - `setConnections` is a no-op when connection statuses are unchanged.
+   - `InputBar.tsx` coalesces stream updates with `applyStreamBatch` (single Zustand `set()` per tick) and only calls `syncSession()` at stream start, throttled intervals (>=5s), and stream completion—never every 50ms.
+4. **Scoped Zustand selectors, memoized `MessageBubble`, and isolated elapsed timer (`src/components/chat/MessageBubble.tsx`, `src/components/layout/*`):**
+   - `MessageBubble` is wrapped in `React.memo` so completed messages do not re-render during streaming.
+   - The 1-second elapsed timer in `ResponseTimeline` is isolated into a small `<ElapsedBadge>` component so 1s ticks only update the timestamp node.
+   - Core layout components use targeted selectors / `useShallow` so streaming updates do not re-render `StatusBar`, `UnifiedSidebar`, `ModelPickerPopover`, or `ContextMeter`.
+5. **Async filesystem IPC (`electron/ipc-handlers.ts`):**
+   - `fs:readDir`, `fs:readFile`, `fs:readFileBase64`, `fs:stat`, `fs:previewWrite`, and `fs:writeFile` use `fs.promises` (`readdir` with `withFileTypes: true`, `readFile`, `stat`, `writeFile`).
+
+**Dependencies & required evidence:**
+- Unit tests for `RunStore` compaction/indexing (`electron/__tests__/run-store.test.ts`), `run-recovery`, `store`, `ToolTerminal`, and `ConversationPane`.
+- TypeScript & Vite/Electron build (`npm run typecheck && npm run build:electron`) and packaged NSIS installer (`0.1.192`).
+
+**Verification & Packaging (`0.1.192`):**
+- Full test suite: `.\node_modules\.bin\vitest.cmd run` passed (`132 test files, 1123 tests passed`).
+- Targeted tests: `run-store.test.ts`, `run-recovery.test.ts`, `store.test.ts`, `ToolTerminal.test.tsx`, `ConversationPane.test.tsx`, `SettingsSectionNavigation.test.tsx`, `workspace-themes.test.ts` all passed.
+- TypeScript check (`npm run typecheck`): passed with 0 errors.
+- Production bundle (`npm run build:electron`): built `dist/` and `dist-electron/` with exit code 0.
+- Packaged installer (`0.1.192`):
+  - Artifact: `release/package-0.1.192/Memex Desktop Setup 0.1.192.exe`
+  - Size: `267,620,447` bytes
+  - SHA-256: `A5A6ACDD7009C9B21467BEEA6E6A5A543659F2C3E1BE4232683C03D322FCE4C8`
+  - Unpacked binary identity: `release/package-0.1.192/win-unpacked/Memex Desktop.exe` (`FileVersion: 0.1.192`, `ProductVersion: 0.1.192.0`)
+  - Excluded runtime session data (`resources/harness/agents/context_sessions`): verified absent (`False`).
+- Installed acceptance: not performed (awaiting user install and responsiveness verification).
+- Commit: not created.
+
+### Code Workspace Multi-Turn Persistence & Continuation Context (`0.1.193`, 2026-11-08)
+
+**Reported behavior:**
+- `"it also seems that the workspace is lost when the model / streeam stops. Every time i submit a new prompt the submission starts with it getting the workspace ready"`
+
+**Root causes identified across DevHarness, Python runtime & React client:**
+1. **Misleading status event on follow-up turns (`runtime/agents/main.py`):**
+   - Lines 2331-2334 emitted `{"type": "status", "content": "Preparing Code workspace…"}` and lines 2662-2665 emitted `{"type": "status", "content": f"Workspace ready. Waiting for {request.model}…"}` at the start of *every turn*, even when reusing an existing, already warm session container (`not _dh_created`).
+2. **Prior-turn tool context dropped on new prompt submission (`src/components/layout/InputBar.tsx`):**
+   - `InputBar.tsx` mapped history via `previousMessages.map(m => ({ role: m.role, content: m.content }))` and only checked the single latest assistant message for tool results (`lastWorked`), dropping all tool calls, outputs, and file explorations from earlier turns.
+   - Pushing `recovered` context as an isolated extra assistant message broke proper `user`/`assistant` message alternation expected by LLM providers.
+3. **Missing system prompt persistence instruction on continuation (`runtime/agents/main.py`):**
+   - The model was not instructed that files created in `/workspace` in prior turns remain on disk, causing models to announce that they had to "re-orient" and re-run directory/file checks from scratch.
+4. **Premature token-continuation termination (`runtime/agents/dev_harness/loop.py`):**
+   - `_MAX_LENGTH_CONTINUATIONS` was hard-coded to 3. If a turn required more than 3 continuation chunks for extensive code generation or reasoning, `loop.py` stopped prematurely and aborted the turn.
+
+**Acceptance criteria & expected user behavior:**
+1. **Dynamic turn status (`runtime/agents/main.py`, `src/components/layout/InputBar.tsx`):**
+   - Client displays `"Resuming Code agent…"` on follow-up turns instead of `"Starting Code agent…"`.
+   - Runtime emits `"Connecting to Code agent…"` and `"Workspace active. Waiting for {model}…"` on follow-ups when reusing an existing container, retaining `"Preparing Code workspace…"` only for the initial fresh session.
+2. **Multi-turn conversation tool & workspace continuation context (`src/lib/code-continuation.ts`):**
+   - `buildCodeTurnHistory(previousMessages, content, maxChars)` aggregates tool actions and outputs chronologically across *all* prior turns (bounded to 24 KB) and embeds the context directly into the preceding assistant message, preserving strict `user`/`assistant` alternation.
+   - Embeds the active workspace directive: `[Active workspace session context]\nFiles and directories created in /workspace during this conversation are intact on disk.\nThis is recorded tool/progress evidence from this workspace. Proceed directly without repeating completed actions:`
+3. **Continuation directive injected into system prompt on follow-ups (`runtime/agents/main.py`):**
+   - System prompt explicitly informs the model: `## Active Workspace Session\nYou are continuing an ongoing conversation in the active workspace at /workspace. All previously created files, directories, dependencies, and artifacts in /workspace are preserved on disk. Do not re-explore from scratch or recreate existing files; proceed directly from where the previous turn left off.`
+4. **Expanded token continuation ceiling (`runtime/agents/dev_harness/loop.py`):**
+   - `_MAX_LENGTH_CONTINUATIONS` raised from 3 to 6 (configurable via `MEMEX_DEV_HARNESS_MAX_LENGTH_CONTINUATIONS`), preventing premature turn termination.
+
+**Verification & Packaging (`0.1.193`):**
+- Full test suite: `.\node_modules\.bin\vitest.cmd run` passed (`132 test files, 1125 tests passed`, 0 failures).
+- TypeScript check (`npm run typecheck`): passed with 0 errors.
+- Python pytest suites (`test_openrouter_streaming.py`, `test_dev_checkpoint_statuses.py`, `test_dev_progress.py`, `test_dev_harness_recovery.py`, `test_incremental_generation.py`): 28 passed.
+- Production bundle (`npm run build:electron`): built `dist/` and `dist-electron/` with exit code 0.
+- Packaged installer (`0.1.193`):
+  - Artifact: `release/package-0.1.193/Memex Desktop Setup 0.1.193.exe`
+  - Size: `267,622,331` bytes
+  - SHA-256: `B2B035247397CE7C0EC0F7F670D07045E4F223FA7D46853842B7A3021F2FF282`
+  - Unpacked binary identity: `release/package-0.1.193/win-unpacked/Memex Desktop.exe` (`FileVersion: 0.1.193`, `ProductVersion: 0.1.193.0`)
+  - Excluded runtime session data (`resources/harness/agents/context_sessions`): verified absent (`False`).
+- Installed acceptance: not performed (awaiting user install and multi-turn prompt test).
+- Commit: not created.
+
+### Stream Continuation, Container Persistence Across Restarts & Live Thinking Stream (`0.1.194`, 2026-11-08)
+
+**Reported behavior:**
+1. `"it appears, even with the new installed version, the response streaming from the model is still being cut off and sometime the session ended where the workspace has to be re-readied. Its causing significant repeat of work."`
+2. `"also the thinking stream is no longer showing until the overall thinking step summary"`
+
+**Root causes identified across DevHarness, Docker container lifecycle & React UI:**
+1. **Premature stream abort from cumulative token-continuation counter & missing plain-text continuation (`runtime/agents/dev_harness/loop.py`):**
+   - In `loop.py`, `length_continuations` was tracked as an accumulator across the *entire run* (across all turns up to 60 turns). In multi-turn runs with verbose reasoning models like DeepSeek V3/R1 (e.g. `deepseek/deepseek-v4.1-flash-1017` in run `77ca8198-90b3-4fb5-8f80-3d4b2bab2566`), `finish_reason == "length"` occurred on turns 2, 3, 4, 5, 60, and 98. Once cumulative continuations hit the cap (6 in 0.1.193), the 7th length continuation aborted the entire run with `"Incomplete model output: output token limit reached. Partial output is preserved; the task is not complete."` and failed the turn.
+   - Furthermore, `has_reasoning_or_tools` checked only reasoning text and tool calls (`bool(str(completion.get("reasoning_text") or "").strip() or completion.get("partial_tool_calls") or result.tool_calls)`), omitting `result.text`. When the model generated extensive plain text or code that exhausted turn token limits without thinking tokens or tool calls in the final chunk, DevHarness treated it as an unrecoverable truncation and immediately aborted without requesting a continuation.
+2. **Session container wiped on restart by orphan cleanup (`runtime/agents/coordination/session_sandbox.py`):**
+   - In `session_sandbox.py`, `cleanup_orphans()` checked only Gauntlet coordinator checkpoints (`coordinator_checkpoints.get(...)`). If any session container had `SESSION_CONTAINER_LABEL=true` and was not actively registered in the coordinator checkpoint table, `cleanup_orphans()` called `container.remove(force=True)`.
+   - On every app launch or supervisor restart, Memex invoked `cleanup_orphans()`, which logged `cleanup_orphans reaped 1 leftover session container(s) at startup` and forcefully destroyed all `dev-task-*` containers, wiping all installed packages, cached build files, and container state, and forcing a fresh container creation and setup on subsequent runs.
+3. **Active model thinking hidden until completion (`src/components/chat/MessageBubble.tsx`):**
+   - Active thinking events were placed into `trailing` inside `<details open={expanded}>`, where `expanded` was hardcoded to `false`. Unlike active tool calls which rendered `<ToolTerminal live />` openly, active thinking remained collapsed inside the closed `<details>` element until the thinking phase completed and folded into a `<WorkStep>` summary.
+
+**Key changes & optimizations applied:**
+1. **Per-turn consecutive token continuation budget & plain-text continuation support (`runtime/agents/dev_harness/loop.py`):**
+   - Replaced run-wide `length_continuations` accumulator with `consecutive_length_continuations`. The consecutive counter resets to 0 whenever a turn produces tools or advances successfully, ensuring each turn has a fresh budget.
+   - Raised max consecutive continuations to 10 (`_MAX_LENGTH_CONTINUATIONS = 10`, configurable via `MEMEX_DEV_HARNESS_MAX_LENGTH_CONTINUATIONS`).
+   - Extended continuation eligibility check: `has_output = bool((result.text or "").strip() or str(completion.get("reasoning_text") or "").strip() or completion.get("partial_tool_calls") or result.tool_calls)`. Plain text and code outputs hitting token limits now trigger auto-continuation smoothly.
+   - Guarded non-streaming text chunk emission (`if not streaming and result.text:`) to eliminate duplicate text chunk emission when tokens are already streamed.
+2. **Container preservation across restarts (`runtime/agents/coordination/session_sandbox.py`):**
+   - In `cleanup_orphans()`, all `dev-task-*` and `dev-task-session-code-*` containers are preserved. Instead of `container.remove(force=True)`, orphaned dev session containers are gracefully stopped via `container.stop(timeout=5)`.
+   - When the user starts a subsequent turn or restarts the app, `ensure_session_container` finds the stopped container, executes `existing.start()`, and resumes execution instantly without losing installed tools, workspace build caches, or container state.
+3. **Live streaming model thinking view with auto-scroll (`src/components/chat/MessageBubble.tsx`, `src/components/chat/ModelThinking.test.tsx`):**
+   - Introduced `<LiveThinkingContainer>` rendered above `<details aria-label="Current step">` while `active && liveThinkingEvents.length > 0`.
+   - Renders `<ModelThinking events={liveThinkingEvents} inline />` with an active animated pulse indicator, live elapsed counter, and automatic scroll-to-bottom as thinking tokens stream in.
+   - Once thinking completes, the live thinking view cleanly folds into the `<WorkStep>` summary, preserving the clean transcript layout.
+   - Maintained `<details aria-label="Current step">` for non-thinking live steps.
+
+**Verification & Packaging (`0.1.194`):**
+- Full Vitest suite: `.\node_modules\.bin\vitest.cmd run` passed (`132 test files, 1126 tests passed`, 0 failures).
+- TypeScript check (`npm run typecheck`): passed with 0 errors.
+- Python pytest suites (`runtime/tests/test_openrouter_streaming.py`, `runtime/tests/test_dev_harness_recovery.py`, etc.): 19 passed, including test for auto-continuation when text exhausts turn token limit.
+- Production bundle (`npm run build:electron`): built `dist/` and `dist-electron/` with exit code 0.
+- Packaged installer (`0.1.194`):
+  - Artifact: `release/package-0.1.194/Memex Desktop Setup 0.1.194.exe`
+  - Size: `267,620,150` bytes
+  - SHA-256: `B999F2D55B510F3AC9776D4AE53460232B62FEEFBAD9011A1635F134FF2B2F36`
+  - Unpacked binary identity: `release/package-0.1.194/win-unpacked/Memex Desktop.exe` (`FileVersion: 0.1.194`, `ProductVersion: 0.1.194.0`)
+  - Excluded runtime session data (`resources/harness/agents/context_sessions`): verified absent (`False`).
+- Installed acceptance: not performed (awaiting user install and validation).
+- Commit: not created.
+
+### Task Persona & Framework Decoupling, OpenRouter Token Budgeting & Composer Up Arrow Recall (`0.1.195`, 2026-11-08)
+
+**Reported behavior & user requests:**
+1. `"Can you explain the token budget to me with openrouter? Can you review what's being sent along with the prompt every time? I feel like there may be superfluous and unused data going across every time."`
+2. `"Task personas are only used in gauntlet and collective. If the Code orchestrator wants to launch a sub-agents then it should provide the persona and framework , based on what's available from the list, at the time of deciding to use a sub-agent"`
+3. `"also, is it possible to add the ability to tap the up arror, while in the composer, to fill with the last message?"`
+4. `"please package the latest build"`
+
+**Root causes & audit findings:**
+1. **Static `Task` tool schema bloat from Pioneer persona descriptions (`runtime/agents/dev_harness/tool_defs.py`):**
+   - The `Task` tool description previously inlined exhaustive descriptions for Pioneer personas (`lovelace`, `knuth`, `turing`, `dijkstra`, `hamilton`, `hopper`, `curie`, `shannon`) directly into the JSON schema sent on *every single LLM call*.
+   - In Code mode, Pioneer personas are not hardcoded static roles; in Gauntlet/Collective they are swarm roles. Embedding them into the tool definition inflated baseline tool schema payload size (~1,927 tokens across 15 tools), compounding quadratically on every multi-turn step.
+   - The Code orchestrator had no explicit parameter to specify thinking frameworks (e.g. `first_principles`, `falsification`, `presumption_of_error`, `evidence_ladder`, `premortem`, `inversion`) or delegate personas dynamically.
+2. **Missing dynamic framework injection in subagent runtime (`runtime/agents/main.py`):**
+   - When a subagent was launched via `Task`, the subagent was given generic Collective prompt text without the specific licensed moves and validation discipline of the selected thinking framework.
+3. **No message recall in composer (`src/components/layout/InputBar.tsx`):**
+   - Pressing `ArrowUp` while at the start of an empty input did nothing, requiring users to manually re-type or copy-paste prior prompts or revisions.
+
+**Key changes & optimizations applied:**
+1. **Decoupled `Task` schema & dynamic orchestration (`runtime/agents/dev_harness/tool_defs.py`, `runtime/agents/prompts/hivecode.py`):**
+   - Streamlined `Task` tool definition in `tool_defs.py`. Removed static Pioneer persona prose. Added explicit `persona` and `framework` string parameters (retaining `subagent_type` as a backward-compatible alias).
+   - Documented available personas (`coder`, `researcher`, `architect`, `verifier`, `devops`, `analyst`, and pioneers `lovelace`, `knuth`, `turing`, `dijkstra`, `hamilton`, `hopper`, `curie`, `shannon`) and thinking frameworks (`first_principles`, `falsification`, `presumption_of_error`, `evidence_ladder`, `premortem`, `inversion`) in `HIVECODE_SYSTEM_PROMPT` under **Planning & delegation**.
+   - The Code orchestrator now selects the exact persona and framework at delegation time based on task requirements.
+2. **Runtime subagent thinking framework compilation (`runtime/agents/main.py`):**
+   - `_run_subagent` accepts `framework: str | None = None`. When specified, dynamically compiles and injects `framework_prompt_block(framework)` from `coordination.frameworks` into the child agent's system prompt.
+   - Updated subagent prompt header: `"You are {p_full} ({p_role}), an autonomous subagent supporting the lead engineer in /workspace."`
+   - Populated `framework` in `worker_event_data` and emitted status events (`agent_event`).
+3. **Composer Up Arrow sent message recall & forward cycling (`src/components/layout/InputBar.tsx`, `src/components/layout/InputBar.test.tsx`):**
+   - Added message history traversal to `InputBar.tsx`:
+     - Pressing `ArrowUp` when the input is empty or when cursor is at index 0 recalls the most recent user prompt in the active session and moves the cursor to the end.
+     - Pressing `ArrowUp` again cycles backward through older user messages.
+     - Pressing `ArrowDown` cycles forward through recent messages, restoring the original draft text once returning to the bottom.
+     - Preserves normal multiline cursor navigation while typing or editing.
+     - History index resets on text edits, submission, mid-run steering, or session switches.
+4. **TypeScript compiler fix (`src/components/chat/MessageBubble.tsx`):**
+   - Fixed TS2345 type error by guarding `trailingNonThinking` before passing to `renderWork`.
+
+**Verification & Packaging (`0.1.195`):**
+- Full Vitest suite: `.\node_modules\.bin\vitest.cmd run src/components/layout/InputBar.test.tsx` passed (2 tests).
+- Python pytest suite: `runtime/tests/test_subagent_live_events.py` passed (`test_task_subagent_applies_persona_and_framework` verified framework prompt block injection and telemetry tagging).
+- TypeScript check (`npm run typecheck`): passed with 0 errors.
+- Production bundle (`npm run build:electron`): built `dist/` and `dist-electron/` with exit code 0.
+- Packaged installer (`0.1.195`):
+  - Artifact: `release/package-0.1.195/Memex Desktop Setup 0.1.195.exe`
+  - Size: `267,622,984` bytes
+  - SHA-256: `3C144AB30EDC902E8415CCC78B4CCAA1BFFF83E1F8061E9ADF225610526F5EE3`
+  - Unpacked binary identity: `release/package-0.1.195/win-unpacked/Memex Desktop.exe` (`FileVersion: 0.1.195`, `ProductVersion: 0.1.195.0`)
+  - Excluded runtime session data (`resources/harness/agents/context_sessions`): verified absent (`False`).
+- Installed acceptance: not performed (awaiting user install and validation).
+- Commit: not created.
+
+### Qwen OpenRouter Stuck-Loop Mitigation, 1-Based File Line Slicing & Stream Auto-Scrolling (`0.1.196`, 2026-11-09)
+
+**Reported behavior & user requests:**
+1. `"i noticed when switching to Qwen through openrouter. Now qwen keeps falling into stuck loops"`
+2. `"can you include auto-scrolling wit the currentactivity in the stream (unless the user has navigated off the current message."`
+
+**Root causes identified across Multi-Turn Context, Tools & ConversationPane:**
+1. **Continuation Context Regurgitation & Pseudo-Tool Echoing (`src/lib/code-continuation.ts`):**
+   - Multi-turn conversation context was previously attached to the *preceding assistant message* in history, including recorded tool calls and ephemeral UI updates (`PROGRESS: Connecting to Code agent…`, `PROGRESS: Still running run_command (15s)…`).
+   - Instruction-following models like Qwen took this as the assistant's speaking persona, outputting raw `[Active workspace session context]` and repeating `PROGRESS: Still running…` lines as plain text instead of executing real tool calls.
+2. **Verifier Line-Repetition False Positives (`runtime/agents/dev_harness/progress.py`, `runtime/agents/verifier_agent.py`):**
+   - When Qwen echoed the 5+ repeated `Still running` progress lines (or when code had repeated syntax tokens like `}` or `break;`), `verify_final` failed with `"The answer repeats the same line five or more times"`, driving the agent into an endless correction loop.
+3. **`read_file` Tool Ignored `offset` & `limit` Line Range Parameters (`runtime/agents/tools/sandbox_ops.py`, `runtime/agents/tools/host_readonly.py`, `runtime/agents/dev_harness/tool_defs.py`):**
+   - Qwen routinely uses `read_file(path=..., offset=230, limit=100)` to inspect specific file ranges.
+   - The sandbox tool dispatcher executed a plain `cat safe_path`, returning line 1 of the file regardless of `offset`. Qwen repeatedly called `read_file` trying to view the requested range, driving progress rewards negative and pulling the stuck lever.
+4. **Streaming Auto-Scroll Suppressed in ConversationPane (`src/components/chat/ConversationPane.tsx`):**
+   - `ConversationPane.tsx` previously suppressed all auto-scrolling during streaming, only scrolling when `isNewUserTurn` fired. When the stream generated content or active steps, the view did not follow the tail, forcing users to scroll manually.
+
+**Key changes & optimizations applied:**
+1. **Continuation Context Attached to User Turn & Ephemeral Filter (`src/lib/code-continuation.ts`, `src/lib/code-continuation.test.ts`):**
+   - Filtered ephemeral UI updates (`Still running (15s)`, `Connecting to`, `Workspace active/ready`, `Request sent`, `Resuming Code`) from recorded event context.
+   - Prepend `recovered` workspace context to the new `user` turn instead of the prior `assistant` turn, strictly preserving role alternation while preventing models from mimicking pseudo-tool formats.
+   - Added `cleanAssistantContent()` to automatically strip any previously hallucinated or injected `[Active workspace session context]` blocks from prior assistant messages in existing sessions.
+2. **Line Repetition Filter Guard (`runtime/agents/dev_harness/progress.py`, `runtime/agents/verifier_agent.py`, `runtime/tests/test_dev_progress.py`):**
+   - Guarded line repetition checks to only flag lines `>= 20` characters, eliminating false-positive verifier rejections on short syntax lines (`}`, `break;`, `return 0;`).
+3. **1-Based File Line Slicing for `read_file` (`runtime/agents/tools/sandbox_ops.py`, `runtime/agents/tools/host_readonly.py`, `runtime/agents/dev_harness/tool_defs.py`, `runtime/tests/test_host_readonly.py`):**
+   - Added `offset` and `limit` support to `sandbox_read_file` using `sed -n {start},{end}p` and in `host_readonly.py` using slice indexing.
+   - Handles integer, float, and string representations (e.g. `"230.0"` from Qwen).
+   - Documented `offset` and `limit` in `DEV_TOOL_DEFINITIONS` and added defensive alias support (`old_str`/`target`, `new_str`/`replacement`) in `edit_file`.
+4. **Live Stream Auto-Scrolling Anchored to Reader Position (`src/components/chat/ConversationPane.tsx`, `src/components/chat/ConversationPane.test.tsx`):**
+   - When streaming is active and `atLatestRef.current` is true (reader has not scrolled up away from bottom), auto-scrolls down (`el.scrollTop = el.scrollHeight`) with incoming tokens and activity steps.
+   - If the user scrolls up (`nearBottom` becomes false), auto-scrolling is paused to preserve the reader's scroll position without yanking. Resumes when scrolling back to bottom or clicking "Jump to latest".
+
+**Verification & Packaging (`0.1.196`):**
+- Full Vitest suite: `.\node_modules\.bin\vitest.cmd run` passed (`133 test files, 1131 tests passed`, 0 failures).
+- TypeScript check (`npm run typecheck`): passed with 0 errors.
+- Python pytest suites (`runtime/tests/test_host_readonly.py`, `runtime/tests/test_dev_progress.py`, `runtime/tests/test_subagent_live_events.py`): passed (24/24 tests passed).
+- Production bundle (`npm run build:electron`): built `dist/` and `dist-electron/` with exit code 0.
+- Packaged installer (`0.1.196`):
+  - Artifact: `release/package-0.1.196/Memex Desktop Setup 0.1.196.exe`
+  - Size: `267,623,727` bytes
+  - SHA-256: `D39149823ADB67B8833169440DD79094AB3BF402020DD74025F104D4339ED781`
+  - Unpacked binary identity: `release/package-0.1.196/win-unpacked/Memex Desktop.exe` (`FileVersion: 0.1.196`, `ProductVersion: 0.1.196.0`)
+  - Excluded runtime session data (`resources/harness/agents/context_sessions`): verified absent (`False`).
+- Installed acceptance: not performed (awaiting user install and validation).
+- Commit: not created.
+
+### Qwen repeated advice correction — 2026-11-09
+
+Objective: follow the user's latest correction and stop returning duplicated instruction blocks. Expected behavior: current request precedes recovered evidence and remains explicit after it; evidence is background rather than proof of success. Three duplicated numbered steps fail final verification.
+
+Implementation: `src/lib/code-continuation.ts` prioritizes the current request around recovered context; `runtime/agents/dev_harness/progress.py` detects duplicated instruction blocks. Verification: existing continuation tests 12/12 and progress tests 9/9 passed on the working diff based on `887bce33`. These do not establish live Qwen acceptance. Packaging: not performed; source version 0.1.196. Installed acceptance: pending. Existing unrelated working changes preserved. No commit created. Remaining: regression coverage for the new cases, replay the failing conversation, qualify package and installed behavior. Root cause attribution remains bounded: context ordering and permissive verifier are demonstrated weaknesses; model/provider contribution has not been isolated.
+
+### C05 Code context and correction handling — 2026-11-09
+
+Authorized objective: improve overall context construction and correction recovery beyond the initial repetition patch. Acceptance: latest request appears once, unchanged; recovered observations are bounded, retain complete entries with newest evidence preferred, and make no unsupported persistence/success claims; ordinary follow-ups retain conversation history; correction instructions override previous advice; final verification targets the latest user request. Regression checks cover budgets, correction ordering, empty evidence and prior behavior. Dependencies: renderer request construction and provider-neutral runtime history. Required evidence: focused tests and typecheck, source diff review; packaging and installed/model acceptance tracked separately and pending until exercised. Preserve all unrelated working changes.
+
+C05 context checkpoint: implementation now selects complete recent observations within the context budget, removes unsupported persistence claims, includes the current request once after delimited background, adds system-level correction/evidence rules, and verifies against the latest user request (including steering). Focused verification on working diff based on 887bce33: continuation suite 14/14, progress suite 11/11, TypeScript typecheck passed, diff whitespace check passed. Regression coverage includes latest correction verification, request duplication, complete recent observations, and small/zero budgets. Source inspection confirms both composer and SteeringCard use the shared builder. Remaining: real Qwen conversation replay and packaged/installed qualification; no claim of resolved live looping. No commit created. Source version 0.1.196; packaging not performed; installed acceptance not performed. Next action: qualify the same correction scenario against the updated application/runtime before release acceptance.
+
+C05 review checkpoint — 2026-11-09: source review found required follow-up before acceptance: (1) final text is emitted before verification, so rejected and corrected answers can both appear; (2) checkpoint can be completed before correction/offer continuation is chosen, leaving interrupted recovery misleading; (3) duplicate-step heuristic rejects legitimate alternatives sharing three steps; (4) no cross-answer repetition check exists, so an individually non-repetitive answer can still repeat advice rejected on the previous turn. Existing focused tests remain green (17 runtime checks across progress/recovery/checkpoint suites, 14 continuation tests), demonstrating missing coverage rather than resolution. No implementation edits in this review. No new commit/package; source 0.1.196 on working diff based on 887bce33. Installed acceptance and live Qwen replay not performed. Next: address these findings and add behavior-level regressions before vision implementation.
+
+### C05 efficiency and resource pass — authorized 2026-11-09
+
+Scope: resolve review findings, implement capability-aware vision routing, measure and improve desktop resource use without capability loss, then evaluate platform alternatives using measured bottlenecks. Acceptance: bounded correction/recovery with truthful checkpoint states; vision route matches composer disclosure; record idle/streaming CPU and memory with process identity, model/runtime separated; target demonstrated avoidable work and preserve recovery/history; compare replacement platforms against existing native integrations. Required evidence: focused behavioral checks, packaged/installed acceptance and matched before/after measurements. Initial read-only snapshot: four Memex processes total about 646 MiB working set; one Python process 239 MiB (attribution not yet confirmed). CPU counters are cumulative, not utilization. Source shows persistence debounces disk writes after JSON serialization, so serialization still occurs per Zustand update. Existing MessageBubble already uses memo; do not claim adding memo as an optimization. No platform decision yet.
+
+C05 implementation checkpoint 2026-11-09: persistence serialization moved inside the debounce via src/lib/deferred-storage.ts, preserving latest pending snapshots, multiple keys, removal, and unload flush. Regression proves 1,000 updates cause zero immediate serializations and one delayed serialization/write. Store/continuation suites 49/49 and deferred storage 2/2 passed; typecheck passed. Runtime checkpoints remain running until terminal decision; accepted final content is emitted after verification; failed corrected output terminates explicitly; correction complaint similarity check compares previous assistant reply; duplicate numbered-step check narrowed to whole repeated step sequences. Runtime progress/recovery/status suites 17/17 passed. Existing raw generation_delta preview can still show provisional text before verification; renderer replacement semantics need further qualification. All changes on existing working diff; no commit/package/install. Source 0.1.196 based on 887bce33. Remaining authorized work: further correction behavior tests and installed replay, before/after resource measurement, vision routing, platform comparison. This is a checkpoint, not completed acceptance.
+
+### Q14/Q15 live stream structure — 2026-11-09
+
+User report: stream does not auto-scroll; thinking/tools collapse and regroup confusingly. Expected behavior: follow actual content growth while pinned, preserve reader position when scrolled away; active thinking/tools stay chronological with stable disclosures. Implementation: ResizeObserver tracks content height with one animation-frame scroll update and cleanup; active normal timeline renders thinking/tool groups in arrival order rather than migrating completed calls into summaries mid-run. Source verification: ConversationPane and ModelThinking tests 6/6; typecheck passed. Remaining: dedicated resize regression, user-collapse persistence, full timeline suite, window sizes/scaling/panel combinations, packaged desktop reproduction and visual acceptance. Changes uncommitted on existing diff based on 887bce33, source version 0.1.196; packaging and installed acceptance not performed. Prior efficiency, correction, vision and platform scope remains open.
+
+### Q11 stream/composer font sizing — 2026-11-09
+
+Reported: UI sizing not reflected in stream/composer; text appears large at 100%. Existing criteria: UI font and scale must apply consistently to important text. Source finding: MessageContent and composer textarea used 1.071rem while user text used 1rem. Changed both to shared memex-conversation-text CSS reading --memex-ui-font-size directly; default is 14px at base 14/100%, and configured font size/scale remain authoritative. This explains a 7.1% discrepancy, not every possible source of apparent enlargement. Checks: workspace theme, InputBar and narrative suites 15/15; typecheck passed. No screen control used for this sizing work. Current installed 0.1.197 package predates sizing patch; source diff remains uncommitted at base 887bce33. Updated packaging and native visual acceptance pending.
+
+Prior interrupted checkpoint reconciliation: 0.1.197 installer built and installed successfully (release/package-0.1.197/local-build.json). Installer SHA256 E8DE3F952C2E62A2D00806325F0EAEB3A3655B1BBF21555DA9114A04F5C264A4; installed app.asar SHA256 243C5078FA513D006C5536417E5558D9E951DCB1A78233FAECF4235CDCE5DD6E matched package. Full desktop suite 134 files/1137 checks passed before subsequent sizing patch. Runtime selected suites 45 passed, followed by 13 progress checks including two added rejection/alternative regressions. Vision bridge implementation added route disclosure and local assistant assignment in composer, capability-based direct/bridge/unavailable selection, runtime recheck, and image analysis bridge; direct image /plan string handling corrected. Native observation confirmed pre-update repeated FModel advice; updated native model/vision/scroll acceptance not performed. User requested screen control released; preserve that constraint. Serialization synthetic benchmark evidence/2026-11-09/serialization-benchmark.json records 200 serializations of 1.63MB snapshot at 203–234ms vs single serialization 0.9–1.7ms; no end-to-end app improvement claim. Baseline five-second old-build sample ~654MB total resident, aggregate ~0.62% of one CPU core; post-update matched measurement pending. Vision follow-up retention, hosted providers beyond verified OpenRouter metadata, live Qwen correction, desktop sizing/scroll acceptance, and platform assessment remain open.
+
+### 0.1.198 commit/package checkpoint — 2026-11-09
+
+User requested commit and package; user will install. Package includes current app implementation and existing dependent working source changes, plus the latest stream/composer font correction. Preserve conversation session data locally and exclude it from commit and package. Release acceptance remains distinct: installed 0.1.197 hash matched its package, but native behavior qualification and latest sizing acceptance remain pending. Outstanding scope includes broader hosted vision capability coverage, retained original-image follow-ups, matched app performance measurements and platform assessment; packaging does not close these. No push or installation authorized in this checkpoint. Final source checks and artifact identity recorded below after packaging.
+
+0.1.198 pre-package verification: full desktop suite 134 files / 1,137 tests passed; seven focused runtime suites 47/47 passed; TypeScript typecheck and staged diff whitespace checks passed. Staged app checkpoint spans 139 source/test/document/evidence paths; conversation context_sessions are excluded and remain untracked. These checks do not establish native visual acceptance or live provider acceptance.

@@ -11,14 +11,22 @@ DEV_TOOL_DEFINITIONS = [
         "type": "function",
         "function": {
             "name": "read_file",
-            "description": "Read the contents of a file from the dev sandbox workspace.",
+            "description": "Read the contents of a file from the dev sandbox workspace. Pass offset and limit to read a specific line range.",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "path": {
                         "type": "string",
                         "description": "File path relative to /workspace (e.g. 'src/app.py')",
-                    }
+                    },
+                    "offset": {
+                        "type": "integer",
+                        "description": "Optional 1-based line number to start reading from.",
+                    },
+                    "limit": {
+                        "type": "integer",
+                        "description": "Optional maximum number of lines to read.",
+                    },
                 },
                 "required": ["path"],
             },
@@ -69,7 +77,7 @@ DEV_TOOL_DEFINITIONS = [
             "description": (
                 "Execute a shell command in the dev sandbox. "
                 "The sandbox has Python 3, Node.js 20, git, and common build tools. "
-                "Use this to run tests, install packages, build projects, etc."
+                "Use this to run tests, build projects, etc. To install software, use install_tool."
             ),
             "parameters": {
                 "type": "object",
@@ -197,25 +205,33 @@ DEV_TOOL_DEFINITIONS = [
         "function": {
             "name": "Task",
             "description": (
-                "Delegate a focused, self-contained sub-task to an autonomous subagent that has the "
-                "same sandbox tools. Use for well-scoped work (e.g. 'investigate and summarize how X "
-                "works', 'implement and test module Y'). The subagent runs to completion and returns a "
-                "summary; it cannot spawn further subagents. Spawning requires user approval."
+                "Delegate a focused, self-contained sub-task to an autonomous subagent in the sandbox. "
+                "Use for well-scoped work (e.g. 'investigate how X works', 'implement and test module Y'). "
+                "The subagent runs to completion and returns a summary; it cannot spawn further subagents. "
+                "Spawning requires user approval."
             ),
             "parameters": {
                 "type": "object",
                 "properties": {
                     "description": {"type": "string", "description": "Short label for the sub-task"},
                     "prompt": {"type": "string", "description": "The full, self-contained instruction for the subagent"},
-                    "subagent_type": {
+                    "persona": {
                         "type": "string",
                         "description": (
-                            "Kind of subagent or Pioneer persona. Roles: 'coder', 'researcher', 'architect', 'verifier'. "
-                            "Pioneer personas: 'lovelace' (algorithm & architecture), 'turing' (logic & verification), "
-                            "'hamilton' (resilience & fault tolerance), 'hopper' (tooling, build & debugging), "
-                            "'curie' (empirical research & methodology), 'dijkstra' (algorithmic correctness), "
-                            "'liskov' (data abstraction & interface contracts)."
+                            "Role or Pioneer persona for the subagent (e.g. 'coder', 'researcher', 'architect', "
+                            "'verifier', 'devops', 'analyst', 'turing', 'lovelace', 'knuth', 'dijkstra', 'hopper')"
                         ),
+                    },
+                    "framework": {
+                        "type": "string",
+                        "description": (
+                            "Thinking framework to govern subagent reasoning (e.g. 'first_principles', "
+                            "'falsification', 'presumption_of_error', 'evidence_ladder', 'premortem', 'inversion')"
+                        ),
+                    },
+                    "subagent_type": {
+                        "type": "string",
+                        "description": "Legacy alias for persona.",
                     },
                 },
                 "required": ["description", "prompt"],

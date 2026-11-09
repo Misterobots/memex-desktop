@@ -1,8 +1,10 @@
+import { deferredJSONStorage } from "./deferred-storage";
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { archiveRemoteSession, pushSession } from "./conv-sync";
 import type { FeatureKey } from "./user-permissions";
 import { studioKind, type StudioKind } from "./studio";
+import { DEFAULT_APPEARANCE, type AppearancePreferences } from "./workspace-themes";
 import type {
   ChatMessage, Session, ConnectionStatus, MemexMode, MessageEvent, AppTab, TokenUsage,
   ExperienceId, ChatDisplayMode, AppShellMode, WorkspaceRunPreferences,
@@ -84,6 +86,111 @@ export const defaultRunPreferences: WorkspaceRunPreferences = {
   outputDetail: "medium", reasoningSummary: "auto", reasoningEffort: "medium",
 };
 
+let persistenceQuotaWarned = false;
+type SyncStorage = { getItem: (key: string) => string | null; setItem: (key: string, value: string) => void; removeItem: (key: string) => void };
+
+export function quotaSafeStorage(storage: SyncStorage): SyncStorage {
+  return {
+    getItem: (key) => storage.getItem(key),
+    removeItem: (key) => storage.removeItem(key),
+    setItem: (key, value) => {
+      try {
+        storage.setItem(key, value);
+      } catch (error) {
+        // Browser storage is quota-limited. A full history must never make a
+        // Zustand action throw through the SSE consumer and interrupt a live
+        // response; completed turns are also synced to the runtime separately.
+        if (!persistenceQuotaWarned) {
+          persistenceQuotaWarned = true;
+          console.warn("Memex could not persist the latest conversation snapshot locally; the live conversation remains available and normal runtime sync is unaffected.", error);
+        }
+      }
+    },
+  };
+}
+
+export function persistedSessions(sessions: Session[], streamingSessions: Record<string, boolean>): Session[] {
+  return sessions.slice(0, 50).map((session) => {
+    const isStreaming = Boolean(streamingSessions[session.id]);
+    const activeAssistantId = isStreaming
+      ? [...session.messages].reverse().find((message) => message.role === "assistant")?.id
+      : undefined;
+    // Fast path: if not streaming and all messages have bounded event counts, reuse the session reference
+    const needsEventTrim = session.messages.some((m) => (m.events?.length ?? 0) > 400);
+    if (!activeAssistantId && !needsEventTrim) return session;
+    return {
+      ...session,
+      messages: session.messages.map((message) => {
+        if (message.id === activeAssistantId) {
+          return { ...message, content: "", events: [] };
+        }
+        if ((message.events?.length ?? 0) > 400) {
+          return { ...message, events: message.events.slice(-400) };
+        }
+        return message;
+      }),
+    };
+  });
+}
+
+const resilientLocalStorage = typeof localStorage === "undefined" ? undefined : deferredJSONStorage(localStorage);
+
+/**
+ * Coalesce adjacent token-level stream events (`generation_delta` of the same
+ * channel, or consecutive plain `message`/`response`/`thought` chunks) so a
+ * multi-turn coding stream does not store or sync thousands of 2-word event
+ * objects while keeping tool boundaries and chronological order exact.
+ */
+export function coalesceStreamEvents(existing: MessageEvent[], incoming: MessageEvent[]): MessageEvent[] {
+  if (!incoming.length) return existing;
+  const out = existing.slice();
+  for (const event of incoming) {
+    const prev = out[out.length - 1];
+    if (prev) {
+      const prevData = prev.data as Record<string, any> | undefined;
+      const nextData = event.data as Record<string, any> | undefined;
+      if (
+        prevData?.type === "generation_delta" &&
+        nextData?.type === "generation_delta" &&
+        typeof prevData.channel === "string" &&
+        prevData.channel === nextData.channel &&
+        typeof prevData.text === "string" &&
+        typeof nextData.text === "string"
+      ) {
+        const mergedText = prevData.text + nextData.text;
+        out[out.length - 1] = {
+          ...prev,
+          content: prev.content && event.content ? prev.content + event.content : prev.content,
+          data: {
+            ...prevData,
+            text: mergedText,
+            ...(prevData.data && typeof prevData.data === "object"
+              ? { data: { ...prevData.data, text: mergedText } }
+              : {}),
+          },
+        };
+        continue;
+      }
+      if (
+        !prevData &&
+        !nextData &&
+        (prev.type === "message" || prev.type === "response" || prev.type === "thought") &&
+        prev.type === event.type &&
+        prev.agent_name === event.agent_name &&
+        prev.pioneer_name === event.pioneer_name
+      ) {
+        out[out.length - 1] = {
+          ...prev,
+          content: (prev.content ?? "") + (event.content ?? ""),
+        };
+        continue;
+      }
+    }
+    out.push(event);
+  }
+  return out;
+}
+
 interface AppState {
   // Sessions
   sessions: Session[];
@@ -119,6 +226,8 @@ interface AppState {
   uiScale: number;
   /** Spacing preset for dense or comfortable workspace layouts. */
   uiDensity: "comfortable" | "compact";
+  /** Customizable appearance, theme preset, color overrides, and typography. */
+  appearance: AppearancePreferences;
   streamingSessions: Record<string, boolean>;
   stopStreams: Record<string, (() => void) | undefined>;
 
@@ -150,6 +259,8 @@ interface AppState {
   addMessage: (sessionId: string, msg: ChatMessage) => void;
   mergeRemoteSessions: (remote: Session[]) => void;
   appendEvent: (sessionId: string, msgId: string, event: MessageEvent) => void;
+  appendEvents: (sessionId: string, msgId: string, events: MessageEvent[]) => void;
+  applyStreamBatch: (sessionId: string, msgId: string, events: MessageEvent[], content?: string) => void;
   updateMessageContent: (sessionId: string, msgId: string, content: string) => void;
   updateMessageRunId: (sessionId: string, msgId: string, runId: string) => void;
   setMessageUsage: (sessionId: string, msgId: string, usage: TokenUsage) => void;
@@ -168,6 +279,8 @@ interface AppState {
   toggleSidebar: () => void;
   setUiScale: (scale: number) => void;
   setUiDensity: (density: "comfortable" | "compact") => void;
+  setAppearance: (patch: Partial<AppearancePreferences>) => void;
+  resetAppearanceColors: () => void;
   setCommandPalette: (open: boolean) => void;
   setStreaming: (sessionId: string, streaming: boolean, stop?: () => void) => void;
   
@@ -226,6 +339,7 @@ export const useStore = create<AppState>()(
       commandPaletteOpen: false,
       uiScale: 1,
       uiDensity: "comfortable",
+      appearance: DEFAULT_APPEARANCE,
       
       sidePanelTabs: [],
       activeSideTabId: null,
@@ -341,11 +455,45 @@ export const useStore = create<AppState>()(
               ...sess,
               updatedAt: Date.now(),
               messages: sess.messages.map((m) =>
-                m.id !== msgId ? m : { ...m, events: [...m.events, event] }
+                m.id !== msgId ? m : { ...m, events: coalesceStreamEvents(m.events, [event]) }
               ),
             }
           ),
         })),
+
+      appendEvents: (sessionId, msgId, events) => {
+        if (!events.length) return;
+        set((s) => ({
+          sessions: s.sessions.map((sess) =>
+            sess.id !== sessionId ? sess : {
+              ...sess,
+              updatedAt: Date.now(),
+              messages: sess.messages.map((m) =>
+                m.id !== msgId ? m : { ...m, events: coalesceStreamEvents(m.events, events) }
+              ),
+            }
+          ),
+        }));
+      },
+
+      applyStreamBatch: (sessionId, msgId, events, content) => {
+        if (!events.length && content === undefined) return;
+        set((s) => ({
+          sessions: s.sessions.map((sess) =>
+            sess.id !== sessionId ? sess : {
+              ...sess,
+              updatedAt: Date.now(),
+              messages: sess.messages.map((m) =>
+                m.id !== msgId ? m : {
+                  ...m,
+                  ...(events.length ? { events: coalesceStreamEvents(m.events, events) } : {}),
+                  ...(content !== undefined ? { content } : {}),
+                }
+              ),
+            }
+          ),
+        }));
+      },
 
       updateMessageContent: (sessionId, msgId, content) =>
         set((s) => ({
@@ -470,6 +618,19 @@ export const useStore = create<AppState>()(
       toggleSidebar:     ()                  => set((s) => ({ sidebarOpen: !s.sidebarOpen })),
       setUiScale:        (uiScale)           => set({ uiScale: Math.min(1.25, Math.max(0.9, uiScale)) }),
       setUiDensity:      (uiDensity)        => set({ uiDensity }),
+      setAppearance:     (patch)            => set((s) => ({
+        appearance: { ...DEFAULT_APPEARANCE, ...s.appearance, ...patch },
+      })),
+      resetAppearanceColors: ()             => set((s) => ({
+        appearance: {
+          ...DEFAULT_APPEARANCE,
+          ...s.appearance,
+          customAccent: undefined,
+          customBackground: undefined,
+          customSurface: undefined,
+          customForeground: undefined,
+        },
+      })),
       setCommandPalette: (open)              => set({ commandPaletteOpen: open }),
       setStreaming: (sessionId, streaming, stop) => set((s) => ({
         streamingSessions: { ...s.streamingSessions, [sessionId]: streaming },
@@ -480,7 +641,17 @@ export const useStore = create<AppState>()(
       setActiveSideTabId: (id) => set({ activeSideTabId: id, sidePanelOpen: true }),
       setSidePanelOpen: (open) => set({ sidePanelOpen: open }),
 
-      setConnections:    (c)                 => set((s) => ({ connections: { ...s.connections, ...c } })),
+      setConnections: (c) => set((s) => {
+        const next = { ...s.connections, ...c };
+        if (
+          next.agentRuntime === s.connections.agentRuntime &&
+          next.mempalace === s.connections.mempalace &&
+          next.ollama === s.connections.ollama
+        ) {
+          return s;
+        }
+        return { connections: next };
+      }),
       // D9 — a model pick belongs to the conversation in view. Writing it to the global
       // field alone is what made the choice leak into every other thread, so it is
       // recorded on the session as well. No session in view (a fresh shell, a tab with
@@ -518,11 +689,16 @@ export const useStore = create<AppState>()(
     {
       name: "memex-desktop",
       version: 12,
+      storage: resilientLocalStorage,
       // mode is intentionally NOT persisted — it's a per-session intent, and a
       // sticky "swarm" silently turned greetings into build orchestration.
       // Each launch starts in the default "chat" mode.
       partialize: (s) => ({
-        sessions: s.sessions.slice(0, 50),
+        // Keep the active answer in renderer memory while it streams. Persisting
+        // its full text and a duplicate copy in the event trace every UI batch
+        // repeatedly serialized a growing transcript and could hit localStorage
+        // quota, which in turn interrupted the same stream callback.
+        sessions: persistedSessions(s.sessions, s.streamingSessions),
         activeSessionIds: s.activeSessionIds,
         workspaceDisplayModes: s.workspaceDisplayModes,
         workspaceRunPreferences: s.workspaceRunPreferences,
@@ -536,6 +712,7 @@ export const useStore = create<AppState>()(
         sidebarOpen: s.sidebarOpen,
         uiScale: s.uiScale,
         uiDensity: s.uiDensity,
+        appearance: s.appearance,
         selectedModel: s.selectedModel,
       }),
       // Drop any previously-persisted mode so existing installs reset to chat.
@@ -589,6 +766,9 @@ export const useStore = create<AppState>()(
         }
         if (persisted && version < 11) foldResearchIntoChat(persisted);
         if (persisted && version < 12) foldDesignIntoStudio(persisted);
+        if (persisted) {
+          persisted.appearance = { ...DEFAULT_APPEARANCE, ...(persisted.appearance ?? {}) };
+        }
         return persisted;
       },
     }

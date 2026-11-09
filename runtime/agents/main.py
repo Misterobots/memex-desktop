@@ -681,6 +681,7 @@ class ChatRequest(BaseModel):
     ultraplan_mode: bool = False       # plan-only mode: decompose task, no execution
     ultrathink_mode: bool = False      # deep reasoning with visible chain-of-thought
     attachments: Optional[List[dict]] = None  # file attachments [{name, mimeType, data, size}]
+    vision_assistant: Optional[str] = None
     dev_mode: bool = False            # Phase 2: enable AI agentic coding tools in dev workspace
     code_coordinator: bool = False    # route desktop Code work through coordinator + worker/verifier roles
     dev_permission_mode: Optional[str] = None  # dev harness gate: default|plan|acceptEdits|bypass (plan = read-only until approved)
@@ -1378,6 +1379,25 @@ def _serialize_dev_replay(handler):
     return wrapped
 
 
+class DevSteerRequest(BaseModel):
+    session_id: str
+    message: str
+
+
+@app.post("/api/v1/dev/steer")
+async def dev_steer(body: DevSteerRequest, http_request: Request):
+    """Queue a steering message for the owner's running Code session."""
+    uid = (
+        http_request.headers.get("X-authentik-username", "").strip()
+        or http_request.headers.get("X-authentik-uid", "").strip()
+        or "default"
+    )
+    from dev_harness import steering
+    accepted = steering.push(steering.key(uid, body.session_id), body.message)
+    logger.info(f"[DevSteer] session={body.session_id} accepted={accepted} chars={len(body.message or '')}")
+    return {"accepted": accepted}
+
+
 @app.get("/api/v1/dev/checkpoints")
 async def list_dev_checkpoints(http_request: Request):
     """List incomplete DevHarness checkpoints for the authenticated owner."""
@@ -1930,7 +1950,8 @@ def _brief(obj, n: int = 80) -> str:
 
 
 async def _run_subagent(uid: str, model: str, description: str, prompt: str,
-                        subagent_type: str, gate, container_name: str | None = None, event_sink=None):
+                        subagent_type: str, gate, container_name: str | None = None, event_sink=None,
+                        framework: str | None = None):
     """Spawn a child DevHarness for a delegated task.
 
     Returns (summary, [chunks]) where chunks are the agent_event trace plus
@@ -1946,6 +1967,7 @@ async def _run_subagent(uid: str, model: str, description: str, prompt: str,
     from dev_harness.loop import DevHarness
     from dev_harness.router import ModelRouter
     from coordination.pioneers import find_pioneer
+    from coordination.frameworks import framework_prompt_block
 
     sub_type = subagent_type or "general"
     pinfo = find_pioneer(sub_type)
@@ -1961,14 +1983,22 @@ async def _run_subagent(uid: str, model: str, description: str, prompt: str,
     p_motto = pinfo.get("motto", "")
     p_role = pinfo.get("role", "general")
 
-    sys = (
-        f"You are {p_full} ({p_role}), a specialized autonomous Pioneer subagent in the Memex Collective.\n"
-        f'Motto: "{p_motto}"\n\n'
-        f"You are operating directly in the project workspace (/workspace). You have sandbox tools "
-        f"(read_file, write_file, edit_file, list_directory, glob, grep, run_command, git, TodoWrite). "
-        f"Complete the delegated task autonomously, then end with a concise summary of what you did and any findings "
-        f"the parent agent needs. You cannot spawn further subagents."
+    sys_parts = [
+        f"You are {p_full} ({p_role}), an autonomous subagent supporting the lead engineer in /workspace.",
+    ]
+    if p_motto:
+        sys_parts.append(f'Guiding principle: "{p_motto}"')
+    if framework:
+        fw_block = framework_prompt_block(framework)
+        if fw_block:
+            sys_parts.append(fw_block)
+    sys_parts.append(
+        "You are operating directly in the project workspace (/workspace). You have sandbox tools "
+        "(read_file, write_file, edit_file, list_directory, glob, grep, run_command, git, TodoWrite). "
+        "Complete the delegated task autonomously, then end with a concise summary of what you did and any findings "
+        "the parent agent needs. You cannot spawn further subagents."
     )
+    sys = "\n\n".join(sys_parts)
     child_history = History(system=sys, turns=[UserMessage(prompt or description or "")])
 
     try:
@@ -1983,6 +2013,10 @@ async def _run_subagent(uid: str, model: str, description: str, prompt: str,
         if tname == "TodoWrite":
             res, _ = _handle_todowrite(targs)
             return res
+        if tname == "run_command":
+            from dev_harness.install_guard import SUBAGENT_REFUSAL, is_install_command
+            if is_install_command(str((targs or {}).get("command", ""))):
+                return SUBAGENT_REFUSAL
         loop = _asyncio.get_event_loop()
         result, fcs = await loop.run_in_executor(None, _exec_with_sink, tname, targs, container_name)
         if fcs:
@@ -2002,6 +2036,7 @@ async def _run_subagent(uid: str, model: str, description: str, prompt: str,
                                      "pioneer_full_name": p_full,
                                      "pioneer_motto": p_motto,
                                      "role": p_role,
+                                     "framework": framework or "",
                                      "task": description or prompt,
                                      "status": "running",
                                      "parent_worker_id": "lead_agent",
@@ -2021,6 +2056,7 @@ async def _run_subagent(uid: str, model: str, description: str, prompt: str,
     streamed_text_chars = 0
     worker_event_data = {
         "worker_id": worker_id, "pioneer_name": p_name, "role": p_role,
+        "framework": framework or "",
         "status": "running",
     }
     try:
@@ -2102,6 +2138,7 @@ async def _run_subagent(uid: str, model: str, description: str, prompt: str,
                                    "worker_id": worker_id,
                                    "pioneer_name": p_name,
                                    "role": p_role,
+                                   "framework": framework or "",
                                    "status": "completed",
                                    "output": summary,
                                }))
@@ -2194,21 +2231,47 @@ def _try_make_dev_anthropic(model: str | None):
 def _build_dev_providers(model: str, uid: str, *, context_profile: str | None = None):
     """Resolve (primary, [escalation_targets]) for a dev request.
 
-    Primary follows the selected model: a GitHub/Anthropic model selects that
-    cloud provider; anything else (incl. local Ollama models, which resolve to
-    provider=None) uses the local Ollama adapter.  Escalation targets are the
-    available cloud providers, excluding the primary.
+    Primary follows the selected model. Provider-owned ids must have a matching
+    adapter; they are never handed to Ollama as a fallback. Escalation targets
+    are the available cloud providers, excluding the primary.
     """
-    from providers.registry import provider_for
-    _p = provider_for(model)
+    from providers.model_client import provider_of
+    _p = provider_of(model, uid)
 
     github = _try_make_dev_github(uid, model if _p == "github" else None)
     anthropic = _try_make_dev_anthropic(model if _p == "anthropic" else None)
 
-    if _p == "github" and github is not None:
-        return github, [t for t in (anthropic,) if t]
-    if _p == "anthropic" and anthropic is not None:
-        return anthropic, [t for t in (github,) if t]
+    if _p == "openrouter":
+        from providers.model_client import ProviderNotServed
+        from providers.registry import provider_key_connected
+        if not provider_key_connected("openrouter", uid):
+            raise ProviderNotServed(
+                "OpenRouter has no API key connected for this user. Add it in Settings → Model providers."
+            )
+        from providers.openrouter_provider import OpenRouterProvider
+        return OpenRouterProvider(user_id=uid, model=model), [t for t in (github, anthropic) if t]
+
+    if _p == "github":
+        if github is not None:
+            return github, [t for t in (anthropic,) if t]
+        from providers.model_client import ProviderNotServed
+        raise ProviderNotServed(
+            "GitHub Models is selected, but its runtime token is unavailable. Reconnect GitHub Models in Settings."
+        )
+    if _p == "anthropic":
+        if anthropic is not None:
+            return anthropic, [t for t in (github,) if t]
+        from providers.model_client import ProviderNotServed
+        raise ProviderNotServed(
+            "Anthropic is selected, but its runtime adapter or API key is unavailable. Check Settings → Model providers."
+        )
+
+    if _p:
+        from providers.model_client import ProviderNotServed
+        raise ProviderNotServed(
+            f"The selected model is served by {_p}, which has no DevHarness adapter yet. "
+            "Choose a model with a supported adapter; Memex will not send it to Ollama."
+        )
 
     from providers.ollama_provider import OllamaProvider
     primary = OllamaProvider(
@@ -2279,9 +2342,10 @@ async def _dev_harness_stream(
     # deadline, which otherwise turns a healthy Code request into a 524 before
     # the user sees anything.  Yield immediately so the proxy and client both
     # know this stream is alive.
+    is_followup = len(request.messages) > 1 or bool(request.dev_resume)
     yield _event_sse({
         "type": "status",
-        "content": "Preparing Code workspace…",
+        "content": "Connecting to Code agent…" if is_followup else "Preparing Code workspace…",
     })
 
     checkpoint_session_id = request.session_id or uid
@@ -2305,7 +2369,7 @@ async def _dev_harness_stream(
     perm_mode = request.dev_permission_mode or stored_checkpoint_data.get("permission_mode") or "default"
     msgs = _history_messages(request)
     if not request.dev_resume and msgs and msgs[-1].get("role") == "user":
-        _last = (msgs[-1].get("content") or "").lstrip()
+        _last = _message_text(msgs[-1].get("content")).lstrip()
         if _last.startswith("/plan"):
             perm_mode = "plan"
             msgs[-1]["content"] = _last[len("/plan"):].lstrip() or "Investigate the request and propose a plan."
@@ -2328,7 +2392,16 @@ async def _dev_harness_stream(
             yield "data: [DONE]\n\n"
             return
     else:
-        history = History.from_openai_messages(msgs, system=HIVECODE_SYSTEM_PROMPT)
+        sys_prompt = HIVECODE_SYSTEM_PROMPT
+        if is_followup:
+            sys_prompt = (
+                f"{HIVECODE_SYSTEM_PROMPT}\n\n"
+                "## Active Workspace Session\n"
+                "You are continuing an ongoing conversation in the active workspace at /workspace. "
+                "All previously created files, directories, dependencies, and artifacts in /workspace are preserved on disk. "
+                "Do not re-explore from scratch or recreate existing files; proceed directly from where the previous turn left off."
+            )
+        history = History.from_openai_messages(msgs, system=sys_prompt)
 
     try:
         primary, targets = _build_dev_providers(
@@ -2370,7 +2443,8 @@ async def _dev_harness_stream(
     except Exception as exc:
         logger.warning("External MCP discovery failed: %s", exc)
         external_tools = []
-    tool_definitions = [*DEV_TOOL_DEFINITIONS, *external_tools]
+    from dev_harness.install_guard import TOOL_DEFINITION as _INSTALL_TOOL_DEF
+    tool_definitions = [*DEV_TOOL_DEFINITIONS, _INSTALL_TOOL_DEF, *external_tools]
     if callable(validate_headroom):
         serialized = json.dumps(history.to_openai_messages(args_as_string=False), ensure_ascii=False)
         tool_schema = json.dumps(tool_definitions, ensure_ascii=False)
@@ -2403,6 +2477,10 @@ async def _dev_harness_stream(
             # (spawning an autonomous subagent is a significant action).
             if tool_name == "TodoWrite":
                 return False
+            # Installing software always asks, whatever the permission mode or any
+            # remembered grant: the user reviews each install's form.
+            if tool_name == "install_tool":
+                return True
             if self.permission_gate.auto_approve(tool_name):
                 return False
             return not _is_auto_approved(uid, tool_name, request.workspace_key)
@@ -2514,11 +2592,27 @@ async def _dev_harness_stream(
         # Harness meta tools — handled here, not dispatched to the sandbox.
         if tool_name == "TodoWrite":
             return _handle_todowrite(args)
+        if tool_name == "install_tool":
+            # Reached only after the user approved this exact request.
+            from dev_harness.install_guard import allow_once, missing_fields
+            missing = missing_fields(args)
+            if missing:
+                return "Refused: install_tool needs every field filled in. Missing: " + ", ".join(missing)
+            command = str(args["command"]).strip()
+            allow_once(command)
+            loop = _asyncio.get_event_loop()
+            result, fcs = await loop.run_in_executor(None, _exec_with_sink, "run_command", {"command": command}, container_name)
+            if fcs:
+                return result, [StreamChunk(type="file_change", data=e["content"]) for e in fcs]
+            return result
         if tool_name == "Task":
+            persona = args.get("persona") or args.get("subagent_type") or args.get("role") or "general"
+            framework = str(args.get("framework") or "").strip()
             return await _run_subagent(
                 uid, request.model, args.get("description", ""),
-                args.get("prompt", ""), args.get("subagent_type", "general"), gate,
+                args.get("prompt", ""), persona, gate,
                 container_name=container_name, event_sink=child_events.put_nowait,
+                framework=framework,
             )
         if tool_name == "kb_search":
             loop = _asyncio.get_event_loop()
@@ -2570,11 +2664,18 @@ async def _dev_harness_stream(
             ),
         )
 
+    # Steering inbox for this run: the composer posts mid-run messages to
+    # /api/v1/dev/steer and the loop takes them at the next turn boundary.
+    from dev_harness import steering as _steering
+    _steer_key = _steering.key(uid, checkpoint_session_id)
+    _steering.open_run(_steer_key)
+
     if not await _checkpoint("running", 0, [], ""):
         yield _event_sse({
             "type": "error",
             "content": "Dev session checkpoint unavailable; execution stopped safely.",
         })
+        _steering.close_run(_steer_key)
         yield "data: [DONE]\n\n"
         return
 
@@ -2585,20 +2686,33 @@ async def _dev_harness_stream(
         # receive a complete tool-call envelope.  That means cold model loads
         # otherwise look like a frozen Code tab.  State the phase up front and
         # report elapsed waits below without cancelling useful work.
+        _ready_content = (
+            f"Workspace active. Waiting for {request.model}…"
+            if is_followup and not _dh_created
+            else f"Workspace ready. Waiting for {request.model}…"
+        )
         yield _event_sse({
             "type": "status",
-            "content": f"Workspace ready. Waiting for {request.model}…",
+            "content": _ready_content,
         })
         stream = DevHarness(
+            # A safety ceiling, not the stopping rule: the per-turn reward and its stuck
+            # lever decide when a run should stop and ask (dev_harness/progress.py).
+            max_iterations=int(os.getenv("MEMEX_DEV_HARNESS_MAX_TURNS", "60")),
             synthesis_level=os.getenv("MEMEX_DEV_HARNESS_SYNTHESIS_LEVEL", "balanced"),
         ).run(
             history, tool_definitions, _tool_executor, router,
             approval=_Approval(gate), gate=gate, checkpoint=_checkpoint,
+            steering=lambda: _steering.take(_steer_key),
         ).__aiter__()
         pending_chunk = _asyncio.ensure_future(stream.__anext__())
         pending_child = _asyncio.ensure_future(child_events.get())
         waited_seconds = 0
         wait_notices = {15, 45, 90, 180}
+        # What the silence is about: the model, a running tool, or the user's approval.
+        # The notice used to blame the model for all three, and its timer never reset,
+        # so a long `du` or an unanswered approval read as "Still waiting for <model>".
+        waiting_on = ("model", "")
         while True:
             # Do not cancel the in-flight model/tool call when the timeout
             # elapses.  Instead, keep the public SSE response alive until its
@@ -2607,13 +2721,13 @@ async def _dev_harness_stream(
             if not done:
                 waited_seconds += 15
                 if waited_seconds in wait_notices:
-                    yield _event_sse({
-                        "type": "status",
-                        "content": (
-                            f"Still waiting for {request.model} "
-                            f"({waited_seconds}s). The model may be loading or queued."
-                        ),
-                    })
+                    kind, tool = waiting_on
+                    text = (
+                        f"Still running {tool} ({waited_seconds}s)." if kind == "tool"
+                        else f"Waiting for your approval to run {tool} ({waited_seconds}s)." if kind == "approval"
+                        else f"Still waiting for {request.model} ({waited_seconds}s). The model may be loading or queued."
+                    )
+                    yield _event_sse({"type": "status", "content": text, "waiting_on": kind})
                 else:
                     yield ": keepalive\n\n"
                 continue
@@ -2627,6 +2741,13 @@ async def _dev_harness_stream(
                     pending_child.cancel()
                     break
                 pending_chunk = _asyncio.ensure_future(stream.__anext__())
+            waited_seconds = 0
+            if chunk.type == "tool_start":
+                waiting_on = ("tool", chunk.tool_name or "the tool")
+            elif chunk.type == "tool_approval_needed":
+                waiting_on = ("approval", chunk.tool_name or "the tool")
+            elif chunk.type in ("tool_result", "content", "generation_delta", "model_metadata"):
+                waiting_on = ("model", "")
             delta: dict = {"type": chunk.type, "content": chunk.content}
             if chunk.tool_name:
                 delta["tool_name"] = chunk.tool_name
@@ -2636,9 +2757,9 @@ async def _dev_harness_stream(
                 delta["tool_call_id"] = chunk.tool_call_id
             if chunk.type == "tool_result":
                 delta["tool_output"] = chunk.content
-            if chunk.agent_name:
+            if getattr(chunk, "agent_name", None):
                 delta["agent_name"] = chunk.agent_name
-            if chunk.event_type:
+            if getattr(chunk, "event_type", None):
                 delta["event_type"] = chunk.event_type
             if getattr(chunk, "pioneer_name", None):
                 delta["pioneer_name"] = chunk.pioneer_name
@@ -2676,6 +2797,9 @@ async def _dev_harness_stream(
                 task.cancel()
         if tasks:
             await _asyncio.gather(*tasks, return_exceptions=True)
+        late = _steering.close_run(_steer_key)
+        if late:
+            logger.info(f"[DevSteer] {len(late)} steering message(s) arrived after the run's last turn")
     yield "data: [DONE]\n\n"
 
 
@@ -2693,6 +2817,8 @@ _RICH_EVENT_TYPES = frozenset({
     # Gauntlet's independent critic verdict — the client's completion record is
     # only truthful if the verdict that produced it actually reaches the stream.
     "gauntlet_critic_verdict",
+    # What the coordinator says to the user mid-run, and its plan as a checklist.
+    "narration", "swarm_plan", "report",
     # queue/VRAM status, tool lifecycle, and DevHarness todos — the UI already
     # parses and renders these; they were previously dropped here at the allowlist.
     "model_queue_status", "tool_start", "tool_progress", "tool_result", "todo",
@@ -2709,6 +2835,26 @@ def _last_message_text(request: "ChatRequest") -> str:
     if not request.messages:
         return ""
     return _message_text(request.messages[-1].content).strip()
+
+
+def _code_coordinator_turn(request: "ChatRequest") -> bool:
+    """Ordinary Code uses coordination without becoming Collective mode."""
+    from church import slash_command_of
+    return bool(request.dev_mode and request.code_coordinator
+                and not request.research_mode and not request.swarm_mode
+                and not request.gauntlet_mode and not request.ultraplan_mode
+                and (request.model or "").lower() != "swarm"
+                and slash_command_of(_last_message_text(request)) is None)
+
+
+def _coordination_dispatch_options(request: "ChatRequest") -> dict:
+    code = _code_coordinator_turn(request)
+    return {
+        "swarm_mode": _swarm_turn(request) and not code,
+        "code_coordinator": code,
+        "role_models": {} if code else request.role_models,
+        "role_routes": {} if code else request.role_routes,
+    }
 
 
 def _swarm_turn(request: "ChatRequest") -> bool:
@@ -2820,6 +2966,12 @@ async def coordinator_recovery(coordination_id: str, session_id: str, http_reque
     ]}
 
 
+@app.get("/api/v1/vision/route")
+async def vision_route(model: str, assistant: Optional[str] = None):
+    from providers.vision_bridge import resolve
+    return await _asyncio.to_thread(resolve, model, assistant)
+
+
 @app.post("/v1/chat/completions")
 async def chat_completions(request: ChatRequest, http_request: Request):
     """
@@ -2832,6 +2984,38 @@ async def chat_completions(request: ChatRequest, http_request: Request):
 
     _enforce_chat_features(request, http_request)
     _apply_model_policy(request, http_request)
+
+    image_attachments = [a for a in (request.attachments or []) if str(a.get("mimeType", "")).startswith("image/")]
+    if image_attachments:
+        import requests
+        from providers.vision_bridge import resolve, describe
+        route = await asyncio.to_thread(resolve, request.model, request.vision_assistant)
+        if route["mode"] == "unavailable":
+            raise HTTPException(status_code=400, detail=route["detail"])
+        if route["mode"] == "bridge":
+            latest = next((m for m in reversed(request.messages) if m.role == "user"), None)
+            if latest is None:
+                raise HTTPException(status_code=400, detail="An image needs a user question")
+            try:
+                observations = await asyncio.to_thread(describe, route, image_attachments, _message_text(latest.content))
+            except (ValueError, requests.RequestException) as error:
+                raise HTTPException(status_code=502, detail=f"Vision assistant failed: {error}")
+            latest.content = observations + "\n\n[Current request]\n" + _message_text(latest.content)
+            request.attachments = [a for a in (request.attachments or []) if a not in image_attachments]
+        elif not _routes_to_dev_harness(request):
+            from dev_harness.history import History
+            uid = _resolve_owner_id(request.user_id, http_request)
+            primary, _targets = _build_dev_providers(request.model, uid, context_profile=request.context_profile)
+            history = History.from_openai_messages(_history_messages(request), system="You are Memex. Answer the user's current image question using the conversation and visible evidence. State uncertainty explicitly.")
+            result = await asyncio.to_thread(primary.chat_with_tools, history, [])
+            payload = {"id": "chatcmpl-vision", "object": "chat.completion", "model": request.model,
+                       "choices": [{"index": 0, "message": {"role": "assistant", "content": result.text}, "finish_reason": "stop"}]}
+            if not request.stream:
+                return payload
+            async def vision_response():
+                yield "data: " + json.dumps({**payload, "choices": [{"index": 0, "delta": {"content": result.text}, "finish_reason": "stop"}]}) + "\n\n"
+                yield "data: [DONE]\n\n"
+            return StreamingResponse(vision_response(), media_type="text/event-stream")
 
     if request.coordinator_resume is not None:
         from coordination.recovery import inspect_recovery, resume_events
@@ -3184,7 +3368,7 @@ async def chat_completions(request: ChatRequest, http_request: Request):
                     debate_mode=request.debate_mode,
                     parent_coordination_id=request.parent_coordination_id,
                     debate_focus=request.debate_focus,
-                    swarm_mode=_swarm_turn(request),
+                    **_coordination_dispatch_options(request),
                     design_mode=request.design_mode,
                     workshop_mode=request.workshop_mode,
                     dev_mode=request.dev_mode,
@@ -3200,8 +3384,6 @@ async def chat_completions(request: ChatRequest, http_request: Request):
                     active_file=request.active_file,
                     context_profile=request.context_profile,
                     workspace_key=request.workspace_key,
-                    role_models=request.role_models,
-                    role_routes=request.role_routes,
                 )
             except Exception as e:
                 logger.error(f"[Stream] chat_swarm init failed: {e}")

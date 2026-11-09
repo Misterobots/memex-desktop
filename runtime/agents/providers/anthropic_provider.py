@@ -77,6 +77,10 @@ class StreamChunk:
     tool_name: str | None = None
     tool_input: dict[str, Any] | None = None
     tool_call_id: str | None = None
+    agent_name: str | None = None
+    event_type: str | None = None
+    data: Any = None
+    pioneer_name: str | None = None
 
     def as_dict(self) -> dict[str, Any]:
         d: dict[str, Any] = {"type": self.type, "content": self.content}

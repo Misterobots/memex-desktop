@@ -256,3 +256,22 @@ def test_scheduled_triggers_can_carry_research_mode():
     cfg = main.TriggerTaskConfig(prompt="survey X", swarm_mode=True, research_mode=True)
     assert cfg.research_mode is True
     assert main.TriggerTaskConfig(prompt="x").research_mode is False
+
+
+def test_code_dispatch_keeps_composer_model_and_code_identity():
+    request = req(dev_mode=True, code_coordinator=True, model="qwen/qwen3-coder-next",
+                  role_models={"coordinator": "gemma4:26b"},
+                  role_routes={"coordinator": {"model": "gemma4:26b"}})
+    options = main._coordination_dispatch_options(request)
+    assert options == {"swarm_mode": False, "code_coordinator": True,
+                       "role_models": {}, "role_routes": {}}
+    assert request.role_models == {"coordinator": "gemma4:26b"}
+
+
+def test_explicit_collective_preserves_assigned_roles():
+    request = req(dev_mode=True, code_coordinator=True, swarm_mode=True, research_mode=True,
+                  role_models={"coordinator": "gemma4:26b"})
+    options = main._coordination_dispatch_options(request)
+    assert options["swarm_mode"] is True
+    assert options["code_coordinator"] is False
+    assert options["role_models"] == {"coordinator": "gemma4:26b"}

@@ -127,12 +127,13 @@ def handle_coordinate(user_input: str, ctx: dict):
             already_steered=already_steered,
             readonly_fallback_ok=bool(ctx.get("readonly_fallback_ok", False)),
             context_profile=ctx.get("context_profile"),
-            host_path=ctx.get("host_path"),
+            host_path=None if ctx.get("code_coordinator") else ctx.get("host_path"),
+            session_mode="ephemeral" if ctx.get("code_coordinator") else None,
             debate_mode=debate_mode,
             # Set when the user just answered a failure-decision card. Re-asking about
             # the project on a retry that exists *because* of a failure is the loop the
             # owner reported; the gate has to be skipped for the whole re-entry.
-            skip_project_gate=ctx.get("skip_project_gate", False),
+            skip_project_gate=bool(ctx.get("code_coordinator") or ctx.get("skip_project_gate", False)),
             parent_coordination_id=parent_coordination_id,
             debate_focus=debate_focus,
             coordination_id=coordination_id,

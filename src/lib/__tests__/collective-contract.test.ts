@@ -65,9 +65,9 @@ describe("Collective terminology and legacy wire compatibility", () => {
     expect(MODE_FLAGS.swarm).toEqual({ swarm_mode: true, research_mode: true });
     expect(MODE_FLAGS.plan).toEqual({ swarm_mode: true, ultraplan_mode: true });
     // Perspective Research Mode only engages when research_mode reaches the
-    // coordinator. Code has its own coordinator flag so it does not become Collective.
+    // coordinator. Code is the single agent (DevHarness): it sends dev_mode only.
     expect(MODE_FLAGS.research).toEqual({ research_mode: true });
-    expect(MODE_FLAGS.code).toEqual({ dev_mode: true, code_coordinator: true });
+    expect(MODE_FLAGS.code).toEqual({ dev_mode: true });
     expect(MODE_LABELS.code).toBe("Code");
   });
 
@@ -128,7 +128,7 @@ describe("Collective terminology and legacy wire compatibility", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it("routes a standard Code turn through the coordinator with its workspace flag", async () => {
+  it("sends a standard Code turn to the single agent, not the coordinator", async () => {
     const fetchMock = vi.fn().mockResolvedValue(new Response("data: [DONE]\n\n"));
     vi.stubGlobal("fetch", fetchMock);
     await new Promise<void>((resolve, reject) => streamChat({
@@ -138,7 +138,8 @@ describe("Collective terminology and legacy wire compatibility", () => {
       workspaceKey: "C:/alpha", onEvent: vi.fn(), onDone: resolve, onError: reject,
     }));
     const body = JSON.parse(fetchMock.mock.calls[0][1].body);
-    expect(body).toMatchObject({ dev_mode: true, code_coordinator: true });
+    expect(body).toMatchObject({ dev_mode: true });
+    expect(body.code_coordinator).toBeUndefined();
     expect(body.swarm_mode).toBeUndefined();
     expect(body.research_mode).toBeUndefined();
     expect(body.gauntlet_mode).toBeUndefined();

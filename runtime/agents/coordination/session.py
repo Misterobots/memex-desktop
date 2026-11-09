@@ -244,6 +244,7 @@ class CoordinatorSession:
                 # The coordination id is not an owner boundary.  A caller
                 # supplying another owner's id must never inherit its map.
                 if restored.owner_id == self.owner_id and restored.models:
+                    self._validate_role_providers(restored)
                     return restored, restored.context_profile
         except Exception:
             # A corrupt optional checkpoint must not prevent a run from starting.
@@ -254,11 +255,24 @@ class CoordinatorSession:
             role_models=self.role_models,
             role_routes=self.role_routes,
         )
+        self._validate_role_providers(snapshot)
         try:
             path.write_text(json.dumps(snapshot.to_dict(), indent=2), encoding="utf-8")
         except Exception:
             pass
         return snapshot, snapshot.context_profile
+
+    @staticmethod
+    def _validate_role_providers(snapshot: RoleModelSnapshot) -> None:
+        supported = {"ollama", "openrouter"}
+        for role, binding in snapshot.models.items():
+            if binding.provider not in supported:
+                from providers.model_client import ProviderNotServed
+                raise ProviderNotServed(
+                    f"The selected {binding.provider} model for the {role} role has no "
+                    "Collective coordinator adapter. Choose an Ollama or OpenRouter model; "
+                    "Memex will not send it to Ollama."
+                )
 
     def model_binding_for_role(self, role: str):
         return self.role_snapshot.for_role(role)
@@ -270,10 +284,13 @@ class CoordinatorSession:
         return self.role_snapshot.for_role(role, default=default).requested_model
 
     def host_for_role(self, role: str) -> str:
-        """Use an explicitly assigned engine lane; otherwise keep runtime placement."""
+        """Return an Ollama host or a provider route for this role's model."""
         binding = self.role_snapshot.for_role(role)
         if binding.base_url:
             return binding.base_url
+        if binding.provider != "ollama":
+            from providers.coordination_client import route_for
+            return route_for(binding.provider, self.owner_id)
         from utils.gpu_queue import get_swarm_worker_host
         return get_swarm_worker_host(binding.requested_model)
 
@@ -321,6 +338,30 @@ class CoordinatorSession:
         if not self.scratchpad_dir.exists():
             return []
         return [f.name for f in self.scratchpad_dir.iterdir() if f.is_file()]
+
+    def verification_evidence(self, limit: int = 32000) -> str:
+        """Runtime records, distinct from worker summaries and private reasoning."""
+        with self._checkpoint_lock:
+            records = {
+                "coordination_id": self.coordination_id,
+                "run_mode": self.run_mode,
+                "container": self.container_name,
+                "role_models": self.role_snapshot.to_dict(),
+                "workers": [
+                    {"worker_id": w.worker_id, "role": w.role, "state": w.state.value}
+                    for w in self.workers.values()
+                ],
+                "tool_results": [
+                    {key: action.get(key) for key in
+                     ("worker_id", "tool_call_id", "tool_name", "arguments", "status", "output")}
+                    for action in self.recovery_actions.values()
+                    if action.get("tool_name") != "TodoWrite"
+                ],
+            }
+        text = json.dumps(records, ensure_ascii=False, default=str)
+        if len(text) > limit:
+            text = text[:limit] + "\n[Execution evidence truncated; omitted checks are NOT verified.]"
+        return text
 
     def get_all_scratchpad_content(self) -> str:
         if not self.scratchpad_dir.exists():

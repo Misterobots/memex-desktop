@@ -204,7 +204,14 @@ describe("rates and usage", () => {
     expect(perMillion({ prompt: "0", completion: "0" })).toEqual({ inputPerM: 0, outputPerM: 0 });
   });
 
-  it("measures OpenRouter spend against the key's limit when it has one", async () => {
+  it("uses the account credit balance even when the key has its own limit", async () => {
+    const fetchFn = (async (url: string) => url.endsWith("/key")
+      ? json({ data: { usage: 2.5, limit: 10 } })
+      : json({ data: { total_credits: 50, total_usage: 12 } })) as never;
+    expect(await readUsage(importSource("openrouter")!, "sk-or-v1-k", fetchFn)).toMatchObject({ used: 12, limit: 50, detail: "Account credits used" });
+  });
+
+  it("falls back to the key's limit when account credits are unavailable", async () => {
     const fetchFn = (async (url: string) => url.endsWith("/key") ? json({ data: { usage: 2.5, limit: 10 } }) : json({}, 500)) as never;
     expect(await readUsage(importSource("openrouter")!, "sk-or-v1-k", fetchFn)).toMatchObject({ supported: true, used: 2.5, limit: 10 });
   });

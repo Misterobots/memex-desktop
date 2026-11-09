@@ -498,6 +498,16 @@ export class ConfigStore {
   }
   requireWizardForMarker(version: string): boolean {
     if (this.hasCompletedSetupForMarker(version)) return false;
+    // An upgrade over a finished setup is not a new install. The installer writes its
+    // version into the marker every time, so treating each version as unset reopened
+    // the wizard after every update, and finishing it again re-saved the local profile,
+    // rewrote routing.default and restarted the runtime: the user's provider and model
+    // choices looked lost. Record the new version and keep everything as it was.
+    if (this.config.wizardComplete === true) {
+      this.config.completedSetupMarkerVersion = version;
+      this.save();
+      return false;
+    }
     this.pendingSetupMarkerVersion = version;
     this.requireWizard();
     return true;

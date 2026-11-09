@@ -10,8 +10,11 @@
  * All audit decisions are appended to userData/audit.jsonl.
  */
 import { join, normalize, isAbsolute } from "path";
-import { appendFileSync, existsSync, readFileSync, writeFileSync } from "fs";
+import * as fs from "fs";
 import { BrowserWindow, dialog } from "electron";
+
+const MAX_AUDIT_FILE_BYTES = 2 * 1024 * 1024; // 2 MB cap
+const KEEP_AUDIT_TAIL_BYTES = 1 * 1024 * 1024; // Keep last 1 MB when compacting
 
 // ---------------------------------------------------------------------------
 // Types
@@ -54,17 +57,19 @@ export class WorkspaceFirewall {
   private sessionAllow: Set<string>     = new Set(); // paths/cmds approved for session
   private auditPath:    string;
   private policyPath:   string;
+  private auditCountSinceCheck = 0;
 
   constructor(userData: string) {
     this.auditPath = join(userData, "audit.jsonl");
     this.policyPath = join(userData, "workspace-policy.json");
     this.loadPolicy();
+    this.compactAuditLogIfNeeded();
   }
 
   private loadPolicy(): void {
-    if (!existsSync(this.policyPath)) return;
+    if (!fs.existsSync(this.policyPath)) return;
     try {
-      const saved = JSON.parse(readFileSync(this.policyPath, "utf-8")) as Partial<WorkspacePolicy>;
+      const saved = JSON.parse(fs.readFileSync(this.policyPath, "utf-8")) as Partial<WorkspacePolicy>;
       const mode = saved.mode === "trusted" || saved.mode === "ask" || saved.mode === "workspace" ? saved.mode : DEFAULT_POLICY.mode;
       const roots = Array.isArray(saved.roots)
         ? saved.roots.filter((root): root is string => typeof root === "string").map((root) => this.canon(root))
@@ -76,7 +81,7 @@ export class WorkspaceFirewall {
   }
 
   private persistPolicy(): void {
-    try { writeFileSync(this.policyPath, JSON.stringify(this.policy, null, 2), "utf-8"); } catch {}
+    try { fs.writeFileSync(this.policyPath, JSON.stringify(this.policy, null, 2), "utf-8"); } catch {}
   }
 
   setPolicy(policy: Partial<WorkspacePolicy>) {
@@ -118,9 +123,40 @@ export class WorkspaceFirewall {
   // ---------------------------------------------------------------------------
   // Audit
   // ---------------------------------------------------------------------------
+  private compactAuditLogIfNeeded() {
+    try {
+      if (typeof fs.statSync !== "function" || !fs.existsSync(this.auditPath)) return;
+      const stat = fs.statSync(this.auditPath);
+      if (stat.size <= MAX_AUDIT_FILE_BYTES) return;
+      if (typeof fs.openSync === "function" && typeof fs.readSync === "function" && typeof fs.closeSync === "function") {
+        const fd = fs.openSync(this.auditPath, "r");
+        try {
+          const buf = Buffer.alloc(KEEP_AUDIT_TAIL_BYTES);
+          const bytesRead = fs.readSync(fd, buf, 0, KEEP_AUDIT_TAIL_BYTES, Math.max(0, stat.size - KEEP_AUDIT_TAIL_BYTES));
+          const raw = buf.subarray(0, bytesRead).toString("utf-8");
+          const nl = raw.indexOf("\n");
+          fs.writeFileSync(this.auditPath, nl >= 0 ? raw.slice(nl + 1) : raw, "utf-8");
+        } finally {
+          fs.closeSync(fd);
+        }
+      }
+    } catch {}
+  }
+
   private audit(event: Omit<AuditEvent, "ts">) {
     const line = JSON.stringify({ ts: new Date().toISOString(), ...event }) + "\n";
-    try { appendFileSync(this.auditPath, line, "utf-8"); } catch {}
+    try {
+      if (typeof fs.promises?.appendFile === "function") {
+        void fs.promises.appendFile(this.auditPath, line, "utf-8").catch(() => {});
+      } else {
+        fs.appendFileSync(this.auditPath, line, "utf-8");
+      }
+      this.auditCountSinceCheck += 1;
+      if (this.auditCountSinceCheck >= 500) {
+        this.auditCountSinceCheck = 0;
+        this.compactAuditLogIfNeeded();
+      }
+    } catch {}
   }
 
   // ---------------------------------------------------------------------------

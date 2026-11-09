@@ -31,6 +31,7 @@ import { HarnessService } from "./harness-service";
 import { startEngine, stopEngine } from "./sandbox-setup";
 import { applyUserDataOverride } from "./user-data-override";
 import { SkillApprovalStore } from "./skill-approval-store";
+import { registerPioneersPopoutIpc } from "./pioneers-popout";
 
 // `electron .` does not reliably set NODE_ENV. app.isPackaged is the actual
 // distinction that matters for electron-updater: source/dev launches must
@@ -123,6 +124,7 @@ app.whenReady().then(() => {
   registerUpdaterIpc();
   registerHealthIpc(config, getMain, harnessHeaders);
   registerQuickIpc(getMain);
+  registerPioneersPopoutIpc();
   registerShortcuts(config, getMain, toggleQuickWindow);
   registerShortcutIpc(config, getMain, toggleQuickWindow);
   registerNativeHost();
@@ -156,7 +158,7 @@ app.on("before-quit", (event) => {
   if (!finishingQuit && harness?.isRunning()) {
     event.preventDefault();
     finishingQuit = true;
-    void harness.stop().finally(() => app.quit());
+    void harness.stop("Memex is quitting").finally(() => app.quit());
   }
 });
 app.on("will-quit", () => { globalShortcut.unregisterAll(); lsp.stopAll(); browser.stop(); browserPane.dispose(); void stopEngine({ root: join(app.getPath("userData"), "sandbox") }); });

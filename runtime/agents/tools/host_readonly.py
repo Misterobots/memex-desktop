@@ -65,7 +65,12 @@ def _walk(root: str, start: str):
             yield os.path.join(dirpath, name)
 
 
-def read_file(root: str, path: str) -> str:
+def read_file(
+    root: str,
+    path: str,
+    offset: int | float | str | None = None,
+    limit: int | float | str | None = None,
+) -> str:
     target = _resolve(root, path)
     if not os.path.isfile(target):
         return f"Error reading {path}: no such file"
@@ -75,7 +80,28 @@ def read_file(root: str, path: str) -> str:
         data = fh.read()
     if b"\x00" in data[:8192]:
         return f"{path} is a binary file ({len(data)} bytes); not shown."
-    return _cap(data.decode("utf-8", errors="replace"))
+    text = data.decode("utf-8", errors="replace")
+
+    start_line: int | None = None
+    line_count: int | None = None
+    if offset is not None:
+        try:
+            start_line = max(1, int(float(str(offset).strip())))
+        except (ValueError, TypeError):
+            start_line = 1
+    if limit is not None:
+        try:
+            line_count = max(1, int(float(str(limit).strip())))
+        except (ValueError, TypeError):
+            line_count = None
+
+    if start_line is not None or line_count is not None:
+        lines = text.splitlines(keepends=True)
+        s_idx = (start_line or 1) - 1
+        e_idx = s_idx + line_count if line_count is not None else len(lines)
+        return _cap("".join(lines[s_idx:e_idx]))
+
+    return _cap(text)
 
 
 def list_dir(root: str, path: str = ".") -> str:

@@ -156,11 +156,38 @@ def _compute_unified_diff(old: str, new: str, path: str) -> str:
 # Public tool functions
 # ---------------------------------------------------------------------------
 
-def sandbox_read_file(path: str) -> str:
-    """Read a file from the dev-sandbox /workspace."""
+def sandbox_read_file(
+    path: str,
+    offset: int | float | str | None = None,
+    limit: int | float | str | None = None,
+) -> str:
+    """Read a file from the dev-sandbox /workspace, optionally slicing by line numbers."""
     safe_path = _safe_posix_path(path)
     try:
-        exit_code, text = _exec(["cat", safe_path])
+        start_line: int | None = None
+        line_count: int | None = None
+        if offset is not None:
+            try:
+                start_line = max(1, int(float(str(offset).strip())))
+            except (ValueError, TypeError):
+                start_line = 1
+        if limit is not None:
+            try:
+                line_count = max(1, int(float(str(limit).strip())))
+            except (ValueError, TypeError):
+                line_count = None
+
+        if start_line is not None or line_count is not None:
+            s = start_line or 1
+            if line_count is not None:
+                e = s + line_count - 1
+                sed_expr = f"{s},{e}p"
+            else:
+                sed_expr = f"{s},$p"
+            exit_code, text = _exec(["sed", "-n", sed_expr, safe_path])
+        else:
+            exit_code, text = _exec(["cat", safe_path])
+
         if exit_code != 0:
             return f"Error reading {path}: {text.strip() or '(no output)'}"
         return text
@@ -178,10 +205,16 @@ def sandbox_write_file(path: str, content: str) -> str:
     safe_path = _safe_posix_path(path)
     try:
         op = "modified" if _file_exists(safe_path) else "created"
+        previous = ""
+        if op == "modified":
+            r_exit, r_text = _exec(["cat", safe_path])
+            previous = r_text if r_exit == 0 else ""
         exit_code, text = _write_raw(safe_path, content)
         if exit_code != 0:
             return f"Error writing {path}: {text.strip() or '(no output)'}"
-        emit_file_change(op, _rel_workspace(safe_path), len(content.encode("utf-8")))
+        rel = _rel_workspace(safe_path)
+        # A diff for every write, so the chat can show "+42 -3 · View changes".
+        emit_file_change(op, rel, len(content.encode("utf-8")), diff=_compute_unified_diff(previous, content, rel))
         return f"Successfully wrote {path}"
     except RuntimeError:
         raise
@@ -378,10 +411,13 @@ def sandbox_git(command: str, message: Optional[str] = None, paths: Optional[lis
 # ---------------------------------------------------------------------------
 
 TOOL_DISPATCH: dict[str, callable] = {
-    "read_file": lambda a: sandbox_read_file(a["path"]),
+    "read_file": lambda a: sandbox_read_file(a["path"], a.get("offset"), a.get("limit")),
     "write_file": lambda a: sandbox_write_file(a["path"], a["content"]),
     "edit_file": lambda a: sandbox_edit_file(
-        a["path"], a["old_string"], a["new_string"], a.get("replace_all", False)
+        a["path"],
+        a.get("old_string") or a.get("old_str") or a.get("target") or "",
+        a.get("new_string") or a.get("new_str") or a.get("replacement") or "",
+        a.get("replace_all", False),
     ),
     "list_directory": lambda a: sandbox_list_dir(a.get("path", ".")),
     "run_command": lambda a: sandbox_run_command(a["command"], a.get("cwd")),
@@ -415,7 +451,7 @@ def _execute_host_readonly(root: str, name: str, arguments: dict) -> str:
         return HOST_READONLY_REFUSAL.format(tool=name)
     try:
         if name == "read_file":
-            return ro.read_file(root, arguments["path"])
+            return ro.read_file(root, arguments["path"], arguments.get("offset"), arguments.get("limit"))
         if name == "list_directory":
             return ro.list_dir(root, arguments.get("path", "."))
         if name == "glob":
@@ -435,6 +471,13 @@ def execute_tool(name: str, arguments: dict) -> str:
     handler = TOOL_DISPATCH.get(name)
     if not handler:
         return f"Unknown tool: {name!r}. Available: {', '.join(TOOL_DISPATCH)}"
+    # Installing software is the user's decision (dev_harness/install_guard.py). Every
+    # agent's commands end up here, so this is where an unapproved install is stopped.
+    if name == "run_command":
+        from dev_harness.install_guard import REFUSAL, consume, is_install_command
+        command = str((arguments or {}).get("command", ""))
+        if is_install_command(command) and not consume(command):
+            return REFUSAL
     host_root = _host_readonly_root()
     if host_root is not None:
         return _execute_host_readonly(host_root, name, arguments)

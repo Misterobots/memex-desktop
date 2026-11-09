@@ -524,7 +524,14 @@ def cleanup_orphans() -> int:
         return 0
     removed = 0
     for container in orphans:
-        if container.name in retained:
+        # DevHarness session containers (dev-task-*) belong to active user conversations
+        # and host directories. Stop them gracefully so they don't burn resources while idle,
+        # but do not delete them so workspace files, packages, and session state persist across restarts.
+        if (
+            container.name in retained
+            or container.name.startswith("dev-task-session-code-")
+            or container.name.startswith("dev-task-")
+        ):
             try:
                 container.stop(timeout=5)
             except Exception as error:
