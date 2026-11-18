@@ -42,6 +42,7 @@
  * instead of mirrored into `src/lib` and drift: `resolveRoute` is imported by
  * `ModelPickerPopover.tsx` and called by the main process on the same code.
  */
+import { isLocalOllamaUrl } from "./ollama-host-policy";
 import type { EngineKind } from "./engine-registry";
 
 /** "single" = one pinned model on one engine; "multi" = swap models on demand. */
@@ -59,6 +60,9 @@ export interface EngineConfig {
    * isolated to this device by Docker; this is metadata for auditing/routing. */
   gpuUuid?: string;
   managedGpuLane?: boolean;
+  /** Set only when someone deliberately points Memex at ANOTHER machine's Ollama. Without it a non-local
+   * Ollama address is refused (see ollama-host-policy.ts and the runtime's ollama_policy.py). */
+  allowRemote?: boolean;
   label?: string;
   /** The model a `runStyle: "single"` box serves. llama.cpp pins it at launch;
    * Ollama does not need it, which is why it is optional here. */
@@ -344,6 +348,9 @@ export function validateRouting(candidate: unknown): RoutingIssue[] {
     if (rawEngine.gpuUuid !== undefined && !/^GPU-[0-9a-f-]{20,}$/i.test(text(rawEngine.gpuUuid))) {
       issues.push({ path: `${path}.gpuUuid`, message: "must be a stable NVIDIA GPU UUID" });
     }
+    if (rawEngine.allowRemote !== undefined && typeof rawEngine.allowRemote !== "boolean") {
+      issues.push({ path: `${path}.allowRemote`, message: "must be true or false" });
+    }
     if (rawEngine.managedGpuLane !== undefined && rawEngine.managedGpuLane !== true) {
       issues.push({ path: `${path}.managedGpuLane`, message: "must be true when present; remove the key for an unmanaged engine" });
     }
@@ -455,11 +462,14 @@ export function validateRouting(candidate: unknown): RoutingIssue[] {
  * so the picker's rows and their labels do not change under a user who did not edit
  * anything.
  */
-export function deriveRoutingFromProfile(profile: ProfileRoutingSource | null | undefined): RoutingConfig {
+export function deriveRoutingFromProfile(profile: ProfileRoutingSource | null | undefined, localHosts: string[] = []): RoutingConfig {
+  // A profile's Ollama address becomes Memex's engine only when it is this machine. Another machine's
+  // address is never inherited into routing; pointing Memex there takes an explicit `allowRemote` engine.
+  const profileOllama = normaliseBaseUrl(profile?.ollama);
   const engines: Record<string, EngineConfig> = {
     ollama: {
       kind: "ollama",
-      baseUrl: normaliseBaseUrl(profile?.ollama) || DEFAULT_OLLAMA_BASE_URL,
+      baseUrl: (profileOllama && isLocalOllamaUrl(profileOllama, localHosts) ? profileOllama : "") || DEFAULT_OLLAMA_BASE_URL,
       label: "Ollama",
     },
   };

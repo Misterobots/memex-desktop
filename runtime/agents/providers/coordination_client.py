@@ -125,7 +125,8 @@ def coordinator_chat_client(model: str, host: str | None, timeout: float = 120.0
     route = _route(host)
     if route is None:
         from ollama import Client
-        return Client(host=host, timeout=timeout)
+        from ollama_policy import require
+        return Client(host=require(host or "", f"Coordinator model {model}") or None, timeout=timeout)
     provider, user_id = route
     if not user_id:
         raise RuntimeError(f"{provider} coordinator routing requires an authenticated user.")
@@ -139,6 +140,8 @@ def devharness_provider(model: str, host: str | None, *, context_profile: str | 
     route = _route(host)
     if route is None:
         from providers.ollama_provider import OllamaProvider
+        from ollama_policy import require
+        require(host or "", f"Model {model}")
         return OllamaProvider(
             model=model, host=host, context_profile=context_profile, task_mode=task_mode,
         )

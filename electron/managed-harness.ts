@@ -60,12 +60,14 @@ export function environmentForHarness(
   sessionSandboxNetwork?: string,
   sandboxConfig?: string,
   judge?: { url: string; model: string; mode?: "shadow" | "active" },
+  ollamaPolicy?: { localHosts: string[]; allowedOllamaHosts: string[] },
 ): Record<string, string> {
   return buildHarnessEnv(
     { agentRuntime: "", mempalace: "", ollama: profile.ollama, localServices: profile.localServices,
       externalMcpServers: profile.externalMcpServers },
     { ...dirs, tokenEncryptionKey: tokenEncryptionKey ?? undefined, embedder, sessionSandboxNetwork, sandboxConfig,
-      judgeUrl: judge?.url, judgeModel: judge?.model, judgeMode: judge?.mode },
+      judgeUrl: judge?.url, judgeModel: judge?.model, judgeMode: judge?.mode,
+      localHosts: ollamaPolicy?.localHosts, allowedOllamaHosts: ollamaPolicy?.allowedOllamaHosts },
   );
 }
 

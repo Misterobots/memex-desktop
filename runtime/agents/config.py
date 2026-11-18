@@ -76,10 +76,13 @@ def node_url(host: str, port: int, path: str = "", scheme: str = "http") -> str:
 AGNO_DB_URL          = os.getenv("AGNO_DB_URL") or ""
 LANGFUSE_HOST        = os.getenv("LANGFUSE_HOST") or node_url(HOPPER_IP, 3000)
 HOME_ASSISTANT_URL   = os.getenv("HOME_ASSISTANT_URL") or node_url(HOME_ASSISTANT_IP, 8123)
-OLLAMA_HOST          = os.getenv("OLLAMA_HOST") or "http://127.0.0.1:11434"
+from ollama_policy import local_or_fallback as _ollama_local_or_fallback  # noqa: E402
+# Memex's Ollama is this machine's; another machine's only when explicitly allowed (see ollama_policy.py).
+OLLAMA_HOST          = _ollama_local_or_fallback(os.getenv("OLLAMA_HOST") or "http://127.0.0.1:11434", "OLLAMA_HOST")
 # A second Ollama machine, if there is one. With none, the "secondary" IS the primary, which every router already
 # treats as single-machine mode (it compares the two before using both).
-SECONDARY_OLLAMA_HOST = os.getenv("SECONDARY_OLLAMA_HOST") or node_url(TURING_IP, 11434) or OLLAMA_HOST
+SECONDARY_OLLAMA_HOST = (_ollama_local_or_fallback(os.getenv("SECONDARY_OLLAMA_HOST") or "", "SECONDARY_OLLAMA_HOST")
+                         or OLLAMA_HOST)
 # Memory. By default it is the memory service mounted in this very process (agents/memex_memory, under /memory),
 # reached over loopback on the port this harness listens on. MEMPALACE_API_URL points it somewhere else.
 HARNESS_PORT         = os.getenv("MEMEX_HARNESS_PORT") or os.getenv("PORT") or "8000"

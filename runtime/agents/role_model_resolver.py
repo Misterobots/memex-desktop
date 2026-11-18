@@ -376,6 +376,12 @@ def _normalise_desktop_role_routes(
                 _runtime_parsed, normalized_url = normalize_origin(OLLAMA_HOST, "runtime OLLAMA_HOST")
             else:
                 normalized_url = desktop_url
+        from ollama_policy import require as _require_local_ollama
+        # The machine is decided by the desktop's address for the engine. A declared runtime address is the
+        # same engine seen from the harness (a container name for a Memex-managed lane), not another box.
+        _require_local_ollama(desktop_url, f"role_routes.{raw_role} (engine {engine_id!r})")
+        if not runtime_url_declared:
+            _require_local_ollama(normalized_url, f"role_routes.{raw_role} (engine {engine_id!r})")
         bound[role] = RoleModelBinding(
             model, model, engine_id=engine_id, engine_kind=engine_kind,
             base_url=normalized_url, gpu_uuid=gpu_uuid or None,

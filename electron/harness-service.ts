@@ -18,6 +18,8 @@ import { applyStatusToConfig, authorizeWebSocketUrl, environmentForHarness, reso
 import { provisionRuntime } from "./runtime-provisioner";
 import { nodeProvisionDeps } from "./runtime-provisioner-node";
 import { getCurrentUid } from "./identity";
+import { allowedRemoteOllama } from "./ollama-host-policy";
+import { localAddresses } from "./local-addresses";
 
 export type ServiceStatus =
   | HarnessStatus
@@ -70,7 +72,8 @@ export class HarnessService {
         dataDir: join(userData, "harness-data"), memoryDir: join(userData, "memory"), modelsDir: join(userData, "models"),
       }, key?.key ?? null, embedderEnvValue(this.config.getEmbedder()),
       process.env.MEMEX_SESSION_SANDBOX_NETWORK?.trim() || (process.platform === "win32" ? "bridge" : undefined),
-      join(userData, "sandbox", "engine.json"), this.config.getJudge());
+      join(userData, "sandbox", "engine.json"), this.config.getJudge(),
+      { localHosts: await localAddresses().catch(() => []), allowedOllamaHosts: allowedRemoteOllama(this.config.getRouting().engines) });
 
       this.supervisor = new HarnessSupervisor({
         python: resolution.python, agentsDir: resolution.agentsDir, dataDir: join(userData, "harness-run"),

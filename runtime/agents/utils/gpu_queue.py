@@ -47,8 +47,9 @@ REDIS_PASSWORD = os.getenv("REDIS_PASSWORD", None)
 COMFYUI_HOST = os.getenv("COMFYUI_HOST", "http://comfyui_gpu:8188")
 KLEIN_HOST = os.getenv("KLEIN_HOST", "http://klein_service:8189")
 OMNIGEN_HOST = os.getenv("OMNIGEN_HOST", "http://omnigen_service:8190")
-OLLAMA_HOST = os.getenv("OLLAMA_HOST", "http://ollama:11434")
-SECONDARY_OLLAMA_HOST = os.getenv("SECONDARY_OLLAMA_HOST") or OLLAMA_HOST     # no second machine: it is the primary
+from ollama_policy import local_or_fallback as _local_or_fallback  # Memex's Ollama is this machine's (ollama_policy.py)
+OLLAMA_HOST = _local_or_fallback(os.getenv("OLLAMA_HOST", "http://ollama:11434"), "OLLAMA_HOST")
+SECONDARY_OLLAMA_HOST = _local_or_fallback(os.getenv("SECONDARY_OLLAMA_HOST") or "", "SECONDARY_OLLAMA_HOST") or OLLAMA_HOST     # no second machine: it is the primary
 # GPU peer lock: Turing's agent_runtime hosts the lock server on its own uvicorn port.
 # Default localhost:8000 is correct for single-node (same container).  A second
 # agent_runtime on another host would set GPU_LOCK_HOST=http://<turing-ip>:8008.

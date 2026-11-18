@@ -435,7 +435,8 @@ describe("migrating a stored config", () => {
     expect(config.allowedExtensionIds).toEqual(["abc"]);
     // Derived from the *active* route, not whichever came first in the array.
     expect(config.routing).toEqual({ [DEFAULT_SLOT]: { engine: "ollama", model: "qwen3:14b" } });
-    expect(config.engines).toEqual({ ollama: { kind: "ollama", baseUrl: "http://192.168.2.101:11434", label: "Ollama" } });
+    // A LAN address is not assumed to be this machine: another box's Ollama is never inherited into routing.
+    expect(config.engines).toEqual({ ollama: { kind: "ollama", baseUrl: "http://localhost:11434", label: "Ollama" } });
     expect(config.runStyle).toBe("multi");
   });
 

@@ -12,6 +12,7 @@
  * caller supplies it (it comes from the OS keychain, see `tokenEncryptionKey`); nothing here names a machine.
  */
 import type { RuntimeProfile } from "./config-store";
+import { ollamaUrlPermitted } from "./ollama-host-policy";
 
 export interface HarnessEnvOptions {
   /** Folder for the harness's own data (the memory palace, its sidecar). Becomes MEMEX_MEMORY_DIR. */
@@ -41,6 +42,11 @@ export interface HarnessEnvOptions {
   judgeModel?: string;
   /** "shadow" (judge alongside, record only) or "active" (judge decides). Becomes MEMEX_JUDGE_MODE. */
   judgeMode?: "shadow" | "active";
+  /** This machine's own addresses. An Ollama address on one of them counts as local. Becomes MEMEX_LOCAL_HOSTS. */
+  localHosts?: string[];
+  /** Origins of Ollama engines explicitly set up as remote (`allowRemote: true`). Any other machine's Ollama is
+   * dropped here and refused by the runtime. Becomes MEMEX_ALLOWED_OLLAMA_HOSTS. */
+  allowedOllamaHosts?: string[];
 }
 
 /** The variables this function can set; the harness reads exactly these (see runtime/agents/config.py). */
@@ -48,7 +54,7 @@ export const HARNESS_ENV_KEYS = [
   "OLLAMA_HOST", "SECONDARY_OLLAMA_HOST", "MEMPALACE_API_URL", "MEMEX_HARNESS_PORT", "COMFYUI_HOST",
   "OPEN_DESIGN_URL", "MEMEX_EXTRACT_HOST", "MEMEX_EXTRACT_MODEL", "MEMEX_MEMORY_DIR", "MEMEX_MODELS_DIR",
   "MEMEX_DATA_DIR", "TOKEN_ENCRYPTION_KEY", "MEMEX_EMBEDDER", "MEMEX_EXTERNAL_MCP_SERVERS", "SESSION_SANDBOX_NETWORK", "MEMEX_SANDBOX_CONFIG",
-  "MEMEX_JUDGE_URL", "MEMEX_JUDGE_MODEL", "MEMEX_JUDGE_MODE",
+  "MEMEX_JUDGE_URL", "MEMEX_JUDGE_MODEL", "MEMEX_JUDGE_MODE", "MEMEX_LOCAL_HOSTS", "MEMEX_ALLOWED_OLLAMA_HOSTS",
 ] as const;
 
 function cleanUrl(value: string | undefined): string | undefined {
@@ -83,9 +89,16 @@ export function buildHarnessEnv(profile: Pick<RuntimeProfile, "agentRuntime" | "
     if (value) env[key] = value;
   };
 
-  const ollama = cleanUrl(profile.ollama);
+  // Memex's Ollama is this machine's unless an engine was explicitly set up as remote. A profile that names
+  // another machine (an inherited home-lab address) leaves the harness on its local default instead.
+  const localHosts = opts.localHosts ?? [];
+  const allowedOllama = opts.allowedOllamaHosts ?? [];
+  const permitted = (url: string | undefined) => (url && ollamaUrlPermitted(url, localHosts, allowedOllama) ? url : undefined);
+  const ollama = permitted(cleanUrl(profile.ollama));
   set("OLLAMA_HOST", ollama);
-  set("SECONDARY_OLLAMA_HOST", cleanUrl(opts.secondaryOllamaUrl));
+  set("SECONDARY_OLLAMA_HOST", permitted(cleanUrl(opts.secondaryOllamaUrl)));
+  set("MEMEX_LOCAL_HOSTS", localHosts.join(",") || undefined);
+  set("MEMEX_ALLOWED_OLLAMA_HOSTS", allowedOllama.join(",") || undefined);
   set("MEMEX_EXTRACT_HOST", ollama);
   set("MEMEX_EXTRACT_MODEL", (opts.extractModel ?? "").trim() || undefined);
 
