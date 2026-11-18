@@ -53,7 +53,8 @@ describe("chat narrative", () => {
     const markup = renderToStaticMarkup(<MessageBubble message={message} isActive />);
     expect(markup).toContain("split this into 2 research tasks");
     expect(markup).toContain("it&#x27;s a custom engine");
-    expect(markup).toContain('aria-label="Plan"');
+    // The live plan and status now dock to the composer, not the reply.
+    expect(markup).not.toContain('aria-label="Run status"');
     // The work log is closed, and router bookkeeping and spawn echoes are gone.
     expect(markup).not.toMatch(/<details[^>]*open=""[^>]*aria-label="Work history"/);
     expect(markup).not.toContain("Security: PASS");
@@ -92,8 +93,8 @@ describe("Code (single agent) stream", () => {
     const after = html.indexOf("parser now handles it");
     expect(said).toBeLessThan(step);
     expect(step).toBeLessThan(after);
-    // Plans retain their position in the event timeline rather than moving below later text.
-    expect(html).toContain("Fixing the parser");
+    // The live status strip (plan n/m, agents, elapsed) is docked to the composer, so the reply must not repeat it.
+    expect(html).not.toContain('aria-label="Run status"');
     expect(html).toContain('aria-label="Live response timeline"');
   });
 

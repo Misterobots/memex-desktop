@@ -105,6 +105,19 @@ export function agentWorkFromEvents(events: MessageEvent[]): AgentWork[] {
   return [...agents.values()];
 }
 
+/** What a working sub-agent is doing, in a few words, from its newest event. */
+export function agentNow(events: MessageEvent[]): string {
+  for (let i = events.length - 1; i >= 0; i--) {
+    const item = activityPresentation(events[i]);
+    if (item.tone === "tool") {
+      const detail = item.detail && item.detail !== "Tool output" && item.detail.length < 60 ? ` ${item.detail}` : "";
+      return `${item.title}${detail}`;
+    }
+    if (item.tone === "intent") return "Thinking";
+  }
+  return "Starting";
+}
+
 const dot: Record<AgentState, string> = {
   working: "bg-accent status-dot-active",
   complete: "bg-green",
@@ -167,12 +180,15 @@ export function AgentWorkTrace({ events, active, collapsed = false }: { events: 
     const nextAncestry = new Set(ancestry).add(agent.id);
     const children = nextAncestry.size > agents.length ? [] : childrenOf(agent.id).filter((child) => !nextAncestry.has(child.id));
     return (
-      <details key={agent.id} className={`group pl-1 ${depth > 0 ? "ml-3 border-l border-border/60" : ""}`} open={active && agent.state === "working"}>
-        <summary className="flex cursor-pointer list-none items-center gap-2 py-1 text-text/90 hover:text-text">
+      // One line per agent: who, and what it is doing now. Its full history opens on
+      // request (and lives in the Pioneers panel), instead of streaming into the chat.
+      <details key={agent.id} className={`group pl-1 ${depth > 0 ? "ml-3 border-l border-border/60" : ""}`}>
+        <summary className="flex min-w-0 cursor-pointer list-none items-center gap-2 py-1 text-text/90 hover:text-text">
           <span aria-label={agent.state} className={`h-1.5 w-1.5 shrink-0 rounded-full ${dot[agent.state]}`} />
-          <span className="font-medium">{agent.name}</span>
-          {agent.role && <span className="text-muted">· {agent.role}</span>}
-          <span className="ml-auto text-muted transition-transform group-open:rotate-90">›</span>
+          <span className="shrink-0 font-medium">{agent.name}</span>
+          {agent.role && <span className="shrink-0 text-muted">· {agent.role}</span>}
+          <span className="min-w-0 truncate text-muted">— {agent.state === "working" ? agentNow(agent.events) : agent.state === "complete" ? "done" : agent.state}</span>
+          <span className="ml-auto shrink-0 text-muted transition-transform group-open:rotate-90">›</span>
         </summary>
         {agent.task && <p className="ml-3.5 pb-1 text-muted">{agent.task}</p>}
         <p className="ml-3.5 pb-1 text-muted">{agent.state === "working" && !active ? "Run ended; worker completion was not reported" : agent.state}

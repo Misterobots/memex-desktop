@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { CopyButton } from "./CopyButton";
 import type { MessageEvent } from "../../types/memex";
 import { sanitizeActivityText } from "../../lib/workspace-outputs";
 
@@ -330,9 +331,9 @@ export function ToolTerminal({ session, live = false }: { session: TerminalSessi
             type="button"
             onClick={() => void copyText()}
             className="rounded px-1.5 py-0.5 font-sans text-[0.714rem] text-faint hover:bg-surface2 hover:text-text"
-            aria-label="Copy terminal output"
+            aria-label="Copy command and output"
           >
-            {copied ? "Copied" : "Copy"}
+            {copied ? "Copied" : "Copy all"}
           </button>
         </div>
       </div>
@@ -342,7 +343,8 @@ export function ToolTerminal({ session, live = false }: { session: TerminalSessi
       <div hidden={!expanded} className="space-y-1.5 px-3 py-2.5">
         <div className="flex max-h-40 overflow-auto items-start gap-2 break-all leading-relaxed text-text" aria-label="Command input">
           <span aria-hidden className="select-none font-bold text-accent">$</span>
-          <span className="whitespace-pre-wrap">{session.commandLine}</span>
+          <span className="min-w-0 flex-1 whitespace-pre-wrap">{session.commandLine}</span>
+          {session.commandLine && <CopyButton text={session.commandLine} label="Copy command" />}
           {isRunning && (
             <span
               aria-label="Terminal running cursor"

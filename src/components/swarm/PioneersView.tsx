@@ -269,11 +269,20 @@ export function nowLine(worker: PioneerWorker): string {
   if (!last) return worker.state === "running" ? "Getting oriented" : worker.output ? "Reported findings" : STATE_META[worker.state].label;
   if (last.kind === "thought") return "Thinking it through";
   if (last.kind === "result") return worker.state === "running" ? "Writing up findings" : "Reported findings";
-  if (last.kind === "tool" && last.event) {
-    const tool = activityPresentation(last.event);
-    return tool.detail && tool.detail !== "Tool output" ? `${tool.title} · ${tool.detail}` : tool.title;
+  // Tool traces, whatever kind the runtime labelled them, read as the call, never its raw output.
+  for (const activity of [...worker.activities].reverse()) {
+    if (activity.kind === "thought") return "Thinking it through";
+    if (!activity.event) continue;
+    const tool = activityPresentation(activity.event);
+    if (tool.tone === "tool") {
+      const detail = tool.detail && tool.detail !== "Tool output" && tool.detail.length <= 60 ? ` · ${tool.detail}` : "";
+      return `${tool.title.replace(/^Ran /, "Running ")}${detail}`;
+    }
+    if (tool.tone === "intent") return "Thinking it through";
+    const text = activity.text.trim();
+    if (text && text.length <= 120 && !text.includes("\n")) return text;
   }
-  return last.text;
+  return worker.state === "running" ? "Working" : STATE_META[worker.state].label;
 }
 
 function Portrait({ worker, size = "md" }: { worker: Pick<PioneerWorker, "role" | "state">; size?: "sm" | "md" | "lg" }) {

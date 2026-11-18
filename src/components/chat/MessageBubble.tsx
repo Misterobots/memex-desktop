@@ -97,6 +97,18 @@ type TimelineEntry =
   | { kind: "narration"; content: string }
   | { kind: "plan" };
 
+function isWorkerEvent(event: import("../../types/memex").MessageEvent): boolean {
+  const data = (event.data ?? {}) as Record<string, unknown>;
+  const id = data.worker_id ?? data.workerId ?? data.agent_id;
+  return typeof id === "string" && !!id.trim() && !/^(coordinator|system|sessionagent|orchestrator)$/i.test(id.trim());
+}
+
+function isEmptyRuntimeUpdate(event: import("../../types/memex").MessageEvent): boolean {
+  if (!["log", "status", "narration"].includes(String(event.data?.type ?? event.type)) || isNarration(event)) return false;
+  const body = (event.content ?? "").trim();
+  return !body || /^(working|runtime update)\.?$/i.test(body);
+}
+
 /** Preserve the runtime event order: narrative text, then the work it describes. */
 export function responseTimeline(events: import("../../types/memex").MessageEvent[], detailed: boolean): TimelineEntry[] {
   const keptActivity = new Set(activityEvents(events, detailed));
@@ -112,8 +124,19 @@ export function responseTimeline(events: import("../../types/memex").MessageEven
     activity = [];
   };
   let planShown = false;
+  const said = new Set<string>();
   for (const event of events) {
+    // A sub-agent's own work belongs to its row in Agents (and the Pioneers panel),
+    // not the main transcript: showing it here drew every call twice.
+    if (!detailed && isWorkerEvent(event)) continue;
+    // Bare "Runtime update / Working" rows and wait notices say nothing; the status bar
+    // carries liveness.
+    if (!detailed && (isWaitNotice(event) || isEmptyRuntimeUpdate(event))) continue;
     if (isNarration(event)) {
+      // The runtime can repeat a narration (once streamed, once final); say it once.
+      const key = event.content.replace(/\s+/g, " ").trim();
+      if (said.has(key)) continue;
+      said.add(key);
       flushResponse();
       flushActivity();
       entries.push({ kind: "narration", content: event.content });
@@ -229,12 +252,7 @@ function ResponseTimeline({ events, active, waiting, verbose, fallback, hideActi
         return renderEntry(entry, `live-${index}`);
       })}
       {placeholder}
-      {planDock}
-      {!hideActivity && active && <div aria-label="Current step" className="flex items-center gap-2 text-[0.928rem] text-muted">
-        <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-accent status-dot-active" />
-        <span>{currentActivity(stream) || "Working"}</span>
-        <ElapsedBadge startedAt={stream.find((e) => typeof e.receivedAt === "number")?.receivedAt} active={active} />
-      </div>}
+      {!active && planDock}
     </div>;
   }
 

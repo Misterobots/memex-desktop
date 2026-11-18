@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import type { MessageEvent } from "../../types/memex";
+import { CopyButton } from "./CopyButton";
 import { activityEvents, activityLabel, activityPresentation, errorEvents } from "../../lib/workspace-outputs";
 
 function elapsedLabel(seconds: number) {
@@ -178,7 +179,10 @@ export function LiveActivity({ events, active, waiting, verbose = false, brief =
               {item.actor && <span className="text-[0.714rem] text-muted">{item.actor}</span>}
               <span className="ml-auto text-[0.714rem] text-muted transition-transform group-open:rotate-90">›</span>
             </summary>
-            {item.command && <pre className="ml-5 mt-1.5 max-h-40 overflow-auto whitespace-pre-wrap break-words border-l border-accent/35 pl-3 font-mono [font-size:var(--memex-code-font-size,0.8928rem)] text-text/80">{item.command}</pre>}
+            {item.command && <div className="ml-5 mt-1.5 flex items-start gap-2 border-l border-accent/35 pl-3">
+              <pre className="max-h-40 min-w-0 flex-1 overflow-auto whitespace-pre-wrap break-words font-mono [font-size:var(--memex-code-font-size,0.8928rem)] text-text/80">{item.command}</pre>
+              <CopyButton text={item.command} label="Copy command" />
+            </div>}
             {!item.command && item.detail && <p className={`ml-5 mt-0.5 ${detailClass}`}>{item.detail}</p>}
           </details>;
           if (item.tone === "intent") return <details key={index} aria-label="Decision summary" className="group text-xs leading-5">
@@ -200,6 +204,6 @@ export function LiveActivity({ events, active, waiting, verbose = false, brief =
         })}
       </div>
     )}
-    {active && quietFor >= 12 && <p role="status" className="mt-2 text-xs text-muted">Still waiting on the current operation · {elapsedLabel(quietFor)} since the last update</p>}
+    {active && !hideHeader && quietFor >= 12 && <p role="status" className="mt-2 text-xs text-muted">Still waiting on the current operation · {elapsedLabel(quietFor)} since the last update</p>}
   </section>;
 }
