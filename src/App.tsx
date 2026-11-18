@@ -3,7 +3,7 @@ import { SandboxGate } from "./components/shared/SandboxSetup";
 import { AppShell } from "./components/layout/AppShell";
 import { CommandPalette } from "./components/shared/CommandPalette";
 import { SetupWizard } from "./components/onboarding/SetupWizard";
-import { useStore } from "./lib/store";
+import { hydrateSavedSessions, useStore } from "./lib/store";
 import { checkHealth } from "./lib/memex-client";
 import { desktop, isDesktop } from "./lib/desktop";
 import { initRuntimeUrls } from "./lib/runtime-urls";
@@ -32,6 +32,7 @@ export default function App() {
     // immediately while remote sessions and terminal run recovery finish in background.
     initRuntimeUrls().then(async () => {
       setRuntimeReady(true);
+      await hydrateSavedSessions();
       if (!isDesktop()) return;
       try {
         const remote = await fetchRemoteSessions();

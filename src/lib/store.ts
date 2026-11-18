@@ -2,6 +2,7 @@ import { deferredJSONStorage } from "./deferred-storage";
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { archiveRemoteSession, pushSession } from "./conv-sync";
+import { createSessionPersister, indexedDbBackend, mergeSessionLists } from "./session-db";
 import type { FeatureKey } from "./user-permissions";
 import { studioKind, type StudioKind } from "./studio";
 import { DEFAULT_APPEARANCE, type AppearancePreferences } from "./workspace-themes";
@@ -495,19 +496,10 @@ export const useStore = create<AppState>()(
           ),
         })),
 
+      // The newer copy of a session wins, but a reply left empty by a mid-stream save
+      // is filled from the other copy (see mergeSessionCopies).
       mergeRemoteSessions: (remote) =>
-        set((s) => {
-          const byId = new Map(s.sessions.map((x) => [x.id, x] as const));
-          for (const r of remote) {
-            const local = byId.get(r.id);
-            // Take remote only when it's newer (or unseen) — local edits win otherwise.
-            if (!local || (r.updatedAt ?? 0) > (local.updatedAt ?? 0)) byId.set(r.id, r);
-          }
-          const merged = [...byId.values()].sort(
-            (a, b) => (b.updatedAt ?? b.createdAt ?? 0) - (a.updatedAt ?? a.createdAt ?? 0)
-          );
-          return { sessions: merged };
-        }),
+        set((s) => ({ sessions: mergeSessionLists(s.sessions, remote) })),
 
       appendEvent: (sessionId, msgId, event) =>
         set((s) => ({
@@ -759,7 +751,8 @@ export const useStore = create<AppState>()(
         // its full text and a duplicate copy in the event trace every UI batch
         // repeatedly serialized a growing transcript and could hit localStorage
         // quota, which in turn interrupted the same stream callback.
-        sessions: persistedSessions(s.sessions, s.streamingSessions),
+        // Conversations are saved per session in IndexedDB (session-db.ts); this
+        // snapshot keeps only small UI state, so it always fits localStorage.
         activeSessionIds: s.activeSessionIds,
         workspaceDisplayModes: s.workspaceDisplayModes,
         workspaceRunPreferences: s.workspaceRunPreferences,
@@ -841,3 +834,37 @@ export const useStore = create<AppState>()(
     }
   )
 );
+
+// ---------------------------------------------------------------------------
+// Conversation persistence (IndexedDB, one record per session)
+// ---------------------------------------------------------------------------
+const sessionPersister = typeof indexedDB === "undefined" ? null : createSessionPersister(indexedDbBackend());
+if (sessionPersister) {
+  useStore.subscribe((state, previous) => {
+    if (state.sessions !== previous.sessions || state.streamingSessions !== previous.streamingSessions) {
+      sessionPersister.schedule(persistedSessions(state.sessions, state.streamingSessions));
+    }
+  });
+  if (typeof window !== "undefined") window.addEventListener("pagehide", () => { void sessionPersister.flush(); });
+}
+
+/**
+ * Load saved conversations from IndexedDB and merge them into the store (with any
+ * still held by an older localStorage snapshot), then start saving. Call once at
+ * startup, before merging the runtime's copies.
+ */
+export async function hydrateSavedSessions(): Promise<void> {
+  if (!sessionPersister) return;
+  try {
+    const rows = await indexedDbBackend().loadAll();
+    const saved: Session[] = [];
+    for (const row of rows) { try { saved.push(JSON.parse(row.json)); } catch { /* skip a corrupt record */ } }
+    sessionPersister.markWritten(saved);
+    if (saved.length) useStore.setState((s) => ({ sessions: mergeSessionLists(s.sessions, saved) }));
+  } catch (error) {
+    console.warn("Memex could not load saved conversations", error);
+  }
+  const state = useStore.getState();
+  sessionPersister.schedule(persistedSessions(state.sessions, state.streamingSessions));
+  await sessionPersister.enable();
+}
