@@ -22,6 +22,7 @@ import hashlib
 import json
 import logging
 import os
+import time
 from dataclasses import dataclass, field
 
 from dev_harness.base import ProviderResult, Provider
@@ -83,6 +84,58 @@ class ModelRouter:
     def complete_stream(self, history, tools, state, emit):
         return self.complete(history, tools, state, emit=emit)
 
+    @staticmethod
+    def _shadow_judge(judge, objective, request, evidence, answer, logged, logged_ms):
+        """Ask the decision model the same question in the background and record both
+        verdicts. It never affects the run and never delays it."""
+        import threading
+        from dev_harness import decision_judge
+
+        def work():
+            record = {"at": time.time(), "objective": objective, "request": request, "evidence": evidence,
+                      "answer": answer, "logged_decision": logged.decision, "logged_ms": logged_ms, "judge": judge[1]}
+            started = time.monotonic()
+            try:
+                shadow = decision_judge.review(*judge, objective, request, evidence, answer)
+                record.update(judge_decision=shadow.decision, judge_reason=shadow.reason)
+            except Exception as error:
+                record.update(judge_error=f"{type(error).__name__}: {str(error)[:200]}")
+            record["judge_ms"] = round((time.monotonic() - started) * 1000)
+            decision_judge.capture(record)
+
+        threading.Thread(target=work, name="memex-shadow-judge", daemon=True).start()
+
+    def review_progress(self, objective, request, evidence, answer=""):
+        from dev_harness.process_verifier import verify_process, evidence_facts
+        from dev_harness import decision_judge
+        provider = self._current_target or self.primary
+        previous = getattr(self, "_process_reviews", [])
+        verdict = None
+        judge = decision_judge.configured()
+        mode = decision_judge.mode() if judge else "off"
+        if mode == "active":
+            # A dedicated decision model judges: independent of the solver, and unable
+            # to return a malformed verdict. It falls back to the LLM verifier.
+            started = time.monotonic()
+            try:
+                verdict = decision_judge.review(*judge, objective, request, evidence, answer)
+                decision_judge.capture({"at": time.time(), "objective": objective, "request": request,
+                                        "evidence": evidence, "answer": answer, "judge": judge[1],
+                                        "judge_decision": verdict.decision, "judge_ms": round((time.monotonic() - started) * 1000)})
+            except Exception as error:
+                logger.warning("[router] decision judge %s unavailable (%s: %s); using the LLM verifier",
+                               judge[1], type(error).__name__, str(error)[:200])
+        if verdict is None:
+            started = time.monotonic()
+            verdict = verify_process(provider, objective, request, evidence, answer, previous_reviews=previous)
+            if mode == "shadow":
+                self._shadow_judge(judge, objective, request, evidence, answer, verdict,
+                                   round((time.monotonic() - started) * 1000))
+        self._process_reviews = (previous + [{"decision": verdict.decision, "reason": verdict.reason,
+                                             "next_action": verdict.next_action, "evidence_ids": verdict.evidence_ids,
+                                             "facts": evidence_facts(evidence, verdict.evidence_ids)}])[-4:]
+        return verdict
+
     def complete(self, history: History, tools: list[dict], state: HarnessState, emit=None):
         """Run one assistant turn; returns (ProviderResult, [notice StreamChunks])."""
         notices: list[StreamChunk] = []
@@ -92,6 +145,8 @@ class ModelRouter:
             method = getattr(provider, "chat_with_tools_stream", None)
             result = method(history, tools, emit) if emit and method else provider.chat_with_tools(history, tools)
         except Exception as e:
+            if getattr(e, "retryable", True) is False:
+                raise
             # Transport/HTTP failure: escalate once if we still can.
             if not state.escalated and self._targets:
                 target = self._activate_target()

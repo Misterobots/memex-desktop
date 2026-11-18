@@ -1,3 +1,4 @@
+import { useShallow } from "zustand/react/shallow";
 import { useEffect, useState, useCallback, useMemo, useRef } from "react";
 import { requestSandbox } from "../shared/SandboxSetup";
 import { desktop, type RuntimeProfile, type ShortcutConfig } from "../../lib/desktop";
@@ -27,6 +28,8 @@ import { ModelProviders } from "../settings/ModelProviders";
 import { AddModel } from "../settings/AddModel";
 import { GpuLanesSection } from "../settings/GpuLanesSection";
 import { EmbedderChoice } from "../settings/EmbedderChoice";
+import { PocketPalBridge } from "../settings/PocketPalBridge";
+import { ExternalMcpServers } from "../settings/ExternalMcpServers";
 import { UserPermissionsView } from "./UserPermissionsView";
 import { IDENTITY_CHANGED_EVENT, getMyPermissions } from "../../lib/user-permissions";
 
@@ -66,7 +69,7 @@ export const SETTINGS_CATEGORIES: SettingsCategoryMeta[] = [
     id: "runtime",
     label: "Runtime & Routing",
     subtitle: "Active profile, built-in Python runtime & GPU lanes",
-    sections: ["Routing", "Built-in Memex runtime", "GPU lanes"],
+    sections: ["Routing", "Built-in Memex runtime", "PocketPal phone access", "GPU lanes"],
   },
   {
     id: "workspace",
@@ -81,6 +84,7 @@ export const SETTINGS_CATEGORIES: SettingsCategoryMeta[] = [
     sections: [
       "Skill Registry",
       "MCP Bridge",
+      "Homelab MCP servers",
       "GitHub — Pull Requests",
       "Development Tool Setup",
       "decomp.wtf agents",
@@ -107,12 +111,14 @@ const SECTION_KEYWORDS: Record<string, string> = {
   "Embeddings": "embedder vector memory mempalace nomic",
   "Routing": "profiles active profile internal lan external api base url agent runtime",
   "Built-in Memex runtime": "local harness python server bundled runtime pc",
+  "PocketPal phone access": "PocketPal mobile phone Android paired bridge LAN assistant local model",
   "GPU lanes": "gpu lanes role routing coordinator coder architect verifier",
   "Permission Mode": "trusted workspace ask approval security sandbox",
   "Workspace Roots": "allowed folders directories paths browse root",
   "Hooks": "pre post tool command lifecycle automation scripts",
   "Skill Registry": "skills agent flows plugins registry",
   "MCP Bridge": "model context protocol servers tools bridge",
+  "Homelab MCP servers": "homelab MCP home lab docker server tools streamable http authentication",
   "GitHub — Pull Requests": "github git pull requests pr token oauth",
   "Development Tool Setup": "unreal engine gamedev build tools",
   "decomp.wtf agents": "decomp reverse engineering matching",
@@ -261,7 +267,7 @@ export function AdminSection({ categoryBadge }: { categoryBadge?: string } = {})
 }
 
 function CodeModeSection({ categoryBadge }: { categoryBadge?: string }) {
-  const { codeEnabled, setCodeEnabled, featureFlags } = useStore();
+  const { codeEnabled, setCodeEnabled, featureFlags } = useStore(useShallow((s) => ({ codeEnabled: s.codeEnabled, setCodeEnabled: s.setCodeEnabled, featureFlags: s.featureFlags })));
   const revoked = featureFlags?.code === false;
   return (
     <Section title="Memex Code" categoryBadge={categoryBadge}>
@@ -417,7 +423,7 @@ function AppearanceLayoutSection({ categoryBadge }: { categoryBadge?: string } =
     setUiDensity,
     setAppearance,
     resetAppearanceColors,
-  } = useStore();
+  } = useStore(useShallow((s) => ({ uiScale: s.uiScale, uiDensity: s.uiDensity, appearance: s.appearance, setUiScale: s.setUiScale, setUiDensity: s.setUiDensity, setAppearance: s.setAppearance, resetAppearanceColors: s.resetAppearanceColors })));
   const appearance = { ...DEFAULT_APPEARANCE, ...rawAppearance };
   const activePreset = getThemePreset(appearance.themeId);
   const { palette } = useMemo(() => resolveEffectivePalette(appearance), [appearance]);
@@ -1072,7 +1078,7 @@ function ProfileEditor({
 // Surfaces connection status instead of a dead "Desktop only" screen.
 // ---------------------------------------------------------------------------
 function WebSettings() {
-  const { connections, selectedModel } = useStore();
+  const { connections, selectedModel } = useStore(useShallow((s) => ({ connections: s.connections, selectedModel: s.selectedModel })));
   const backends: Array<[string, string]> = [
     ["Agent Runtime",       connections.agentRuntime],
     ["Memory (MemPalace)",  connections.mempalace],
@@ -1634,6 +1640,11 @@ export function SettingsView() {
                 </div>
               </Section>
             )}
+            {sectionVisible("PocketPal phone access") && (
+              <Section title="PocketPal phone access" categoryBadge={badgeFor("PocketPal phone access")}>
+                <PocketPalBridge />
+              </Section>
+            )}
             {sectionVisible("GPU lanes") && <GpuLanesSection />}
 
             {/* ── Models & Providers ── */}
@@ -1745,6 +1756,11 @@ export function SettingsView() {
             {sectionVisible("MCP Bridge") && (
               <Section title="MCP Bridge" categoryBadge={badgeFor("MCP Bridge")}>
                 <McpBridge />
+              </Section>
+            )}
+            {sectionVisible("Homelab MCP servers") && (
+              <Section title="Homelab MCP servers" categoryBadge={badgeFor("Homelab MCP servers")}>
+                <ExternalMcpServers />
               </Section>
             )}
             {sectionVisible("GitHub — Pull Requests") && (

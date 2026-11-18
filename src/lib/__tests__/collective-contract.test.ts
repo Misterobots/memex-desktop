@@ -160,7 +160,7 @@ describe("Collective terminology and legacy wire compatibility", () => {
 });
 
 describe("D1c per-role map on the wire", () => {
-  it("sends lane-aware role routes instead of ambiguous model-only assignments", async () => {
+  it("sends a routed role only as its lane route, and an unrouted role (e.g. an API model) as role_models", async () => {
     const fetchMock = vi.fn().mockResolvedValue(new Response("data: [DONE]\n\n"));
     vi.stubGlobal("fetch", fetchMock);
     await new Promise<void>((resolve, reject) => streamChat({
@@ -175,7 +175,7 @@ describe("D1c per-role map on the wire", () => {
     }));
     const body = JSON.parse(fetchMock.mock.calls[0][1].body);
     expect(body.model).toBe("qwen3.6:27b");
-    expect(body).not.toHaveProperty("role_models");
+    expect(body.role_models).toEqual({ verifier: "qwen3:8b" });
     expect(body.role_routes).toEqual({
       coder: { engine_id: "ollama-coder", engine_kind: "ollama", base_url: "http://127.0.0.1:11435", model: "qwen3-coder:30b" },
     });

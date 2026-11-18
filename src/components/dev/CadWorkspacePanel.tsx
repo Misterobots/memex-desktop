@@ -27,7 +27,6 @@ export function CadWorkspacePanel({ onOpenSource, onGoToPrint }: {
   onOpenSource: () => void;
   onGoToPrint: () => void;
 }) {
-  const { activeSession } = useStore();
   const [parts, setParts] = useState<Record<string, CadPart>>({});
   const [printerContext, setPrinterContext] = useState<PrinterContext | null>(null);
   const [items, setItems] = useState<BuildItem[]>(loadBuildSet);
@@ -68,7 +67,7 @@ export function CadWorkspacePanel({ onOpenSource, onGoToPrint }: {
     () => Object.entries(parts).filter(([, detail]) => detail.printable),
     [parts],
   );
-  const session = activeSession("code", FRIDAY_BODY_ROOT);
+  const session = useStore((s) => s.activeSession("code", FRIDAY_BODY_ROOT));
   const emptyConversation = !session || session.messages.length === 0;
 
   const addToBuildSet = () => {

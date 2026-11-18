@@ -109,28 +109,65 @@ export function quotaSafeStorage(storage: SyncStorage): SyncStorage {
   };
 }
 
+// The trimmed copy of each settled session, reused while that session object is
+// unchanged. Without this, a session holding a long turn (>400 events) produced a
+// fresh copy on every store change, defeating the snapshot serializer's cache and
+// re-stringifying the largest conversation after every keystroke pause and every
+// stream batch — the lag that grew as the turn did.
+const settledTrimCache = new WeakMap<Session, Session>();
+const trimmedMessageCache = new WeakMap<object, any>();
+
 export function persistedSessions(sessions: Session[], streamingSessions: Record<string, boolean>): Session[] {
   return sessions.slice(0, 50).map((session) => {
     const isStreaming = Boolean(streamingSessions[session.id]);
-    const activeAssistantId = isStreaming
-      ? [...session.messages].reverse().find((message) => message.role === "assistant")?.id
-      : undefined;
-    // Fast path: if not streaming and all messages have bounded event counts, reuse the session reference
-    const needsEventTrim = session.messages.some((m) => (m.events?.length ?? 0) > 400);
-    if (!activeAssistantId && !needsEventTrim) return session;
-    return {
-      ...session,
-      messages: session.messages.map((message) => {
-        if (message.id === activeAssistantId) {
-          return { ...message, content: "", events: [] };
-        }
-        if ((message.events?.length ?? 0) > 400) {
-          return { ...message, events: message.events.slice(-400) };
-        }
-        return message;
-      }),
-    };
+    if (!isStreaming) {
+      const cached = settledTrimCache.get(session);
+      if (cached) return cached;
+      const trimmed = trimSession(session, undefined);
+      settledTrimCache.set(session, trimmed);
+      return trimmed;
+    }
+    return trimSession(session, [...session.messages].reverse().find((message) => message.role === "assistant")?.id);
   });
+}
+
+function trimSession(session: Session, activeAssistantId: string | undefined): Session {
+  // Fast path: nothing streaming and every message has a bounded event count.
+  const needsEventTrim = session.messages.some((m) => (m.events?.length ?? 0) > 400);
+  if (!activeAssistantId && !needsEventTrim) return session;
+  return {
+    ...session,
+    messages: session.messages.map((message) => {
+      if (message.id === activeAssistantId) {
+        return { ...message, content: "", events: [] };
+      }
+      if ((message.events?.length ?? 0) > 400) {
+        // Reuse the trimmed copy so a settled message keeps one identity across
+        // saves; the serializer caches JSON per message object.
+        let trimmed = trimmedMessageCache.get(message);
+        if (!trimmed) {
+          trimmed = { ...message, events: message.events.slice(-400) };
+          trimmedMessageCache.set(message, trimmed);
+        }
+        return trimmed;
+      }
+      return message;
+    }),
+  };
+}
+
+// Composer drafts live under their own small key. Kept inside the main snapshot,
+// every pause in typing rewrote all saved conversations (14 MB+) on the UI thread.
+const DRAFTS_KEY = "memex-desktop-drafts";
+function loadDrafts(): Record<string, string> {
+  try {
+    const raw = typeof localStorage === "undefined" ? null : localStorage.getItem(DRAFTS_KEY);
+    const parsed = raw ? JSON.parse(raw) : {};
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch { return {}; }
+}
+function saveDrafts(drafts: Record<string, string>) {
+  try { if (typeof localStorage !== "undefined") localStorage.setItem(DRAFTS_KEY, JSON.stringify(drafts)); } catch { /* Drafts are a convenience. */ }
 }
 
 const resilientLocalStorage = typeof localStorage === "undefined" ? undefined : deferredJSONStorage(localStorage);
@@ -154,6 +191,7 @@ export function coalesceStreamEvents(existing: MessageEvent[], incoming: Message
         nextData?.type === "generation_delta" &&
         typeof prevData.channel === "string" &&
         prevData.channel === nextData.channel &&
+        prevData.attempt_id === nextData.attempt_id &&
         typeof prevData.text === "string" &&
         typeof nextData.text === "string"
       ) {
@@ -168,6 +206,24 @@ export function coalesceStreamEvents(existing: MessageEvent[], incoming: Message
               ? { data: { ...prevData.data, text: mergedText } }
               : {}),
           },
+        };
+        continue;
+      }
+      // A Collective worker streams its answer as one `agent_event` per token,
+      // labelled `progress`. Kept apart, a single reply stored thousands of events.
+      if (
+        prevData?.type === "agent_event" &&
+        nextData?.type === "agent_event" &&
+        prevData.event_type === "progress" &&
+        nextData.event_type === "progress" &&
+        prevData.worker_id === nextData.worker_id &&
+        prev.agent_name === event.agent_name
+      ) {
+        const merged = (prev.content ?? "") + (event.content ?? "");
+        out[out.length - 1] = {
+          ...prev,
+          content: merged,
+          data: { ...prevData, content: merged },
         };
         continue;
       }
@@ -320,11 +376,16 @@ export const useStore = create<AppState>()(
           [key]: { ...defaultRunPreferences, ...s.workspaceRunPreferences[key], ...preferences },
         } };
       }),
-      workspaceDrafts: {},
-      setWorkspaceDraft: (key, draft) => set((s) => ({ workspaceDrafts: { ...s.workspaceDrafts, [key]: draft } })),
+      workspaceDrafts: loadDrafts(),
+      setWorkspaceDraft: (key, draft) => set((s) => {
+        const workspaceDrafts = { ...s.workspaceDrafts, [key]: draft };
+        saveDrafts(workspaceDrafts);
+        return { workspaceDrafts };
+      }),
       clearWorkspaceDraft: (key) => set((s) => {
         const workspaceDrafts = { ...s.workspaceDrafts };
         delete workspaceDrafts[key];
+        saveDrafts(workspaceDrafts);
         return { workspaceDrafts };
       }),
       activeTab: "chat",
@@ -702,7 +763,6 @@ export const useStore = create<AppState>()(
         activeSessionIds: s.activeSessionIds,
         workspaceDisplayModes: s.workspaceDisplayModes,
         workspaceRunPreferences: s.workspaceRunPreferences,
-        workspaceDrafts: s.workspaceDrafts,
         activeTab: s.activeTab,
         shellMode: s.shellMode,
         codeEnabled: s.codeEnabled,
@@ -716,6 +776,13 @@ export const useStore = create<AppState>()(
         selectedModel: s.selectedModel,
       }),
       // Drop any previously-persisted mode so existing installs reset to chat.
+      // Snapshots written before drafts moved out still carry them; keep those,
+      // with the dedicated drafts key taking precedence.
+      merge: (persisted: any, current) => ({
+        ...current,
+        ...(persisted ?? {}),
+        workspaceDrafts: { ...(persisted?.workspaceDrafts ?? {}), ...current.workspaceDrafts },
+      }),
       migrate: (persisted: any, version) => {
         if (persisted && "mode" in persisted) delete persisted.mode;
         if (persisted && version < 2) {

@@ -18,6 +18,13 @@ function Get-Sha256([string]$Path) {
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 Push-Location $repoRoot
 try {
+  # A fresh package is a new release: raise the version first, then read it, so the
+  # checks below compare against the version this build carries. (npm's own
+  # prepackage bump is switched off for the packaging call further down.)
+  if (!$ExistingInstallerPath) {
+    & node (Join-Path $repoRoot 'scripts/bump-version.mjs')
+    if ($LASTEXITCODE -ne 0) { throw "Version bump failed with exit code $LASTEXITCODE. No install was started." }
+  }
   $package = Get-Content -Raw -LiteralPath (Join-Path $repoRoot 'package.json') | ConvertFrom-Json
   $version = [string]$package.version
   if ($version -notmatch '^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$') {
@@ -52,7 +59,8 @@ try {
       'run', 'package', '--',
       "--config.directories.output=$outputRelative"
     )
-    & npm @npmArgs
+    $env:MEMEX_NO_BUMP = '1'
+    try { & npm @npmArgs } finally { Remove-Item Env:MEMEX_NO_BUMP -ErrorAction SilentlyContinue }
     if ($LASTEXITCODE -ne 0) { throw "Packaging failed with exit code $LASTEXITCODE. No install was started." }
   }
 

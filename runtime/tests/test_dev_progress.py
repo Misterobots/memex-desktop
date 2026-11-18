@@ -192,3 +192,8 @@ def test_rejected_corrections_never_publish_or_checkpoint_completed(monkeypatch)
 def test_alternative_procedures_with_shared_setup_are_not_duplicates():
     text = '1. Open the application settings\n2. Select the extracted game folder\n3. Choose the engine version\n4. Use loader A\nAlternative:\n1. Open the application settings\n2. Select the extracted game folder\n3. Choose the engine version\n4. Use loader B'
     assert 'instruction block' not in verify_final('Compare two procedures', text)['reason']
+
+def test_failure_summary_reports_exception_instead_of_traceback_heading():
+    from dev_harness.progress import failure_summary
+    output = '[exit 1] Traceback (most recent call last):\n  File "parser.py", line 4\nValueError: cannot fit int into an offset-sized integer\n'
+    assert failure_summary(output) == 'ValueError: cannot fit int into an offset-sized integer'

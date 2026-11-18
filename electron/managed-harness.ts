@@ -59,11 +59,13 @@ export function environmentForHarness(
   embedder?: string,
   sessionSandboxNetwork?: string,
   sandboxConfig?: string,
+  judge?: { url: string; model: string; mode?: "shadow" | "active" },
 ): Record<string, string> {
   return buildHarnessEnv(
     { agentRuntime: "", mempalace: "", ollama: profile.ollama, localServices: profile.localServices,
       externalMcpServers: profile.externalMcpServers },
-    { ...dirs, tokenEncryptionKey: tokenEncryptionKey ?? undefined, embedder, sessionSandboxNetwork, sandboxConfig },
+    { ...dirs, tokenEncryptionKey: tokenEncryptionKey ?? undefined, embedder, sessionSandboxNetwork, sandboxConfig,
+      judgeUrl: judge?.url, judgeModel: judge?.model, judgeMode: judge?.mode },
   );
 }
 

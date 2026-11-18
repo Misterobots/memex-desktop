@@ -223,3 +223,36 @@ it("does not resurrect a completed worker from a late running-status tool packet
   expect(workers[0].state).toBe("completed");
   expect(workers[0].activities.at(-1)?.text).toBe("Late result");
 });
+
+describe("streamed worker answer text", () => {
+  it("joins a worker's progress tokens into one result entry, keeping the spaces", () => {
+    const worker = { worker_id: "w-1", agent_name: "Knuth", event_type: "progress" };
+    const workers = pioneersFromEvents([
+      event("swarm_workers", { workers: [{ worker_id: "w-1", pioneer_name: "Knuth", role: "researcher" }] }),
+      event("agent_event", worker, "wins"),
+      event("agent_event", worker, " "),
+      event("agent_event", worker, "are robust"),
+      event("agent_event", { ...worker, event_type: "status" }, "Finished."),
+    ]);
+    const activities = workers.find((w) => w.worker_id === "w-1")!.activities;
+    expect(activities.map((a) => [a.kind, a.text])).toEqual([["result", "wins are robust"], ["status", "Finished."]]);
+  });
+});
+
+describe("workers sharing one agent label", () => {
+  it("files each event under its own worker_id, not the first worker that used the label", () => {
+    const created = (worker_id: string, pioneer_name: string) =>
+      event("swarm_worker_created", { worker_id, pioneer_name, role: "researcher", task: `task ${pioneer_name}` });
+    const tool = (worker_id: string, pioneer_name: string): MessageEvent => ({
+      type: "tool_call_start", content: "Using tool: read_file", agent_name: "swarm:researcher", pioneer_name,
+      data: { type: "tool_start", tool_name: "read_file", agent_name: "swarm:researcher", worker_id, pioneer_name }, receivedAt: 1,
+    });
+    const workers = pioneersFromEvents([
+      created("w-1", "Norman"), tool("w-1", "Norman"),
+      created("w-2", "Knuth"), tool("w-2", "Knuth"), tool("w-2", "Knuth"),
+    ]);
+    expect(workers.map((w) => [w.worker_id, w.pioneer_name, w.activities.length])).toEqual([
+      ["w-1", "Norman", 1], ["w-2", "Knuth", 2],
+    ]);
+  });
+});

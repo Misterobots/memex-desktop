@@ -6,7 +6,11 @@ import logging
 _CONTEXT_TTL_SECONDS = 1800  # 30 minutes — stale contexts corrupt fresh sessions
 
 # Define context directory within the agents directory
-CONTEXT_DIR = os.path.join(os.path.dirname(__file__), "context_sessions")
+# The installed agents folder can be read-only (e.g. under Program Files), so
+# context lives in the app's data folder when the desktop app provides one.
+CONTEXT_DIR = os.path.join(
+    os.environ.get("MEMEX_DATA_DIR") or os.path.dirname(__file__), "context_sessions"
+)
 logger = logging.getLogger("ContextManager")
 
 

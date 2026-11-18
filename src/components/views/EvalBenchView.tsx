@@ -1,3 +1,4 @@
+import { useShallow } from "zustand/react/shallow";
 import { useCallback, useEffect, useState } from "react";
 import { desktop }    from "../../lib/desktop";
 import { runRoleModels, runRoleRoutes, streamChat } from "../../lib/sse-stream";
@@ -88,7 +89,7 @@ function ScorePips({ score, onChange }: { score?: number; onChange: (s: number) 
 // ---------------------------------------------------------------------------
 export function EvalBenchView() {
   const bridge = desktop();
-  const { selectedModel } = useStore();
+  const { selectedModel } = useStore(useShallow((s) => ({ selectedModel: s.selectedModel })));
 
   const [cases,       setCases]       = useState<EvalCase[]>([]);
   const [selectedId,  setSelectedId]  = useState<string | null>(null);

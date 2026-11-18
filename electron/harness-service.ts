@@ -17,6 +17,7 @@ import { nodeDeps } from "./harness-supervisor-node";
 import { applyStatusToConfig, authorizeWebSocketUrl, environmentForHarness, resolveManagedHarness, shouldProvisionManagedRuntime } from "./managed-harness";
 import { provisionRuntime } from "./runtime-provisioner";
 import { nodeProvisionDeps } from "./runtime-provisioner-node";
+import { getCurrentUid } from "./identity";
 
 export type ServiceStatus =
   | HarnessStatus
@@ -30,6 +31,7 @@ export class HarnessService {
   private supervisor: HarnessSupervisor | null = null;
   private applied: string | null = null;
   private unavailable: string | null = null;
+  private statusListeners: Array<(status: ServiceStatus) => void> = [];
 
   constructor(private readonly config: ConfigStore, private readonly getMain: () => BrowserWindow | null) {}
 
@@ -68,7 +70,7 @@ export class HarnessService {
         dataDir: join(userData, "harness-data"), memoryDir: join(userData, "memory"), modelsDir: join(userData, "models"),
       }, key?.key ?? null, embedderEnvValue(this.config.getEmbedder()),
       process.env.MEMEX_SESSION_SANDBOX_NETWORK?.trim() || (process.platform === "win32" ? "bridge" : undefined),
-      join(userData, "sandbox", "engine.json"));
+      join(userData, "sandbox", "engine.json"), this.config.getJudge());
 
       this.supervisor = new HarnessSupervisor({
         python: resolution.python, agentsDir: resolution.agentsDir, dataDir: join(userData, "harness-run"),
@@ -103,6 +105,34 @@ export class HarnessService {
     return { servers, status: await this.restartForProfile("MCP server settings were saved") };
   }
 
+  /** Query external MCP status through the live managed connection; keep its launch secret in the main process. */
+  async getExternalMcpStatus(): Promise<{ servers?: unknown[]; error?: string }> {
+    const status = this.status();
+    if (status.state !== "ready" || !status.baseUrl) {
+      return { error: `Managed runtime is ${status.state}; external MCP status is unavailable.` };
+    }
+    const url = new URL("/api/v1/mcp/external/status", status.baseUrl).toString();
+    const auth = this.headersFor(url);
+    if (!auth?.Authorization) return { error: "Managed runtime authentication is unavailable." };
+    try {
+      const response = await fetch(url, {
+        headers: {
+          ...auth,
+          "X-authentik-uid": getCurrentUid(),
+          "X-authentik-username": getCurrentUid(),
+          "X-desktop-client": "memex-desktop",
+        },
+        signal: AbortSignal.timeout(30_000),
+      });
+      if (!response.ok) return { error: `MCP status request returned HTTP ${response.status}.` };
+      const result = await response.json() as { servers?: unknown };
+      if (!Array.isArray(result.servers)) return { error: "MCP status endpoint returned an invalid server list." };
+      return { servers: result.servers };
+    } catch (error: any) {
+      return { error: `MCP status request failed: ${error?.message ?? "network error"}` };
+    }
+  }
+
   /** Restart the managed runtime after switching profiles with profile-scoped MCP settings. */
   async restartForProfile(reason = "the active profile changed"): Promise<ServiceStatus> {
     if (process.env.MEMEX_MANAGED_HARNESS !== "1" && !this.config.getHarnessSettings().managed) return this.status();
@@ -127,6 +157,11 @@ export class HarnessService {
   status(): ServiceStatus {
     if (this.supervisor) return this.supervisor.status();
     return this.unavailable ? { state: "unavailable", error: this.unavailable } : { state: "disabled" };
+  }
+
+  onStatus(listener: (status: ServiceStatus) => void): void {
+    this.statusListeners.push(listener);
+    listener(this.status());
   }
 
   /** The Authorization header for a request to the harness this app runs; null for any other address. */
@@ -164,5 +199,8 @@ export class HarnessService {
 
   private announce(): void {
     this.getMain()?.webContents.send("harness:changed", this.status());
+    for (const listener of this.statusListeners) {
+      try { listener(this.status()); } catch { /* a listener must not disrupt harness supervision */ }
+    }
   }
 }

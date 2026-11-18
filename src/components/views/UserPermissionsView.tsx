@@ -9,6 +9,7 @@ const FEATURE_GROUPS: { title: string; keys: FeatureKey[] }[] = [
   { title: "Work", keys: ["code", "research", "routines", "eval"] },
   { title: "Grounding", keys: ["grounding_web", "grounding_docs", "grounding_files"] },
   { title: "Creative", keys: ["design", "art"] },
+  { title: "Remote access", keys: ["mobile_bridge"] },
 ];
 
 export function UserPermissionsView() {

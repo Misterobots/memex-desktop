@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from dataclasses import dataclass, field
 
 from coordination.failure_ladder import (
@@ -54,6 +55,12 @@ WARMUP_TURNS = 4
 def call_key(name: str, args) -> str:
     raw = json.dumps(args, sort_keys=True, default=str) if not isinstance(args, str) else args
     return hashlib.sha256(f"{name}:{raw}".encode("utf-8", "replace")).hexdigest()
+
+
+def failure_summary(output: str) -> str:
+    lines = [line.strip() for line in (output or "").splitlines() if line.strip()]
+    exceptions = [line for line in lines if re.match(r"(?:[\w.]*Error|[\w.]*Exception):", line)]
+    return (exceptions[-1] if exceptions else lines[0] if lines else "the last error")[:240]
 
 
 @dataclass
@@ -119,7 +126,7 @@ class ProgressTracker:
         if self.recent_failures:
             name, output = self.recent_failures[-1]
             mode = classify_failure_mode(output)
-            first = (output or "").strip().splitlines()[0][:160] if (output or "").strip() else ""
+            first = failure_summary(output)
             reason = f"the last attempts failed ({failure_note(mode)})" + (f": {first}" if first else "")
             tweak = _TWEAKS.get(mode, _TWEAKS[None]).format(error=first or "the last error")
         else:

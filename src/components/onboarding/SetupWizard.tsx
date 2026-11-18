@@ -29,11 +29,12 @@ import { useCallback, useEffect, useState } from "react";
 import { SandboxExplainer, SandboxSetup } from "../shared/SandboxSetup";
 import { desktop } from "../../lib/desktop";
 import { useStore } from "../../lib/store";
+import { readGatewayModels } from "../layout/ModelPickerPopover";
 import type {
   CapabilityReport, EngineDiscovery, LocalLlmInspection, RoutingConfig, RoutingIssue, RunStyle, RuntimeProfile,
 } from "../../lib/desktop";
 import {
-  CAPABILITY_TOKENS, DEFAULT_ENGINE_IDS, DEFAULT_SLOT, ROUTING_ROWS, deriveRoutingFromSetup, pinnedTarget,
+  API_ENGINE_ID, CAPABILITY_TOKENS, DEFAULT_ENGINE_IDS, DEFAULT_SLOT, ROUTING_ROWS, deriveRoutingFromSetup, pinnedTarget,
   proposeRunStyle, resolveRoute, roleTarget, type EngineConfig, type RoutingRow, type RouteTarget,
 } from "../../../electron/routing-config";
 // D4's matrix, imported rather than restated: a role row that carried its own idea of
@@ -355,11 +356,21 @@ function AssignRow({
           <select
             aria-label={`${row.label} engine`}
             value={at.engine ?? laneIds[0]!}
-            disabled={busy || !at.model}
-            onChange={(e) => onAssign(row.key, { engine: e.target.value, model: at.model ?? "" })}
+            disabled={busy}
+            onChange={(e) => {
+              const engine = e.target.value;
+              const offered = catalogue[engine] ?? [];
+              // Between local lanes the model travels and the row warns if the lane does
+              // not report it. Crossing local ↔ API can never serve the same id, so that
+              // move (or a row with no model yet) takes the new lane's first model.
+              const crossesApi = (engine === API_ENGINE_ID) !== (at.engine === API_ENGINE_ID);
+              const model = at.model && !(crossesApi && !offered.includes(at.model)) ? at.model : offered[0] ?? "";
+              // Nothing to carry and nothing offered: validateRouting would refuse it.
+              if (model) onAssign(row.key, { engine, model });
+            }}
             className="w-2/5 px-1.5 py-1 rounded-lg bg-canvas border border-border/60 text-xs text-text font-mono"
           >
-            {laneIds.map((id) => <option key={id} value={id}>{table.engines[id]?.label ?? id}</option>)}
+            {laneIds.map((id) => <option key={id} value={id}>{table.engines[id]?.label ?? (id === API_ENGINE_ID ? "API provider" : id)}</option>)}
           </select>
         </div>
       )}
@@ -571,7 +582,10 @@ export function SetupWizard({ onComplete }: Props) {
     if (bridge.routing) {
       void bridge.routing.get().then((state) => {
         setStoredRouting(state.routing);
-        const existingRuntimeUrl = Object.values(state.routing.engines ?? {}).find((engine) => engine.runtimeBaseUrl)?.runtimeBaseUrl;
+        // Only the main Ollama engine's own runtime address. Taking the first engine
+        // that had one picked up a GPU lane's loopback address and saved it onto the
+        // main engine, pointing roles on it at an Ollama that was not there.
+        const existingRuntimeUrl = state.routing.engines?.[DEFAULT_ENGINE_IDS.ollama]?.runtimeBaseUrl;
         if (existingRuntimeUrl) setLocalUrls((urls) => ({ ...urls, runtimeOllamaUrl: urls.runtimeOllamaUrl || existingRuntimeUrl }));
       })
         .catch(() => { /* no table yet; the proposal below is what the user sees */ });
@@ -776,6 +790,17 @@ export function SetupWizard({ onComplete }: Props) {
   // lane this wizard discovered may still be stored under another id (or not at all),
   // and `engines:models` resolves strictly against the stored key and would answer
   // empty mid-setup — see plan D3a.
+  // Models served through connected API providers, offered as one extra lane so a
+  // role (the coordinator, say) can run on an API model. Silent when unreadable.
+  useEffect(() => {
+    if (step !== 1) return;
+    let live = true;
+    void readGatewayModels().then((rows) => {
+      if (live) setCatalogue((current) => ({ ...current, [API_ENGINE_ID]: rows.map((row) => row.id) }));
+    }).catch(() => {});
+    return () => { live = false; };
+  }, [step]);
+
   useEffect(() => {
     if (!bridge || step !== 1 || !storedRouting) return;
     const ids = Object.keys(storedRouting.engines);
@@ -844,7 +869,9 @@ export function SetupWizard({ onComplete }: Props) {
   // The lanes a row's engine select can name, in the file's order, and the pin a
   // `single` box actually serves. Both read `storedRouting` — the in-session view the
   // last write returned — not a fresh `routing:get`.
-  const laneIds = Object.keys(storedRouting?.engines ?? {});
+  const engineLaneIds = Object.keys(storedRouting?.engines ?? {});
+  // Role rows may also pick an API-provider model; the pin (single mode) stays local.
+  const laneIds = catalogue[API_ENGINE_ID]?.length ? [...engineLaneIds, API_ENGINE_ID] : engineLaneIds;
   const pinned = storedRouting ? pinnedTarget(storedRouting) : null;
   // Where an unassigned role's answer actually comes from: that process's own
   // environment, which this desktop can describe but not override.

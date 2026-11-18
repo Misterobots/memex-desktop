@@ -1,3 +1,4 @@
+import { useShallow } from "zustand/react/shallow";
 import { useEffect, useMemo, useState } from "react";
 import { useStore } from "../../lib/store";
 import { desktop, isDesktop } from "../../lib/desktop";
@@ -151,7 +152,7 @@ export function StudioLibrary({ onOpen }: { onOpen: (item: LibraryItem) => void 
 }
 
 function StudioCreate() {
-  const { studioKind: kindId, setStudioKind, setActiveSession, activeSession, featureFlags } = useStore();
+  const { studioKind: kindId, setStudioKind, setActiveSession, featureFlags } = useStore(useShallow((s) => ({ studioKind: s.studioKind, setStudioKind: s.setStudioKind, setActiveSession: s.setActiveSession, featureFlags: s.featureFlags })));
   const [railOpen, setRailOpen] = useState(readRailOpen);
   const [railTab, setRailTab] = useState<"threads" | "library">("threads");
   const toggleRail = () => setRailOpen((open) => {
@@ -161,7 +162,7 @@ function StudioCreate() {
   const [prefillText, setPrefillText] = useState("");
   const kinds = useMemo(() => STUDIO_KINDS.filter((k) => featureFlags?.[k.feature] !== false), [featureFlags]);
   const kind = kinds.find((k) => k.id === kindId) ?? kinds[0];
-  const session = kind ? activeSession(kind.experience) : undefined;
+  const session = useStore((s) => (kind ? s.activeSession(kind.experience) : undefined));
   const empty = !session || session.messages.length === 0;
 
   // A kind the backend no longer allows must not stay selected.
@@ -255,7 +256,7 @@ function StudioCreate() {
 
 /** One workspace for making things: Create, Open Design, and the 3D & CAD / Print tools. */
 export function StudioView() {
-  const { featureFlags, setActiveTab, setCwd } = useStore();
+  const { featureFlags, setActiveTab, setCwd } = useStore(useShallow((s) => ({ featureFlags: s.featureFlags, setActiveTab: s.setActiveTab, setCwd: s.setCwd })));
   const [panel, setPanel] = useState<Panel>("create");
   const native = isDesktop();
   const makerAllowed = native && featureFlags?.art !== false;

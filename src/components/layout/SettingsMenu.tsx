@@ -1,10 +1,11 @@
+import { useShallow } from "zustand/react/shallow";
 import { useEffect, useRef, useState } from "react";
 import { desktop } from "../../lib/desktop";
 import { tabAllowed, useStore } from "../../lib/store";
 
 /** Persistent header control: opens Settings and reports connection health. */
 export function SettingsMenu() {
-  const { connections, setActiveTab, codeEnabled, featureFlags } = useStore();
+  const { connections, setActiveTab, codeEnabled, featureFlags } = useStore(useShallow((s) => ({ connections: s.connections, setActiveTab: s.setActiveTab, codeEnabled: s.codeEnabled, featureFlags: s.featureFlags })));
   const [open, setOpen] = useState(false);
   const [notice, setNotice] = useState("");
   const root = useRef<HTMLDivElement>(null);

@@ -5,10 +5,9 @@ import { InputBar } from "../layout/InputBar";
 import { ScheduledTasks } from "../scheduled/ScheduledTasks";
 
 export function GoalsView() {
-  const { activeSession } = useStore();
   const [section, setSection] = useState<"work" | "schedule">("work");
   const [prefillText, setPrefillText] = useState("");
-  const session = activeSession("goals");
+  const session = useStore((s) => s.activeSession("goals"));
   const empty = !session || session.messages.length === 0;
 
   return (

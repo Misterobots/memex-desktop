@@ -168,11 +168,11 @@ def stream_generate(url: str, payload: dict, *, connect_budget: float = 10.0,
         provider_id, user_id, endpoint = route
         if endpoint.rstrip("/") != "/api/generate":
             return StreamedResponse(400, {}, "Unsupported provider streaming endpoint.")
-        if provider_id != "openrouter":
-            from providers.coordination_client import _unsupported
-            error = _unsupported(provider_id)
+        from providers.coordination_client import provider_for
+        try:
+            provider = provider_for(provider_id, user_id, str(payload.get("model") or ""))
+        except Exception as error:
             return StreamedResponse(400, {}, str(error))
-        from providers.openrouter_provider import OpenRouterProvider
         body = dict(payload)
         messages = []
         if body.get("system"):
@@ -180,7 +180,6 @@ def stream_generate(url: str, payload: dict, *, connect_budget: float = 10.0,
         messages.append({"role": "user", "content": str(body.get("prompt") or "")})
         response_format = {"type": "json_object"} if body.get("format") == "json" else None
         options = body.get("options") or {}
-        provider = OpenRouterProvider(user_id=user_id, model=str(body.get("model") or ""))
 
         def openrouter_chunks():
             for item in provider.stream_chat_completion(

@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const { activeSession } = vi.hoisted(() => ({ activeSession: vi.fn(() => null) }));
-vi.mock("../../lib/store", () => ({ useStore: () => ({ activeSession }) }));
+vi.mock("../../lib/store", () => ({ useStore: (select?: (s: unknown) => unknown) => { const s = { activeSession }; return select ? select(s) : s; } }));
 vi.mock("../chat/ConversationPane", () => ({ ConversationPane: () => <div /> }));
 vi.mock("../layout/InputBar", () => ({ InputBar: () => <div /> }));
 vi.mock("../scheduled/ScheduledTasks", () => ({ ScheduledTasks: () => <div /> }));

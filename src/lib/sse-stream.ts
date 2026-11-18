@@ -89,6 +89,9 @@ export interface StreamOptions {
 /** Translate runtime-specific event names into the renderer's stable contract. */
 export function normalizeSSEDelta(delta: Record<string, unknown>): SSEEvent | null {
   const rawType = typeof delta.type === "string" ? delta.type : "message";
+  const nested = delta.data && typeof delta.data === "object" ? delta.data as Record<string, unknown> : undefined;
+  const controlType = rawType === "status" && typeof nested?.type === "string"
+    && ["generation_rejected", "process_verdict", "verifier_unavailable"].includes(nested.type) ? nested.type : rawType;
   const typeMap: Record<string, EventType> = {
     design_artifact: "artifact", media_attachment: "artifact", artifact: "artifact",
     content: "message", error: "log", tool_start: "tool_call_start", tool_call: "tool_call_start",
@@ -130,7 +133,7 @@ export function normalizeSSEDelta(delta: Record<string, unknown>): SSEEvent | nu
     agent_name: typeof delta.agent_name === "string" ? delta.agent_name : undefined,
     pioneer_name: typeof delta.pioneer_name === "string" ? delta.pioneer_name : undefined,
     clarification: delta.clarification as SSEEvent["clarification"],
-    data: eventType === "message" || eventType === "response" ? undefined : delta,
+    data: eventType === "message" || eventType === "response" ? undefined : { ...delta, type: controlType },
   };
 }
 /** Legacy D1c resolver retained for older runtime clients. */
@@ -183,6 +186,13 @@ export function streamChat(opts: StreamOptions): () => void {
   }
   let runId: string | undefined;
   let runtimeStreamError: Error | null = null;
+  let generationSampleAt = 0;
+  const streamStartedAt = Date.now();
+  let firstDeltaLatencyMs: number | null = null;
+  let generationChunks = 0;
+  let generationChars = 0;
+  let previousGenerationAt = 0;
+  let longestGenerationGapMs = 0;
   const recording = Boolean(bridge?.runs && opts.runMeta);
   const pendingRunEvents: Array<{ type: RunEventType; payload: Record<string, unknown> }> = [];
   const recordRunEvent = (type: RunEventType, payload: Record<string, unknown>) => {
@@ -232,9 +242,13 @@ For your own tool calls (read_file, edit_file, write_file, run_command), always 
 
   const body = JSON.stringify({
     model: resolvedModel,
-    ...(opts.roleRoutes && Object.keys(opts.roleRoutes).length > 0
-      ? { role_routes: opts.roleRoutes }
-      : opts.roleModels && Object.keys(opts.roleModels).length > 0 ? { role_models: opts.roleModels } : {}),
+    // Each role travels once: a lane route when it has one, otherwise its model id in
+    // role_models — the only way to bind a role to an API-provider model.
+    ...(opts.roleRoutes && Object.keys(opts.roleRoutes).length > 0 ? { role_routes: opts.roleRoutes } : {}),
+    ...(() => {
+      const unrouted = Object.fromEntries(Object.entries(opts.roleModels ?? {}).filter(([role]) => !opts.roleRoutes?.[role]));
+      return Object.keys(unrouted).length > 0 ? { role_models: unrouted } : {};
+    })(),
     messages: enhancedMessages,
     stream: true,
     ...(opts.skill ? { skill: opts.skill } : {}),
@@ -270,7 +284,12 @@ For your own tool calls (read_file, edit_file, write_file, run_command), always 
     // long response's tail is not silently discarded at EOF.
     if (final && lines.length === 0 && buf) lines.push(buf);
 
+    let deliveryStarted = performance.now();
     for (const line of lines) {
+      if (performance.now() - deliveryStarted >= 4) {
+        await new Promise<void>((resolve) => setTimeout(resolve, 0));
+        deliveryStarted = performance.now();
+      }
       if (!line.startsWith("data: ")) continue;
       const data = line.slice(6).trim();
       if (!data || data === "[DONE]") continue;
@@ -353,6 +372,18 @@ For your own tool calls (read_file, edit_file, write_file, run_command), always 
             runtimeStreamError = new Error(normalized.content || "Agent runtime reported an error.");
           }
           const rawDeltaType = typeof normalized.data?.type === "string" ? normalized.data.type : "";
+          if (rawDeltaType === "generation_delta") {
+            const now = Date.now();
+            firstDeltaLatencyMs ??= now - streamStartedAt;
+            generationChunks++;
+            generationChars += typeof normalized.data?.text === "string" ? normalized.data.text.length : 0;
+            if (previousGenerationAt) longestGenerationGapMs = Math.max(longestGenerationGapMs, now - previousGenerationAt);
+            previousGenerationAt = now;
+            if (now - generationSampleAt >= 1000) {
+              recordRunEvent("status", { type: "generation_timing", firstDeltaLatencyMs, chunks: generationChunks, characters: generationChars, longestGapMs: longestGenerationGapMs, attempt_id: normalized.data?.attempt_id, runtime_seq: normalized.seq });
+              generationSampleAt = now;
+            }
+          }
           if (rawDeltaType !== "generation_delta") {
             recordRunEvent(runEventType, {
               ...normalized.data,
@@ -387,12 +418,14 @@ For your own tool calls (read_file, edit_file, write_file, run_command), always 
     const finishWithError = (error: Error) => {
       if (streamEnded) return;
       streamEnded = true;
+      recordRunEvent("status", { type: "stream_summary", chunks: generationChunks, characters: generationChars, longestGapMs: longestGenerationGapMs, outcome: "error" });
       recordRunEvent("error", { message: error.message });
       if (runId) bridge.runs?.end(runId, "error");
       opts.onError(error);
     };
     const finishSuccessfully = () => {
       if (streamEnded) return;
+      recordRunEvent("status", { type: "stream_summary", chunks: generationChunks, characters: generationChars, longestGapMs: longestGenerationGapMs, outcome: runtimeStreamError ? "error" : "complete" });
       if (runtimeStreamError) {
         finishWithError(runtimeStreamError);
         return;

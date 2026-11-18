@@ -8,7 +8,7 @@
  * waited on for the full load timeout.
  */
 export interface LoadAttempt { host: string; outcome: "loaded" | "missing" | "unreachable" | "error"; detail?: string }
-export interface LoadResult { ok: boolean; host?: string; error?: string; attempts: LoadAttempt[] }
+export interface LoadResult { ok: boolean; host?: string; error?: string; sizeVram?: number; attempts: LoadAttempt[] }
 
 type Fetch = (url: string, init?: { method?: string; headers?: Record<string, string>; body?: string; signal?: AbortSignal }) => Promise<{
   ok: boolean; status: number; json(): Promise<unknown>; text(): Promise<string>;
@@ -38,7 +38,11 @@ export async function loadModelOnHost(
   for (const host of hosts) {
     // Reachability first, so a machine that is off costs seconds rather than the whole load timeout.
     try {
-      await fetcher(`${host}/api/tags`, { signal: AbortSignal.timeout(timeouts.probeMs) });
+      const probe = await fetcher(`${host}/api/tags`, { signal: AbortSignal.timeout(timeouts.probeMs) });
+      if (!probe.ok) {
+        attempts.push({ host, outcome: "error", detail: `Model inventory returned HTTP ${probe.status}` });
+        continue;
+      }
     } catch {
       attempts.push({ host, outcome: "unreachable" });
       continue;
@@ -47,12 +51,23 @@ export async function loadModelOnHost(
       const response = await fetcher(`${host}/api/generate`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ model: clean, prompt: "" }),
+        body: JSON.stringify({ model: clean, prompt: "", stream: false, keep_alive: "10m" }),
         signal: AbortSignal.timeout(timeouts.loadMs),
       });
       if (response.ok) {
+        const result = await response.json() as { done?: boolean; error?: string } | null;
+        if (!result || result.error || result.done !== true) {
+          attempts.push({ host, outcome: "error", detail: typeof result?.error === "string" ? result.error.slice(0, 200) : "Ollama did not confirm load completion" });
+          continue;
+        }
+        const resident = await fetcher(`${host}/api/ps`, { signal: AbortSignal.timeout(timeouts.probeMs) });
+        if (!resident.ok) throw new Error(`Could not verify loaded models (HTTP ${resident.status})`);
+        const inventory = await resident.json() as { models?: Array<{ name?: string; model?: string; size_vram?: number }> };
+        const canonical = (name: string) => name.includes(":") ? name : `${name}:latest`;
+        const loaded = inventory?.models?.find((entry) => [entry.name, entry.model].some((name) => typeof name === "string" && canonical(name) === canonical(clean)));
+        if (!loaded) throw new Error("Ollama completed the request, but the model is not resident. Check host memory and server logs.");
         attempts.push({ host, outcome: "loaded" });
-        return { ok: true, host, attempts };
+        return { ok: true, host, attempts, ...(typeof loaded.size_vram === "number" && Number.isFinite(loaded.size_vram) && loaded.size_vram >= 0 ? { sizeVram: loaded.size_vram } : {}) };
       }
       const detail = (await response.text().catch(() => "")).slice(0, 200);
       attempts.push({ host, outcome: response.status === 404 ? "missing" : "error", detail: detail || `HTTP ${response.status}` });

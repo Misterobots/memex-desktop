@@ -6,10 +6,10 @@ export function settingsSectionId(title: string) {
 
 export const SETTINGS_SECTIONS = [
   "Identity", "Memex Code", "Appearance & layout", "Routing", "GPU lanes", "Local LLMs",
-  "Built-in Memex runtime", "Embeddings", "Model hosts", "Add or import a model",
+  "Built-in Memex runtime", "PocketPal phone access", "Embeddings", "Model hosts", "Add or import a model",
   "Model providers", "Development Tool Setup", "Permission Mode", "Workspace Roots",
   "Hooks", "App", "Browser Extension", "Keyboard Shortcuts", "Skill Registry",
-  "MCP Bridge", "decomp.wtf agents", "GitHub — Pull Requests",
+  "MCP Bridge", "Homelab MCP servers", "decomp.wtf agents", "GitHub — Pull Requests",
 ];
 
 export function SettingsSectionNavigation({ onSelectSection }: { onSelectSection?: (title: string) => void } = {}) {

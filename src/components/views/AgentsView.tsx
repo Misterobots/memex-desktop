@@ -5,6 +5,7 @@
  *
  * Deploying a build into a roster seat is C2 and is not claimed here.
  */
+import { useShallow } from "zustand/react/shallow";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { loadCatalog } from "../../lib/catalog";
 import { createBuild, duplicateBuild, equippedIn, type AgentBuild } from "../../lib/deck";
@@ -230,7 +231,7 @@ function AgentBuilds() {
  * the backend's `eval` flag and is simply absent when that is revoked.
  */
 export function AgentsView({ initial = "builds" }: { initial?: "builds" | "arena" }) {
-  const { codeEnabled, featureFlags } = useStore();
+  const { codeEnabled, featureFlags } = useStore(useShallow((s) => ({ codeEnabled: s.codeEnabled, featureFlags: s.featureFlags })));
   const arenaAllowed = tabAllowed({ codeEnabled, featureFlags }, "eval");
   const [section, setSection] = useState<"builds" | "arena">(initial);
   const shown = section === "arena" && arenaAllowed ? "arena" : "builds";

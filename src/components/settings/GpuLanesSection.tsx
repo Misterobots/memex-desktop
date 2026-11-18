@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
-import { ROUTING_ROWS, type RoutingConfig } from "../../../electron/routing-config";
+import { API_ENGINE_ID, ROUTING_ROWS, type RoutingConfig } from "../../../electron/routing-config";
+import { readGatewayModels } from "../layout/ModelPickerPopover";
 import { desktop, type EngineDescriptor, type EngineModel, type GpuLane } from "../../lib/desktop";
 
 type LaneResult = { ok: boolean; error?: string; lane?: GpuLane & { runtimeBaseUrl: string } };
@@ -10,6 +11,8 @@ export function GpuLanesSection() {
   const [routing, setRouting] = useState<RoutingConfig | null>(null);
   const [engines, setEngines] = useState<EngineDescriptor[]>([]);
   const [models, setModels] = useState<Record<string, EngineModel[]>>({});
+  // Models served through connected API providers; a role can run on one instead of a lane.
+  const [apiModels, setApiModels] = useState<string[]>([]);
   const [runtimeHost, setRuntimeHost] = useState("http://127.0.0.1");
   const [modelToPull, setModelToPull] = useState("qwen3:14b");
   const [busy, setBusy] = useState<string | null>(null);
@@ -28,6 +31,8 @@ export function GpuLanesSection() {
       catch { return [engine.id, []] as const; }
     }));
     setModels(Object.fromEntries(catalogues));
+    try { setApiModels((await readGatewayModels()).map((row) => row.id)); }
+    catch { setApiModels([]); } // runtime unreachable: offer no API option rather than a stale one
   }, [bridge]);
 
   useEffect(() => { void refresh().catch((error) => setNotice(error instanceof Error ? error.message : "Could not read GPU lanes")); }, [refresh]);
@@ -69,7 +74,7 @@ export function GpuLanesSection() {
       const result = await bridge.routing.set(next);
       if (!result.ok) throw new Error(result.issues.map((issue) => issue.message).join("; ") || "Could not save role assignment");
       setRouting(result.routing);
-      setNotice(`${key} now uses ${model} on ${engineId}.`);
+      setNotice(`${key} now uses ${model} ${engineId === API_ENGINE_ID ? "through its API provider" : `on ${engineId}`}.`);
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "Could not save role assignment");
     } finally { setBusy(null); }
@@ -188,14 +193,16 @@ export function GpuLanesSection() {
           ) : assignableRows.map((row) => {
             const assigned = routing?.routing[row.key];
             const currentEngine = assigned?.engine ?? "";
-            const candidates = models[currentEngine] ?? [];
+            const candidates = currentEngine === API_ENGINE_ID
+              ? apiModels.map((model) => ({ model }))
+              : (models[currentEngine] ?? []);
             return (
               <div key={row.key} className="grid grid-cols-[minmax(100px,1fr)_minmax(120px,1.2fr)_minmax(130px,1.4fr)_auto] items-center gap-2">
                 <span className="text-xs text-text">{row.label}</span>
                 <select aria-label={`${row.label} engine`} value={currentEngine} disabled={busy !== null}
                   onChange={(event) => {
                     const nextEngine = event.target.value;
-                    const firstModel = (models[nextEngine] ?? [])[0]?.model;
+                    const firstModel = nextEngine === API_ENGINE_ID ? apiModels[0] : (models[nextEngine] ?? [])[0]?.model;
                     if (nextEngine && firstModel) void updateRole(row.key, nextEngine, firstModel);
                   }}
                   className="min-w-0 px-2 py-1 rounded-md bg-canvas border border-border/60 text-xs text-text">
@@ -205,6 +212,7 @@ export function GpuLanesSection() {
                       ? `${engine.label ?? engine.id} — ${engine.gpuUuid}`
                       : engine.label ?? engine.id}
                   </option>)}
+                  {(apiModels.length > 0 || currentEngine === API_ENGINE_ID) && <option value={API_ENGINE_ID}>API provider</option>}
                 </select>
                 <select aria-label={`${row.label} model`} value={assigned?.model ?? ""} disabled={busy !== null || !currentEngine}
                   onChange={(event) => void updateRole(row.key, currentEngine, event.target.value)}
@@ -217,7 +225,7 @@ export function GpuLanesSection() {
               </div>
             );
           })}
-          {routing?.runStyle === "multi" && <p className="text-[11px] text-muted">Explicit assignments travel as role→engine→model, and managed GPU lanes include the selected UUID. Unassigned roles keep runtime defaults.</p>}
+          {routing?.runStyle === "multi" && <p className="text-[11px] text-muted">Explicit assignments travel as role→engine→model, and managed GPU lanes include the selected UUID. A role set to API provider runs on that model through its connected provider key. Unassigned roles keep runtime defaults.</p>}
         </div>
 
         {notice && <p role="status" className="text-xs text-accent">{notice}</p>}

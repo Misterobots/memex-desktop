@@ -73,6 +73,31 @@ def test_streams_long_text_and_reassembles_fragmented_tool_calls(monkeypatch):
     assert captured["timeout"] == 300
 
 
+def test_boundary_delta_emits_reasoning_before_answer(monkeypatch):
+    # Qwen's thinking→answer boundary: one delta carries the last reasoning token and
+    # the first answer token. Emitting text first split "The workspace" from " is empty".
+    monkeypatch.setattr("urllib.request.urlopen", lambda *_args, **_kwargs: Response([
+        packet({"reasoning_content": "Check the mount"}),
+        packet({"reasoning_content": ".", "content": "The workspace"}),
+        packet({"content": " is empty."}, finish="stop"),
+        "data: [DONE]",
+    ]))
+    provider = OpenRouterProvider(user_id="desktop", model="qwen4-max")
+    monkeypatch.setattr(provider, "_headers", lambda stream: {"Accept": "text/event-stream"})
+    history = History()
+    history.add_user("look around")
+    emitted = []
+
+    result = provider.chat_with_tools_stream(history, [], emitted.append)
+
+    assert [(item.data["channel"], item.data["text"]) for item in emitted] == [
+        ("thinking", "Check the mount"), ("thinking", "."),
+        ("text", "The workspace"), ("text", " is empty."),
+    ]
+    assert result.text == "The workspace is empty."
+    assert result.provider_metadata["reasoning_text"] == "Check the mount."
+
+
 def test_reports_provider_token_limit_as_incomplete(monkeypatch):
     monkeypatch.setattr("urllib.request.urlopen", lambda *_args, **_kwargs: Response([
         packet({"content": "Partial answer"}, finish="length"),
@@ -193,3 +218,15 @@ def test_dev_harness_auto_continues_when_text_exhausts_turn_token_limit():
     assert "Part 1 of the explanation" in "".join(text_chunks)
     assert "Part 2" in "".join(text_chunks)
     assert not any(c.type == "error" for c in chunks)
+
+def test_payment_error_exposes_only_safe_budget_metadata():
+    import io
+    import urllib.error
+    from providers.openrouter_provider import provider_http_error
+    body = {'error': {'message': 'Sensitive user_123 secret data; you can only afford 1,234 tokens', 'metadata': {'limit_source': 'openrouter_key_limit'}}}
+    error = urllib.error.HTTPError('https://openrouter.ai/api/v1/chat/completions', 402, 'Payment required', {}, io.BytesIO(json.dumps(body).encode()))
+    result = provider_http_error(error, 32768)
+    text = str(result)
+    assert '1234 tokens' in text and '32768' in text and 'openrouter_key_limit' in text
+    assert 'Sensitive' not in text and 'user_123' not in text
+    assert result.retryable is False

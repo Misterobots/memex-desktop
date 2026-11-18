@@ -87,9 +87,12 @@ export function ExternalMcpServers() {
   const check = async () => {
     setBusy(true); setError("");
     try {
-      const next = await getExternalMcpStatus();
-      setStatus(next);
-      if (!next) setError("Could not reach the active runtime. External MCP tools require Memex's managed local runtime.");
+      const result = await getExternalMcpStatus();
+      if ("error" in result) { setStatus(null); setError(result.error); }
+      else { setStatus(result.servers); setRuntimeState("ready"); }
+    } catch (e) {
+      setStatus(null);
+      setError(e instanceof Error ? e.message : "MCP status request failed.");
     } finally { setBusy(false); }
   };
 
@@ -97,6 +100,7 @@ export function ExternalMcpServers() {
     <div className="space-y-1">
       <p className="text-xs text-muted">Connect local MCP tool servers to the agent runtime. Memex launches the executable directly with the arguments you provide; it does not run a shell command.</p>
       <p className="text-xs text-muted">Requires the managed local runtime ({runtimeState || "checking…"}). Saving changes restarts that runtime.</p>
+      <p className="text-[11px] text-yellow">PocketPal can call these tools through the paired mobile bridge. MCP tools without a server readOnlyHint require an explicit approve-once confirmation on the phone. Read-only hints come from the configured server, so connect only a server you trust.</p>
     </div>
     {servers.length > 0 && <div className="space-y-2">
       {servers.map(server => {

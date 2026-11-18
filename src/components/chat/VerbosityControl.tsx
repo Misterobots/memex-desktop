@@ -1,13 +1,15 @@
-import { useCallback, useRef, useState } from "react";
+import { useShallow } from "zustand/react/shallow";
+import { memo, useCallback, useRef, useState } from "react";
 import { useDismiss } from "../../lib/use-dismiss";
 import { defaultRunPreferences, sessionScopeKey, useStore } from "../../lib/store";
 import { pushSession } from "../../lib/conv-sync";
 import type { ChatDisplayMode, ExperienceId, OutputDetail, ReasoningEffort, ReasoningSummary } from "../../types/memex";
 
 export function VerbosityControl({ experience, workspaceKey }: { experience: ExperienceId; workspaceKey?: string }) {
-  const { activeSession, workspaceDisplayModes, setWorkspaceDisplayMode } = useStore();
+  const { workspaceDisplayModes, setWorkspaceDisplayMode } = useStore(useShallow((s) => ({ workspaceDisplayModes: s.workspaceDisplayModes, setWorkspaceDisplayMode: s.setWorkspaceDisplayMode })));
+  const activeDisplayMode = useStore((s) => s.activeSession(experience, workspaceKey)?.displayMode);
   const mode = workspaceDisplayModes[sessionScopeKey(experience, workspaceKey)]
-    ?? activeSession(experience, workspaceKey)?.displayMode ?? "normal";
+    ?? activeDisplayMode ?? "normal";
   return <label className="flex items-center gap-2 text-xs text-muted">
     Verbosity
     <select aria-label="Workspace verbosity" value={mode}
@@ -26,8 +28,8 @@ export function VerbosityControl({ experience, workspaceKey }: { experience: Exp
 }
 
 /** Compact per-workspace controls for response depth and the visible work trace. */
-export function RunControls({ experience, workspaceKey }: { experience: ExperienceId; workspaceKey?: string }) {
-  const { workspaceRunPreferences, setWorkspaceRunPreferences, setWorkspaceDisplayMode } = useStore();
+export const RunControls = memo(function RunControls({ experience, workspaceKey }: { experience: ExperienceId; workspaceKey?: string }) {
+  const { workspaceRunPreferences, setWorkspaceRunPreferences, setWorkspaceDisplayMode } = useStore(useShallow((s) => ({ workspaceRunPreferences: s.workspaceRunPreferences, setWorkspaceRunPreferences: s.setWorkspaceRunPreferences, setWorkspaceDisplayMode: s.setWorkspaceDisplayMode })));
   const preferences = workspaceRunPreferences[sessionScopeKey(experience, workspaceKey)] ?? defaultRunPreferences;
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDetailsElement>(null);
@@ -61,4 +63,4 @@ export function RunControls({ experience, workspaceKey }: { experience: Experien
       <p className="mt-3 text-[10px] leading-4 text-muted">Work history controls display only; collapsed history remains available to expand. High effort requests additional reasoning where supported.</p>
     </div>
   </details>;
-}
+});

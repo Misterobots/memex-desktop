@@ -3,6 +3,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { GpuLanesSection } from "./GpuLanesSection";
 
+vi.mock("../layout/ModelPickerPopover", () => ({
+  readGatewayModels: vi.fn(async () => [{ id: "qwen4-max", label: "qwen4-max", owned_by: "custom", gateway: "custom" }]),
+}));
+
 const GPU_A = "GPU-0236956d-3c81-9ccd-d1f5-c12e0745366e";
 const GPU_B = "GPU-b23f2137-ee9f-b8db-84fa-cdb6425d473e";
 const baseRouting = {
@@ -81,5 +85,16 @@ describe("GPU lane settings", () => {
     render(<GpuLanesSection />);
     expect(await screen.findByText(/one-pinned-model mode/)).toBeTruthy();
     expect(screen.queryByLabelText("researcher engine")).toBeNull();
+  });
+
+  it("assigns a role to an API-provider model", async () => {
+    render(<GpuLanesSection />);
+    const engine = await screen.findByLabelText("Coordinator engine");
+    await screen.findAllByRole("option", { name: "API provider" });
+    fireEvent.change(engine, { target: { value: "api" } });
+    expect((await screen.findByRole("status")).textContent).toContain("collective.coordinator now uses qwen4-max through its API provider");
+    expect(bridge.routing.set).toHaveBeenCalledWith(expect.objectContaining({
+      routing: { "collective.coordinator": { engine: "api", model: "qwen4-max" } },
+    }));
   });
 });

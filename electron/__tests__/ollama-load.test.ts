@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { explain, loadModelOnHost } from "../ollama-load";
 
-const reply = (ok: boolean, status = ok ? 200 : 500, text = "") => ({ ok, status, json: async () => ({}), text: async () => text });
+const reply = (ok: boolean, status = ok ? 200 : 500, text = "", data: unknown = { done: true, models: [{ name: "qwen3:14b", size_vram: 0 }] }) => ({ ok, status, json: async () => data, text: async () => text });
 const timeouts = { probeMs: 50, loadMs: 500 };
 
 describe("loading a model onto the host that has it", () => {
@@ -25,6 +25,7 @@ describe("loading a model onto the host that has it", () => {
     });
     const result = await loadModelOnHost("qwen3:14b", ["http://down:11434", "http://[::1]:11434"], undefined, fetcher, timeouts);
     expect(result.ok).toBe(true);
+    expect(result.sizeVram).toBe(0);
     expect(result.attempts.map((a) => a.outcome)).toEqual(["unreachable", "loaded"]);
     // The unreachable host was only probed, never asked to generate.
     expect(fetcher.mock.calls.filter(([u]) => u.startsWith("http://down")).map(([u]) => u.split("/").pop())).toEqual(["tags"]);
@@ -43,5 +44,24 @@ describe("loading a model onto the host that has it", () => {
     const none = await loadModelOnHost("x", ["http://[::1]:11434"], undefined, vi.fn().mockRejectedValue(new Error("refused")), timeouts);
     expect(none.error).toContain("Could not reach Ollama");
     expect(explain("x", [])).toContain("No Ollama host");
+  });
+
+  it.each([
+    [{ error: "runner failed" }, "runner failed"],
+    [{ done: false }, "did not confirm"],
+    [{}, "did not confirm"],
+  ])("does not accept successful headers without completion: %j", async (data, expected) => {
+    const result = await loadModelOnHost("qwen3:14b", ["http://local"], undefined,
+      vi.fn(async (url: string) => reply(true, 200, "", url.endsWith("/api/generate") ? data : {})), timeouts);
+    expect(result.ok).toBe(false);
+    expect(result.error).toContain(expected);
+  });
+
+  it("waits for the body and verifies residency instead of claiming VRAM allocation", async () => {
+    const fetcher = vi.fn(async (url: string, _init?: { body?: string }) => reply(true, 200, "", url.endsWith("/api/ps") ? { models: [] } : { done: true }));
+    const result = await loadModelOnHost("qwen3:14b", ["http://local"], undefined, fetcher, timeouts);
+    expect(result.ok).toBe(false);
+    expect(result.error).toContain("not resident");
+    expect(JSON.parse(fetcher.mock.calls.find(([url]) => url.endsWith("/api/generate"))![1]!.body!)).toMatchObject({ stream: false, keep_alive: "10m" });
   });
 });

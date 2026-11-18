@@ -438,3 +438,14 @@ describe("per-session model selection", () => {
     expect(modelOf(a)).toBe("model-a");
   });
 });
+
+describe("coalescing Collective worker progress", () => {
+  it("stores one event per uninterrupted run of a worker's progress tokens", () => {
+    const tok = (worker_id: string, content: string) => ({
+      type: "log" as const, content, agent_name: worker_id, data: { type: "agent_event", event_type: "progress", worker_id, content },
+    });
+    const out = coalesceStreamEvents([], [tok("a", "of"), tok("a", " wins"), tok("b", "x"), tok("a", " is")]);
+    expect(out.map((e) => e.content)).toEqual(["of wins", "x", " is"]);
+    expect((out[0].data as { content: string }).content).toBe("of wins");
+  });
+});

@@ -30,7 +30,7 @@ describe("Pioneers hierarchy interaction", () => {
     const user = userEvent.setup();
     const { container } = render(<PioneersView events={events} active={false} embedded />);
 
-    expect(screen.getByText("2 active · 1 queued · 4 finished · 7 total")).toBeTruthy();
+    expect(screen.getByText("2 working · 1 queued · 2 done · 1 failed · 1 stopped")).toBeTruthy();
     const nestedChild = container.querySelector('[data-worker-id="builder"] [data-worker-id="builder-child"]');
     expect(nestedChild).toBeTruthy();
     expect(nestedChild?.getAttribute("data-parent-worker-id")).toBe("builder");

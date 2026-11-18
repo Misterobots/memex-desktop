@@ -1,8 +1,9 @@
+import { useShallow } from "zustand/react/shallow";
 import { useEffect, type ReactNode } from "react";
 import { useStore } from "../../lib/store";
 
 export function WorkspaceSidebar({ children }: { children: ReactNode }) {
-  const { sidebarOpen, toggleSidebar } = useStore();
+  const { sidebarOpen, toggleSidebar } = useStore(useShallow((s) => ({ sidebarOpen: s.sidebarOpen, toggleSidebar: s.toggleSidebar })));
   useEffect(() => {
     if (window.innerWidth < 768 && useStore.getState().sidebarOpen) toggleSidebar();
   }, []);

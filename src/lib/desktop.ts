@@ -281,8 +281,16 @@ export interface MemexBridge {
     getEmbedder: () => Promise<{ provider: "gemma" | "ollama"; model?: string }>;
     setEmbedder: (setting: { provider: "gemma" | "ollama"; model?: string }) => Promise<{ embedder: { provider: "gemma" | "ollama"; model?: string }; status: { state: string; error?: string } }>;
     setExternalMcpServers: (servers: unknown) => Promise<{ servers: NonNullable<RuntimeProfile["externalMcpServers"]>; status: { state: string; error?: string } }>;
+    getExternalMcpStatus: () => Promise<{ servers?: unknown[]; error?: string }>;
     authorizeWebSocket: (url: string) => Promise<string | null>;
     onStatus: (cb: (status: { state: string; error?: string; baseUrl?: string | null }) => void) => () => void;
+  };
+
+  /** A narrow, paired PocketPal route into the app-managed harness. */
+  mobileBridge: {
+    status: () => Promise<{ state: "disabled" | "waiting-for-harness" | "starting" | "ready" | "failed"; url: string | null; lastError: string | null }>;
+    enableAndPair: () => Promise<{ status: { state: string; url: string | null; lastError: string | null }; pairingSecret?: string }>;
+    disable: () => Promise<{ state: string; url: string | null; lastError: string | null }>;
   };
 
   fs: {
@@ -539,7 +547,7 @@ export interface MemexBridge {
     contextLength:   (model: string) => Promise<number | null>;
     getLoadedModels: () => Promise<LoadedOllamaModel[]>;
     unloadModel:     (model?: string) => Promise<{ ok: boolean; unloaded: string[] }>;
-    loadModel:       (model: string, baseUrl?: string) => Promise<{ ok: boolean; host?: string; error?: string; attempts?: Array<{ host: string; outcome: string; detail?: string }> }>;
+    loadModel:       (model: string, baseUrl?: string) => Promise<{ ok: boolean; host?: string; error?: string; sizeVram?: number; attempts?: Array<{ host: string; outcome: string; detail?: string }> }>;
   };
 
   gauntlet: {

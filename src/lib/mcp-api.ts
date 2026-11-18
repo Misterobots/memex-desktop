@@ -1,4 +1,5 @@
 import { apiFetch } from "./api-fetch";
+import { desktop } from "./desktop";
 import { getAgentRuntime } from "./runtime-urls";
 
 export type McpTransport = "http" | "sse" | "websocket" | "stdio" | "unknown";
@@ -77,13 +78,19 @@ export async function getMcpClientConfig(): Promise<Record<string, unknown> | nu
   } catch { return null; }
 }
 
-export async function getExternalMcpStatus(): Promise<ExternalMcpServerStatus[] | null> {
+export async function getExternalMcpStatus(): Promise<{ servers: ExternalMcpServerStatus[] } | { error: string }> {
+  const bridge = desktop();
+  if (!bridge?.harness) return { error: "External MCP status is available only in Memex Desktop." };
   try {
-    const response = await apiFetch(`${getAgentRuntime()}/api/v1/mcp/external/status`, { signal: AbortSignal.timeout(30000) });
-    if (!response.ok) return null;
-    const raw = await response.json() as { servers?: unknown };
-    return Array.isArray(raw.servers) ? raw.servers.filter((item): item is ExternalMcpServerStatus =>
-      !!item && typeof item === "object" && typeof (item as ExternalMcpServerStatus).id === "string" &&
-      typeof (item as ExternalMcpServerStatus).connected === "boolean") : [];
-  } catch { return null; }
+    const raw = await bridge.harness.getExternalMcpStatus();
+    if (raw.error) return { error: raw.error };
+    if (!Array.isArray(raw.servers)) return { error: "MCP status endpoint returned an invalid server list." };
+    return {
+      servers: raw.servers.filter((item): item is ExternalMcpServerStatus =>
+        !!item && typeof item === "object" && typeof (item as ExternalMcpServerStatus).id === "string" &&
+        typeof (item as ExternalMcpServerStatus).connected === "boolean"),
+    };
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : "MCP status request failed." };
+  }
 }

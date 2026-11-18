@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { useStore } from "../../lib/store";
 import { contextWindowFor, fmtTokens } from "../../lib/tokens";
 import { getAgentRuntime } from "../../lib/runtime-urls";
@@ -12,7 +12,7 @@ import type { ChatMessage } from "../../types/memex";
  * compaction (POST /v1/chat/compact) that summarizes earlier turns and keeps
  * the last 3 — important on mobile where long threads fill the window fast.
  */
-export function ContextMeter() {
+export const ContextMeter = memo(function ContextMeter() {
   const selectedModel = useStore((s) => s.selectedModel);
   const replaceMessages = useStore((s) => s.replaceMessages);
   const activeSession = useStore((s) => s.activeSession);
@@ -126,4 +126,4 @@ export function ContextMeter() {
       )}
     </div>
   );
-}
+});

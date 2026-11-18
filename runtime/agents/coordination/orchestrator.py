@@ -1392,7 +1392,8 @@ def coordinate_task(
                         "pioneer_name": pioneer["name"],
                         "pioneer_full_name": pioneer["full_name"],
                         "pioneer_motto": pioneer["motto"],
-                        "task": f"[{label}] {task_text[:80]}",
+                        # Full text: the Pioneer card shows it in a wrapping Task panel.
+                        "task": f"[{label}] {task_text}",
                         "phase": "research",
                         "content": f"Spawned {pioneer['name']} ({label})",
                     }

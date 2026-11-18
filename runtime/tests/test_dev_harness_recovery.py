@@ -221,3 +221,8 @@ def test_planning_then_one_failed_command_does_not_force_synthesis():
     assert not any(chunk.type == "synthesis_triggered" for chunk in chunks)
     assert router.calls == 4
     assert any(chunk.content == "Header is NSO0." for chunk in chunks)
+
+def test_relabelled_binary_dump_is_not_new_evidence():
+    from dev_harness.loop import _evidence_facts
+    assert _evidence_facts('First 16 bytes: 0100000030010000dd821c7e3b9d0d33') == _evidence_facts('Header dump: 0100000030010000dd821c7e3b9d0d33')
+    assert _evidence_facts('Header dump: 0200000030010000dd821c7e3b9d0d33') != _evidence_facts('Header dump: 0100000030010000dd821c7e3b9d0d33')

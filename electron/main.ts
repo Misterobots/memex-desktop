@@ -2,7 +2,17 @@
  * Electron main process — lifecycle composition only.
  * All heavy logic lives in dedicated modules under electron/.
  */
-import { app, BrowserWindow, globalShortcut } from "electron";
+import { app, BrowserWindow, Menu, globalShortcut, safeStorage } from "electron";
+import { editMenuTemplate } from "./edit-context-menu";
+
+// Every window (main, popouts, quick entry) gets spelling suggestions and the
+// standard edit actions on right-click; Electron provides no menu by default.
+app.on("web-contents-created", (_event, contents) => {
+  contents.on("context-menu", (_e, params) => {
+    const template = editMenuTemplate(params, contents);
+    if (template.length) Menu.buildFromTemplate(template).popup();
+  });
+});
 import type { Tray } from "electron";
 import { existsSync, readFileSync } from "fs";
 import { join, dirname } from "path";
@@ -28,6 +38,7 @@ import { PermissionStore }    from "./permission-store";
 import { WorktreeManager }    from "./worktree-manager";
 import { GauntletHandoffStore } from "./gauntlet-handoff-store";
 import { HarnessService } from "./harness-service";
+import { MobileBridge } from "./mobile-bridge";
 import { startEngine, stopEngine } from "./sandbox-setup";
 import { applyUserDataOverride } from "./user-data-override";
 import { SkillApprovalStore } from "./skill-approval-store";
@@ -59,6 +70,7 @@ let skillApprovals: SkillApprovalStore;
 let worktrees:   WorktreeManager;
 let gauntletHandoffs: GauntletHandoffStore;
 let harness: HarnessService | null = null;
+let mobileBridge: MobileBridge | null = null;
 const lsp     = new LspManager(() => mainWindow);
 const browser = new BrowserBridge();
 const browserPane = new BrowserPane(() => mainWindow);
@@ -113,6 +125,8 @@ app.whenReady().then(() => {
   tray       = createTray(getMain, toggleQuickWindow);
 
   harness = new HarnessService(config, getMain);
+  mobileBridge = new MobileBridge(harness, safeStorage, join(userData, "pocketpal-bridge-key.bin"));
+  harness.onStatus(() => { void mobileBridge?.syncWithHarness(); });
   // The agent sandbox, when it has been set up: started alongside the app so Code runs
   // have their container engine. Not set up means nothing runs here.
   void startEngine({ root: join(app.getPath("userData"), "sandbox") }).catch(() => undefined);
@@ -130,7 +144,7 @@ app.whenReady().then(() => {
   registerNativeHost();
   browser.start((msg) => mainWindow?.webContents.send("browser:message", msg));
 
-  registerAllIpc({ config, firewall, permissions, skillApprovals, worktrees, lsp, browser, browserPane, runs, evals, artifacts, hooks, gauntletHandoffs, harness, getMain, startHealthLoop: doStartHealthLoop });
+  registerAllIpc({ config, firewall, permissions, skillApprovals, worktrees, lsp, browser, browserPane, runs, evals, artifacts, hooks, gauntletHandoffs, harness, mobileBridge, getMain, startHealthLoop: doStartHealthLoop });
 
   // Managed mode is opt-in. The returned status is surfaced to the renderer;
   // a disabled or unavailable embedded runtime never changes a user's saved
@@ -155,10 +169,10 @@ app.on("before-quit", (event) => {
   isQuitting = true;
   // Electron's quit event is synchronous. Hold it only long enough to end a
   // child we own; a second app.quit() below is allowed through.
-  if (!finishingQuit && harness?.isRunning()) {
+  if (!finishingQuit && (harness?.isRunning() || mobileBridge?.status().state === "ready")) {
     event.preventDefault();
     finishingQuit = true;
-    void harness.stop("Memex is quitting").finally(() => app.quit());
+    void Promise.all([mobileBridge?.stop(false), harness?.stop("Memex is quitting")]).finally(() => app.quit());
   }
 });
 app.on("will-quit", () => { globalShortcut.unregisterAll(); lsp.stopAll(); browser.stop(); browserPane.dispose(); void stopEngine({ root: join(app.getPath("userData"), "sandbox") }); });

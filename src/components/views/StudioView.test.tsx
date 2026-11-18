@@ -8,7 +8,7 @@ const { store } = vi.hoisted(() => ({ store: {
   setStudioKind: vi.fn(), setActiveSession: vi.fn(), activeSession: vi.fn(() => null),
   setActiveTab: vi.fn(), setCwd: vi.fn(),
 } }));
-vi.mock("../../lib/store", () => ({ useStore: () => store }));
+vi.mock("../../lib/store", () => ({ useStore: (select?: (s: typeof store) => unknown) => (select ? select(store) : store) }));
 vi.mock("../../lib/desktop", () => ({ desktop: () => null, isDesktop: () => false }));
 vi.mock("../chat/ConversationPane", () => ({ ConversationPane: () => <div /> }));
 vi.mock("../layout/InputBar", () => ({ InputBar: () => <div /> }));

@@ -17,6 +17,7 @@ from typing import Any, Optional
 
 FEATURES: dict[str, str] = {
     "chat": "Chat",
+    "mobile_bridge": "PocketPal mobile access to configured MCP tools",
     "code": "Code and workspace tools",
     "research": "Research",
     "grounding_web": "Web grounding",
@@ -69,7 +70,10 @@ class UserPermissionStore:
         if allowed is not None:
             allowed = sorted({str(model).strip() for model in allowed if str(model).strip()})
         supplied_features = raw.get("features") if isinstance(raw.get("features"), dict) else {}
-        features = {key: bool(supplied_features.get(key, True)) for key in FEATURES}
+        features = {
+            key: bool(supplied_features.get(key, False if configured and key == "mobile_bridge" else True))
+            for key in FEATURES
+        }
         return {
             "owner_id": owner_id,
             "configured": configured,

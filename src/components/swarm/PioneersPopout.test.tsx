@@ -28,16 +28,16 @@ afterEach(() => { cleanup(); delete (window as any).memex; });
 describe("PioneersPopout", () => {
   it("shows the initial run and follows streamed snapshots without owning the run", async () => {
     render(<PioneersPopout />);
-    expect(await screen.findByText("1 active · 0 queued · 0 finished · 1 total")).toBeTruthy();
+    expect(await screen.findByText("1 working")).toBeTruthy();
     act(() => pushed!({ events: workers("completed"), active: false, workspaceKey: "ws" }));
-    expect(screen.getByText("0 active · 0 queued · 1 finished · 1 total")).toBeTruthy();
+    expect(screen.getByText("1 done")).toBeTruthy();
     // Read-only mirror: no pop-out action recursion and no hide/close of the main panel.
     expect(screen.queryByRole("button", { name: "Pop out" })).toBeNull();
   });
 
   it("unsubscribes on unmount", async () => {
     const { unmount } = render(<PioneersPopout />);
-    await screen.findByText(/1 total/);
+    await screen.findByText("1 working");
     unmount();
     expect(off).toHaveBeenCalled();
   });

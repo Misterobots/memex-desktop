@@ -28,3 +28,33 @@ def test_openrouter_routes_cover_chat_streaming_and_tool_worker(monkeypatch):
     assert result.status_code == 200
     assert result.json()["response"] == "385"
     assert seen == [("owner/a b", "qwen/qwen3-coder-next")] * 3
+
+
+def test_openai_compatible_provider_serves_a_collective_role(monkeypatch):
+    """A custom chat-completions provider (e.g. Qwen Cloud) can run a Collective role."""
+    seen = []
+    class Compatible:
+        def __init__(self, user_id, model, provider, base_url):
+            seen.append((user_id, model, provider, base_url))
+            self.model = model
+        def chat_completion(self, messages, **kwargs):
+            return {"choices": [{"message": {"content": "ok"}}]}
+    monkeypatch.setitem(sys.modules, "providers.openrouter_provider", SimpleNamespace(OpenAICompatibleProvider=Compatible, _label="x"))
+    import providers.model_client as model_client
+    monkeypatch.setattr(model_client, "_provider_endpoint", lambda provider, uid: ("chat_completions", "https://qwen.example/v1"))
+    monkeypatch.setitem(sys.modules, "ollama", SimpleNamespace(Client=lambda **kw: pytest.fail("API model reached Ollama")))
+    host = route_for("custom", "owner")
+    client = coordinator_chat_client("qwen4-max", host)
+    assert client.chat(model="qwen4-max", messages=[])["message"]["content"] == "ok"
+    assert isinstance(devharness_provider("qwen4-max", host), Compatible)
+    assert seen[0] == ("owner", "qwen4-max", "custom", "https://qwen.example/v1")
+
+
+def test_provider_without_chat_completions_is_refused(monkeypatch):
+    import providers.model_client as model_client
+    from providers.coordination_client import supports_provider
+    monkeypatch.setattr(model_client, "_provider_endpoint", lambda provider, uid: ("responses", "https://x.example/v1"))
+    assert supports_provider("custom", "owner") is False
+    assert supports_provider("openrouter", "owner") is True
+    with pytest.raises(Exception, match="does not have a Collective coordinator adapter"):
+        coordinator_chat_client("m", route_for("custom", "owner"))

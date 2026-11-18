@@ -1,3 +1,4 @@
+import { useShallow } from "zustand/react/shallow";
 import { useEffect, useState } from "react";
 import { desktop, type PioneersSnapshot } from "../../lib/desktop";
 import { useStore } from "../../lib/store";
@@ -16,7 +17,7 @@ export function isPioneersPopout(): boolean {
  */
 export function PioneersPopout() {
   const [snapshot, setSnapshot] = useState<PioneersSnapshot | null>(null);
-  const { uiScale, appearance } = useStore();
+  const { uiScale, appearance } = useStore(useShallow((s) => ({ uiScale: s.uiScale, appearance: s.appearance })));
 
   useEffect(() => {
     applyAppearanceToDocument(appearance ?? DEFAULT_APPEARANCE, uiScale, document.documentElement);

@@ -46,6 +46,7 @@ import type { PermissionStore }        from "./permission-store";
 import type { WorktreeManager }        from "./worktree-manager";
 import type { GauntletHandoffStore }   from "./gauntlet-handoff-store";
 import type { HarnessService } from "./harness-service";
+import type { MobileBridge } from "./mobile-bridge";
 import { networkInterfaces, homedir } from "os";
 import { fetchSkillFiles, listRepoSkills, type FetchLike } from "./skill-fetch";
 import { installSkill, type InstallSource } from "./skill-install";
@@ -137,12 +138,13 @@ export interface IpcContext {
   hooks:     HooksStore;
   gauntletHandoffs: GauntletHandoffStore;
   harness?: HarnessService;
+  mobileBridge?: MobileBridge;
   getMain:   () => BrowserWindow | null;
   startHealthLoop: () => void;
 }
 
 export function registerAllIpc(ctx: IpcContext): void {
-  const { config, firewall, permissions, skillApprovals, worktrees, lsp, browser, browserPane, runs, evals, artifacts, hooks, gauntletHandoffs, harness, getMain, startHealthLoop } = ctx;
+  const { config, firewall, permissions, skillApprovals, worktrees, lsp, browser, browserPane, runs, evals, artifacts, hooks, gauntletHandoffs, harness, mobileBridge, getMain, startHealthLoop } = ctx;
   const gpuLaneManager = new ManagedGpuLaneManager({
     platform: process.platform,
     run: async (command, args, timeoutMs = 30_000) => {
@@ -265,7 +267,12 @@ export function registerAllIpc(ctx: IpcContext): void {
   });
   ipcMain.handle("harness:setExternalMcpServers", (_e, servers: unknown) =>
     harness?.setExternalMcpServers(servers) ?? Promise.reject(new Error("Enable the managed local runtime to connect MCP servers.")));
+  ipcMain.handle("harness:getExternalMcpStatus", () =>
+    harness?.getExternalMcpStatus() ?? { error: "Managed runtime is unavailable." });
   ipcMain.handle("harness:authorizeWebSocket", (_e, url: string) => harness?.authorizeWebSocket(url) ?? null);
+  ipcMain.handle("mobileBridge:status", () => mobileBridge?.status() ?? { state: "disabled", url: null, lastError: null });
+  ipcMain.handle("mobileBridge:enableAndPair", () => mobileBridge?.enableAndPair() ?? Promise.reject(new Error("Mobile bridge is unavailable.")));
+  ipcMain.handle("mobileBridge:disable", async () => { await mobileBridge?.stop(true); return mobileBridge?.status() ?? { state: "disabled", url: null, lastError: null }; });
 
   ipcMain.handle("api:request", async (_e, request: ApiRequest) => {
     const prepared = await prepareApiRequest(request);

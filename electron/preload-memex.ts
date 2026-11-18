@@ -70,11 +70,19 @@ contextBridge.exposeInMainWorld("memex", {
     getEmbedder: () => ipcRenderer.invoke("harness:getEmbedder"),
     setEmbedder: (setting: unknown) => ipcRenderer.invoke("harness:setEmbedder", setting),
     setExternalMcpServers: (servers: unknown) => ipcRenderer.invoke("harness:setExternalMcpServers", servers),
+    getExternalMcpStatus: () => ipcRenderer.invoke("harness:getExternalMcpStatus"),
     authorizeWebSocket: (url: string) => ipcRenderer.invoke("harness:authorizeWebSocket", url),
     onStatus: (cb: (status: unknown) => void) => {
-      ipcRenderer.on("harness:changed", (_e, status) => cb(status));
-      return () => ipcRenderer.removeAllListeners("harness:changed");
+      const listener = (_e: Electron.IpcRendererEvent, status: any) => cb(status);
+      ipcRenderer.on("harness:changed", listener);
+      return () => { ipcRenderer.removeListener("harness:changed", listener); };
     },
+  },
+
+  mobileBridge: {
+    status: () => ipcRenderer.invoke("mobileBridge:status"),
+    enableAndPair: () => ipcRenderer.invoke("mobileBridge:enableAndPair"),
+    disable: () => ipcRenderer.invoke("mobileBridge:disable"),
   },
 
   // File system
@@ -156,8 +164,9 @@ contextBridge.exposeInMainWorld("memex", {
       state: "checking" | "available" | "downloading" | "ready" | "current" | "error";
       version?: string; percent?: number; message?: string;
     }) => void) => {
-      ipcRenderer.on("update:status", (_e, status) => cb(status));
-      return () => ipcRenderer.removeAllListeners("update:status");
+      const listener = (_e: Electron.IpcRendererEvent, status: any) => cb(status);
+      ipcRenderer.on("update:status", listener);
+      return () => { ipcRenderer.removeListener("update:status", listener); };
     },
     install: () => ipcRenderer.invoke("update:install"),
   },
@@ -168,8 +177,9 @@ contextBridge.exposeInMainWorld("memex", {
     getExtensionIds:   () => ipcRenderer.invoke("browser:getExtensionIds") as Promise<string[]>,
     setExtensionIds:   (ids: string[]) => ipcRenderer.invoke("browser:setExtensionIds", ids),
     onMessage: (cb: (msg: Record<string, unknown>) => void) => {
-      ipcRenderer.on("browser:message", (_e, msg) => cb(msg));
-      return () => ipcRenderer.removeAllListeners("browser:message");
+      const listener = (_e: Electron.IpcRendererEvent, msg: any) => cb(msg);
+      ipcRenderer.on("browser:message", listener);
+      return () => { ipcRenderer.removeListener("browser:message", listener); };
     },
   },
 
@@ -218,8 +228,9 @@ contextBridge.exposeInMainWorld("memex", {
     stop:     () => ipcRenderer.invoke("browser-pane:stop"),
     getState: () => ipcRenderer.invoke("browser-pane:getState"),
     onState: (cb: (state: unknown) => void) => {
-      ipcRenderer.on("browser-pane:state", (_e, state) => cb(state));
-      return () => ipcRenderer.removeAllListeners("browser-pane:state");
+      const listener = (_e: Electron.IpcRendererEvent, state: any) => cb(state);
+      ipcRenderer.on("browser-pane:state", listener);
+      return () => { ipcRenderer.removeListener("browser-pane:state", listener); };
     },
   },
 
@@ -232,8 +243,9 @@ contextBridge.exposeInMainWorld("memex", {
     notify:  (lang: string, rootUri: string, method: string, params: unknown) =>
       ipcRenderer.send("lsp:notify", lang, rootUri, method, params),
     onNotification: (cb: (data: { lang: string; method: string; params: unknown }) => void) => {
-      ipcRenderer.on("lsp:notification", (_e, data) => cb(data));
-      return () => ipcRenderer.removeAllListeners("lsp:notification");
+      const listener = (_e: Electron.IpcRendererEvent, data: any) => cb(data);
+      ipcRenderer.on("lsp:notification", listener);
+      return () => { ipcRenderer.removeListener("lsp:notification", listener); };
     },
   },
 
@@ -247,8 +259,9 @@ contextBridge.exposeInMainWorld("memex", {
       ollama:       "connected" | "disconnected";
       checkedAt:    string;
     }) => void) => {
-      ipcRenderer.on("health:status", (_e, s) => cb(s));
-      return () => ipcRenderer.removeAllListeners("health:status");
+      const listener = (_e: Electron.IpcRendererEvent, s: any) => cb(s);
+      ipcRenderer.on("health:status", listener);
+      return () => { ipcRenderer.removeListener("health:status", listener); };
     },
   },
 
@@ -278,8 +291,14 @@ contextBridge.exposeInMainWorld("memex", {
     // every other invoke+on pairing in this file.
     setActive: (id: string) => ipcRenderer.invoke("config:setActive", id),
     onChange:  (cb: (profile: unknown) => void) => {
-      ipcRenderer.on("config:changed", (_e, p) => cb(p));
-      return () => ipcRenderer.removeAllListeners("config:changed");
+      // Remove only this subscriber. removeAllListeners here let any component that
+      // unsubscribed (the model picker does on every re-run) silently drop the
+      // runtime-URL listener too, so after the managed harness restarted on a new
+      // port the window kept calling the old one ("Request target is outside the
+      // active runtime profile").
+      const listener = (_e: Electron.IpcRendererEvent, p: unknown) => cb(p);
+      ipcRenderer.on("config:changed", listener);
+      return () => { ipcRenderer.removeListener("config:changed", listener); };
     },
   },
 

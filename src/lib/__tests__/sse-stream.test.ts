@@ -4,6 +4,10 @@ import { normalizeSSEDelta, runEventTypeForSSE, streamChat } from "../sse-stream
 afterEach(() => vi.unstubAllGlobals());
 
 describe("normalizeSSEDelta", () => {
+  it("preserves nested runtime control types used by rejection and verification", () => {
+    expect(normalizeSSEDelta({ type: "status", content: "Rejected", data: { type: "generation_rejected" } })).toMatchObject({ type: "status", data: { type: "generation_rejected" } });
+    expect(normalizeSSEDelta({ type: "status", content: "Needs another check", decision: "correct", data: { type: "process_verdict" } })).toMatchObject({ type: "status", data: { type: "process_verdict", decision: "correct" } });
+  });
   it("maps DevHarness events to stable renderer types", () => {
     expect(normalizeSSEDelta({ type: "tool_start", content: "read_file" })).toMatchObject({ type: "tool_call_start", content: "read_file", data: { type: "tool_start" } });
   });

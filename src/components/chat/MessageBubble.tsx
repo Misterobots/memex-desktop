@@ -166,11 +166,17 @@ function LiveThinkingContainer({ events, startedAt, active }: { events: import("
   );
 }
 
-function ThinkingStep({ events }: { events: import("../../types/memex").MessageEvent[] }) {
-  const [open, setOpen] = useState(true);
-  return <details aria-label="Live model thinking" open={open} onToggle={(event) => setOpen(event.currentTarget.open)} className="rounded-lg border border-border/40 p-3">
+/** Open only while it is the newest thing streaming; once the answer or a tool
+ * follows it folds away, so reasoning never reads as a second copy of the answer.
+ * A reader's own toggle wins either way. */
+function ThinkingStep({ events, live }: { events: import("../../types/memex").MessageEvent[]; live: boolean }) {
+  const [userOpen, setUserOpen] = useState<boolean | null>(null);
+  const open = userOpen ?? live;
+  return <details aria-label="Live model thinking" open={open} onToggle={(event) => { if (event.currentTarget.open !== open) setUserOpen(event.currentTarget.open); }} className="rounded-lg border border-border/40 p-3">
     <summary className="cursor-pointer text-xs text-muted">Model thinking</summary>
-    <ModelThinking events={events} inline />
+    {/* Folded content is not rendered: a long run streams thousands of deltas and
+        redrawing every hidden block on each batch froze typing in the composer. */}
+    {open && <ModelThinking events={events} inline />}
   </details>;
 }
 
@@ -185,30 +191,50 @@ function ResponseTimeline({ events, active, waiting, verbose, fallback, hideActi
   const stream = withLiveText(events);
   const entries = responseTimeline(stream, verbose);
   const [expanded, setExpanded] = useState(false);
+  const presentedLive = useRef(active);
+  if (active) presentedLive.current = true;
   const hasText = entries.some((entry) => entry.kind === "response" || entry.kind === "narration");
   const renderEntry = (entry: TimelineEntry, key: string) => entry.kind === "plan" ? <PlanChecklist key={key} events={stream} />
     : entry.kind === "narration" || entry.kind === "response" ? <MessageContent key={key} content={entry.content} />
     : entry.kind === "thinking" ? <ModelThinking key={key} events={entry.events} inline />
     : <LiveActivity key={key} events={entry.events} active={active} waiting={waiting} verbose={verbose} hideHeader />;
+  // The plan is one living checklist, not a moment in the transcript: draw it once at
+  // the end, and pin it above the composer while the run is working so progress stays
+  // visible however far the work below it has scrolled.
+  const hasPlan = entries.some((entry) => entry.kind === "plan");
+  const planDock = hasPlan ? <div aria-label="Task list" className={active ? "sticky bottom-16 z-10 max-h-56 overflow-y-auto rounded-lg bg-canvas/95 shadow-lg backdrop-blur" : ""}><PlanChecklist events={stream} /></div> : null;
   const placeholder = !hasText && (fallback || waiting)
     ? <div className={waiting ? "cursor-blink" : ""}><MessageContent content={fallback} /></div> : null;
 
   // Keep live entries in arrival order. Moving finished calls into earlier
   // summary blocks remounted disclosures and changed what the reader had open.
-  if (active && !verbose) {
+  if (presentedLive.current && !verbose) {
+    // Only stretches of work that later work has followed fold away; the newest stays
+    // open during and after the run, so the last command's output is never hidden.
+    const lastActivityIndex = entries.map((entry) => entry.kind).lastIndexOf("activity");
     return <div aria-label="Live response timeline" className="space-y-3">
       {entries.map((entry, index) => {
         if ((entry.kind === "activity" || entry.kind === "thinking") && hideActivity) return null;
-        if (entry.kind === "thinking") return <ThinkingStep key={`live-${index}`} events={entry.events} />;
-        if (entry.kind === "activity") return <section key={`live-${index}`} aria-label="Tool activity" className="border-l border-border/60 pl-3">
-          <p className="text-xs text-muted">{workSummary(entry.events)}</p>
-          {terminalSessionsFromEvents(entry.events).length > 0
-            ? terminalSessionsFromEvents(entry.events).map(session => <div key={session.id} aria-label={session.status === "running" || session.status === "approval" ? "Live terminal" : "Completed terminal"}><ToolTerminal session={session} live={session.status === "running" || session.status === "approval"} /></div>)
-            : <LiveActivity events={entry.events} active={index === entries.length - 1} waiting={false} verbose={false} hideHeader />}
-        </section>;
+        if (entry.kind === "plan") return null;
+        if (entry.kind === "thinking") return <ThinkingStep key={`live-${index}`} events={entry.events} live={active && index === entries.length - 1} />;
+        if (entry.kind === "activity") {
+          const sessions = terminalSessionsFromEvents(entry.events);
+          const running = sessions.some((session) => session.status === "running" || session.status === "approval");
+          return <LiveWorkStep key={`live-${index}`} summary={workSummary(entry.events)} live={running || index === lastActivityIndex}>
+            {() => sessions.length > 0
+              ? sessions.map(session => <div key={session.id} aria-label={session.status === "running" || session.status === "approval" ? "Live terminal" : "Completed terminal"}><ToolTerminal session={session} live={session.status === "running" || session.status === "approval"} /></div>)
+              : <LiveActivity events={entry.events} active={index === entries.length - 1} waiting={false} verbose={false} hideHeader />}
+          </LiveWorkStep>;
+        }
         return renderEntry(entry, `live-${index}`);
       })}
       {placeholder}
+      {planDock}
+      {!hideActivity && active && <div aria-label="Current step" className="flex items-center gap-2 text-[0.928rem] text-muted">
+        <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-accent status-dot-active" />
+        <span>{currentActivity(stream) || "Working"}</span>
+        <ElapsedBadge startedAt={stream.find((e) => typeof e.receivedAt === "number")?.receivedAt} active={active} />
+      </div>}
     </div>;
   }
 
@@ -274,7 +300,6 @@ function ResponseTimeline({ events, active, waiting, verbose, fallback, hideActi
       }
     : null;
   const hasTrailingNonThinking = Boolean(trailingNonThinking && trailingNonThinking.events.length > 0);
-  const hasPlan = entries.some((entry) => entry.kind === "plan");
   const startedAt = stream.find((e) => typeof e.receivedAt === "number")?.receivedAt;
   const renderWork = (block: WorkBlock) => {
     const blockSessions = terminalSessionsFromEvents(block.events);
@@ -300,7 +325,7 @@ function ResponseTimeline({ events, active, waiting, verbose, fallback, hideActi
       ? renderEntry(block.entry, `c${index}`)
       : hideActivity ? null : <WorkStep key={`g${index}`} block={block}>{renderWork(block)}</WorkStep>)}
     {placeholder}
-    {hasPlan && <PlanChecklist events={stream} />}
+    {planDock}
     {!hideActivity && active && liveThinkingEvents.length > 0 && (
       <LiveThinkingContainer events={liveThinkingEvents} startedAt={startedAt} active={active} />
     )}
@@ -319,6 +344,21 @@ function ResponseTimeline({ events, active, waiting, verbose, fallback, hideActi
       {trailing && (hasTrailingNonThinking && trailingNonThinking ? <div className="mt-2 ml-1 space-y-2 border-l border-border/50 pl-3">{renderWork(trailingNonThinking)}</div> : (!liveThinkingEvents.length && <div className="mt-2 ml-1 space-y-2 border-l border-border/50 pl-3">{renderWork(trailing)}</div>))}
     </details>}
   </div>;
+}
+
+/** A stretch of tool work in the live timeline. Open while it is running or newest,
+ * folded to its one-line summary ("Ran 3 commands") once later work arrives. It stays
+ * in place (no remount), and a reader's own toggle wins either way. */
+function LiveWorkStep({ summary, live, children }: { summary: string; live: boolean; children: () => React.ReactNode }) {
+  const [userOpen, setUserOpen] = useState<boolean | null>(null);
+  const open = userOpen ?? live;
+  return <details aria-label="Tool activity" open={open} onToggle={(event) => { if (event.currentTarget.open !== open) setUserOpen(event.currentTarget.open); }} className="group">
+    <summary className="flex cursor-pointer list-none items-center gap-1.5 text-[0.928rem] text-muted hover:text-text">
+      <span>{summary}</span>
+      <span aria-hidden className="text-faint transition-transform group-open:rotate-90">›</span>
+    </summary>
+    {open && <div className="mt-2 ml-1 space-y-2 border-l border-border/50 pl-3">{children()}</div>}
+  </details>;
 }
 
 /** One finished stretch of work: "Edited 2 files, ran a command +42 -3 · View changes". */

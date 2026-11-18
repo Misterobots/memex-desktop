@@ -1,3 +1,4 @@
+import { useShallow } from "zustand/react/shallow";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { desktop } from "../../lib/desktop";
 import { useStore } from "../../lib/store";
@@ -34,7 +35,7 @@ function DiffText({ diff }: { diff: string }) {
  */
 function ChangesReview() {
   const bridge = desktop();
-  const { cwd, selectedModel } = useStore();
+  const { cwd, selectedModel } = useStore(useShallow((s) => ({ cwd: s.cwd, selectedModel: s.selectedModel })));
   const project = cwd || null;
   const [changes, setChanges] = useState<Change[] | null>(null);
   const [selected, setSelected] = useState<string | null>(null);

@@ -10,7 +10,7 @@ const { state } = vi.hoisted(() => ({
 }));
 
 vi.mock("../../lib/store", () => {
-  const storeFn = () => ({
+  const snapshot = () => ({
     mode: "chat",
     setMode: vi.fn(),
     createSession: vi.fn(),
@@ -29,6 +29,7 @@ vi.mock("../../lib/store", () => {
     cwd: "/workspace",
     workspaceDrafts: state.workspaceDrafts,
   });
+  const storeFn = (select?: (s: ReturnType<typeof snapshot>) => unknown) => (select ? select(snapshot()) : snapshot());
   storeFn.getState = () => ({
     activeSession: () => state.session,
     clearWorkspaceDraft: vi.fn(),

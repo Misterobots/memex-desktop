@@ -262,15 +262,14 @@ class CoordinatorSession:
             pass
         return snapshot, snapshot.context_profile
 
-    @staticmethod
-    def _validate_role_providers(snapshot: RoleModelSnapshot) -> None:
-        supported = {"ollama", "openrouter"}
+    def _validate_role_providers(self, snapshot: RoleModelSnapshot) -> None:
+        from providers.coordination_client import supports_provider
         for role, binding in snapshot.models.items():
-            if binding.provider not in supported:
+            if not supports_provider(binding.provider, self.owner_id):
                 from providers.model_client import ProviderNotServed
                 raise ProviderNotServed(
                     f"The selected {binding.provider} model for the {role} role has no "
-                    "Collective coordinator adapter. Choose an Ollama or OpenRouter model; "
+                    "Collective coordinator adapter. Choose an Ollama, OpenRouter or OpenAI-compatible model; "
                     "Memex will not send it to Ollama."
                 )
 

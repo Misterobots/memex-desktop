@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { apiFetch } from "../../lib/api-fetch";
 import { desktop, type CapabilityReport, type EngineModel, type RuntimeProfile, type LoadedOllamaModel } from "../../lib/desktop";
 import { getAgentRuntime } from "../../lib/runtime-urls";
@@ -107,7 +107,7 @@ const normaliseId = (value: string): string => value.replace(/^ollama\//, "").tr
  * that here, and throws when the answer is not readable, which the caller renders as
  * silence about a list it never saw.
  */
-async function readGatewayModels(): Promise<CatalogModel[]> {
+export async function readGatewayModels(): Promise<CatalogModel[]> {
   const base = getAgentRuntime().trim().replace(/\/+$/, "");
   const response = await apiFetch(`${base}/v1/models`, { signal: AbortSignal.timeout(8000) });
   if (!response.ok) throw new Error(`the runtime answered ${response.status}`);
@@ -139,7 +139,7 @@ async function readGatewayModels(): Promise<CatalogModel[]> {
 // ---------------------------------------------------------------------------
 // Component
 // ---------------------------------------------------------------------------
-export function ModelPickerPopover() {
+export const ModelPickerPopover = memo(function ModelPickerPopover() {
   const selectedModel = useStore((s) => s.selectedModel);
   const setSelectedModel = useStore((s) => s.setSelectedModel);
   const meter = useProviderMeter();
@@ -514,7 +514,8 @@ export function ModelPickerPopover() {
         const result = await bridge.ollama.loadModel(modelName, row?.baseUrl);
         if (result.ok) {
           const where = result.host ? hostLabel(result.host) : "";
-          const text = `${shortName(modelName)} is loaded in VRAM${where ? ` on ${where}` : ""}.`;
+          const placement = result.sizeVram === 0 ? " using CPU memory (no GPU allocation reported)" : typeof result.sizeVram === "number" ? ` with ${(result.sizeVram / 1024 ** 3).toFixed(1)} GB in GPU memory` : "";
+          const text = `${shortName(modelName)} is loaded${where ? ` on ${where}` : ""}${placement}.`;
           setLoadNote({ kind: "ok", text });
           notify(text);
         } else {
@@ -1140,4 +1141,4 @@ export function ModelPickerPopover() {
       )}
     </div>
   );
-}
+});

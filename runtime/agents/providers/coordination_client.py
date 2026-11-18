@@ -45,17 +45,50 @@ def _unsupported(provider: str) -> RuntimeError:
     )
 
 
+def provider_for(provider: str, user_id: str, model: str):
+    """The chat-completions client for a provider-owned model.
+
+    OpenRouter, or any provider connected over the OpenAI-compatible chat
+    completions API (e.g. a custom endpoint such as Qwen Cloud). Anything else
+    is refused rather than sent to Ollama.
+    """
+    if provider == "openrouter":
+        from providers.openrouter_provider import OpenRouterProvider
+        return OpenRouterProvider(user_id=user_id, model=model)
+    from providers.model_client import _provider_endpoint
+    try:
+        adapter, base = _provider_endpoint(provider, user_id)
+    except Exception:
+        raise _unsupported(provider)
+    if adapter == "chat_completions" and base:
+        from providers.openrouter_provider import OpenAICompatibleProvider
+        return OpenAICompatibleProvider(user_id=user_id, model=model, provider=provider, base_url=base)
+    raise _unsupported(provider)
+
+
+def supports_provider(provider: str, user_id: str | None) -> bool:
+    """Whether a Collective role can run on this provider's models."""
+    if provider in ("ollama", "openrouter"):
+        return True
+    try:
+        from providers.model_client import _provider_endpoint
+        adapter, base = _provider_endpoint(provider, str(user_id or ""))
+    except Exception:
+        return False
+    return adapter == "chat_completions" and bool(base)
+
+
 class OpenRouterCoordinatorClient:
     """Small Ollama-chat compatibility surface for coordinator text calls."""
 
-    def __init__(self, user_id: str, timeout: float = 120.0):
+    def __init__(self, user_id: str, timeout: float = 120.0, provider: str = "openrouter"):
         self.user_id = user_id
         self.timeout = timeout
+        self.provider = provider
 
     def chat(self, *, model: str, messages: list[dict], stream: bool = False,
              format=None, options: dict | None = None, **_kwargs):
-        from providers.openrouter_provider import OpenRouterProvider
-        provider = OpenRouterProvider(user_id=self.user_id, model=model)
+        provider = provider_for(self.provider, self.user_id, model)
         opts = options or {}
         max_tokens = int(opts.get("num_predict") or 4096)
         temperature = float(opts.get("temperature", 0.2))
@@ -72,7 +105,7 @@ class OpenRouterCoordinatorClient:
                     response_format=response_format, timeout=self.timeout,
                 ):
                     if chunk.get("error"):
-                        raise RuntimeError(f"OpenRouter coordinator request failed: {chunk['error']}")
+                        raise RuntimeError(f"{provider._label} coordinator request failed: {chunk['error']}")
                     text = chunk.get("content")
                     if text:
                         yield {"message": {"content": text}}
@@ -94,11 +127,11 @@ def coordinator_chat_client(model: str, host: str | None, timeout: float = 120.0
         from ollama import Client
         return Client(host=host, timeout=timeout)
     provider, user_id = route
-    if provider == "openrouter":
-        if not user_id:
-            raise RuntimeError("OpenRouter coordinator routing requires an authenticated user.")
-        return OpenRouterCoordinatorClient(user_id, timeout=timeout)
-    raise _unsupported(provider)
+    if not user_id:
+        raise RuntimeError(f"{provider} coordinator routing requires an authenticated user.")
+    if not supports_provider(provider, user_id):
+        raise _unsupported(provider)
+    return OpenRouterCoordinatorClient(user_id, timeout=timeout, provider=provider)
 
 
 def devharness_provider(model: str, host: str | None, *, context_profile: str | None = None,
@@ -110,9 +143,6 @@ def devharness_provider(model: str, host: str | None, *, context_profile: str | 
             model=model, host=host, context_profile=context_profile, task_mode=task_mode,
         )
     provider, user_id = route
-    if provider == "openrouter":
-        if not user_id:
-            raise RuntimeError("OpenRouter worker routing requires an authenticated user.")
-        from providers.openrouter_provider import OpenRouterProvider
-        return OpenRouterProvider(user_id=user_id, model=model)
-    raise _unsupported(provider)
+    if not user_id:
+        raise RuntimeError(f"{provider} worker routing requires an authenticated user.")
+    return provider_for(provider, user_id, model)

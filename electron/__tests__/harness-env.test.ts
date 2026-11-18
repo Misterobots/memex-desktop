@@ -74,3 +74,15 @@ describe("the contract with the harness", () => {
     expect(unread, `the app sets these but nothing in runtime/agents reads them: ${unread.join(", ")}`).toEqual([]);
   });
 });
+
+describe("decision-model judge", () => {
+  it("passes the judge only when both its address and model are set", () => {
+    const empty = { agentRuntime: "", mempalace: "" };
+    expect(buildHarnessEnv(empty, { judgeUrl: "http://192.0.2.10:11434/v1/systemone/", judgeModel: " nimble " })).toMatchObject({
+      MEMEX_JUDGE_URL: "http://192.0.2.10:11434/v1/systemone", MEMEX_JUDGE_MODEL: "nimble",
+    });
+    expect(buildHarnessEnv(empty, { judgeUrl: "http://192.0.2.10:11434/v1/systemone" })).not.toHaveProperty("MEMEX_JUDGE_URL");
+    expect(buildHarnessEnv(empty, { judgeModel: "nimble" })).not.toHaveProperty("MEMEX_JUDGE_MODEL");
+    expect(buildHarnessEnv(empty, { judgeUrl: "not a url", judgeModel: "nimble" })).toEqual({});
+  });
+});

@@ -83,6 +83,12 @@ export interface EngineConfig {
 export const CAPABILITY_TOKENS: readonly string[] = ["completion", "tools", "vision", "embedding", "thinking"];
 
 /** What a slot sends: one engine's id plus the model to ask that engine for. */
+/** Reserved `engine` id for a role served by a connected API provider (OpenRouter,
+ * a custom OpenAI-compatible endpoint, …) instead of a local lane. Such an entry is
+ * sent as `role_models`, where the runtime resolves the provider from the model id;
+ * it never becomes a `role_routes` lane, which the runtime accepts only for Ollama. */
+export const API_ENGINE_ID = "api";
+
 export interface RouteTarget {
   engine: string;
   model: string;
@@ -364,7 +370,7 @@ export function validateRouting(candidate: unknown): RoutingIssue[] {
     const engine = text(rawTarget.engine);
     if (!engine) {
       issues.push({ path: `${path}.engine`, message: `is empty; expected one of ${engineIds.length ? engineIds.join(", ") : "(no engines configured)"}` });
-    } else if (!(engine in engines)) {
+    } else if (engine !== API_ENGINE_ID && !(engine in engines)) {
       issues.push({
         path: `${path}.engine`,
         message: `${describe(engine)} is not in engines${engineIds.length ? ` — configured: ${engineIds.join(", ")}` : " — engines is empty"}`,
@@ -874,7 +880,7 @@ export function runRoleRoutes(
   for (const row of ROUTING_ROWS) {
     if (!row.role || !row.perRoleBindable) continue;
     const target = routing.routing?.[row.key];
-    if (!target) continue;
+    if (!target || target.engine === API_ENGINE_ID) continue;
     const engine = routing.engines?.[target.engine];
     const runtimeUrlDeclared = !!engine && Object.prototype.hasOwnProperty.call(engine, "runtimeBaseUrl");
     const rawRuntimeUrl = (engine as EngineConfig & { runtimeBaseUrl?: unknown } | undefined)?.runtimeBaseUrl;

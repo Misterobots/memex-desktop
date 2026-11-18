@@ -1,3 +1,4 @@
+import { useShallow } from "zustand/react/shallow";
 import { useState, useEffect, useRef } from "react";
 import { tabAllowed, useStore } from "../../lib/store";
 import type { AppTab } from "../../types/memex";
@@ -15,7 +16,7 @@ export function CommandPalette() {
   const [activeIndex, setActiveIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
   const returnFocusRef = useRef<HTMLElement | null>(null);
-  const { setCommandPalette, setActiveTab, createSession, codeEnabled, featureFlags } = useStore();
+  const { setCommandPalette, setActiveTab, createSession, codeEnabled, featureFlags } = useStore(useShallow((s) => ({ setCommandPalette: s.setCommandPalette, setActiveTab: s.setActiveTab, createSession: s.createSession, codeEnabled: s.codeEnabled, featureFlags: s.featureFlags })));
 
   useEffect(() => {
     returnFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;

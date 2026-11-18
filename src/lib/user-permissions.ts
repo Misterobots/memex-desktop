@@ -2,7 +2,7 @@ import { apiFetch } from "./api-fetch";
 import { getAgentRuntime } from "./runtime-urls";
 
 export type FeatureKey = "chat" | "code" | "research" | "grounding_web" | "grounding_docs" |
-  "grounding_files" | "memory" | "routines" | "design" | "art" | "eval" | "model_selection";
+  "grounding_files" | "memory" | "routines" | "design" | "art" | "eval" | "model_selection" | "mobile_bridge";
 
 export type UserPolicy = {
   owner_id: string;

@@ -4,7 +4,8 @@ import logging
 from typing import List, Dict, Tuple
 
 # Path to the persistent knowledge base
-MEMORY_FILE = os.path.join(os.path.dirname(__file__), "skills_memory.json")
+# Kept in the app data folder when provided; the installed agents folder can be read-only.
+MEMORY_FILE = os.path.join(os.environ.get("MEMEX_DATA_DIR") or os.path.dirname(__file__), "skills_memory.json")
 logger = logging.getLogger("MemorySystem")
 
 class MemorySystem:
@@ -13,6 +14,7 @@ class MemorySystem:
         self._ensure_memory_exists()
 
     def _ensure_memory_exists(self):
+        os.makedirs(os.path.dirname(self.file_path), exist_ok=True)
         if not os.path.exists(self.file_path):
             initial_data = {
                 "visual_rules": {},  # For Art Director: "cyberpunk": ["neon", "rain"]

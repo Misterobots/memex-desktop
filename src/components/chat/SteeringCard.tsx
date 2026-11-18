@@ -1,3 +1,4 @@
+import { useShallow } from "zustand/react/shallow";
 import { useState } from "react";
 import { useStore } from "../../lib/store";
 import { runRoleModels, runRoleRoutes, streamChat } from "../../lib/sse-stream";
@@ -26,7 +27,7 @@ export function SteeringCard({ card, sessionId, experience = "chat", workspaceKe
   const {
     addMessage, appendEvent,
     updateMessageContent, setStreaming, activeSession, cwd,
-  } = useStore();
+  } = useStore(useShallow((s) => ({ addMessage: s.addMessage, appendEvent: s.appendEvent, updateMessageContent: s.updateMessageContent, setStreaming: s.setStreaming, activeSession: s.activeSession, cwd: s.cwd })));
 
   const options = card.options ?? [];
 

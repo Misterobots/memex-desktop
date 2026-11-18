@@ -763,10 +763,14 @@ describe("ModelPickerPopover — gateway models", () => {
     expect(trigger.title).not.toContain("not offered");
   });
 
-  it("pre-loads on the host the picked row came from, and says when it worked", async () => {
+  it.each([
+    [undefined, /qwen3 14b is loaded on This machine\./i],
+    [0, /using CPU memory \(no GPU allocation reported\)/i],
+    [2 * 1024 ** 3, /with 2.0 GB in GPU memory/i],
+  ])("pre-loads on the selected host and reports placement %s", async (sizeVram, expected) => {
     useLocalEngines(async () => [engineRow(OLLAMA, "qwen3:14b", { baseUrl: OLLAMA.baseUrl }), engineRow(OLLAMA, "qwen3:8b", { baseUrl: OLLAMA.baseUrl })]);
     window.memex!.ollama!.getLoadedModels = vi.fn().mockResolvedValue([]);
-    window.memex!.ollama!.loadModel = vi.fn().mockResolvedValue({ ok: true, host: "http://[::1]:11434" });
+    window.memex!.ollama!.loadModel = vi.fn().mockResolvedValue({ ok: true, host: "http://[::1]:11434", sizeVram });
     window.memex!.config.getActive = vi.fn().mockResolvedValue({ ...LOCAL_PROFILE, defaultModel: "qwen3:14b" });
     useStore.setState({ selectedModel: "qwen3:14b" });
 
@@ -776,7 +780,7 @@ describe("ModelPickerPopover — gateway models", () => {
     await user.click(await screen.findByRole("button", { name: /pre-load/i }));
 
     await waitFor(() => expect(window.memex!.ollama!.loadModel).toHaveBeenCalledWith("qwen3:14b", "http://[::1]:11434"));
-    expect((await screen.findByRole("status")).textContent).toMatch(/qwen3 14b is loaded in VRAM on This machine/i);
+    expect((await screen.findByRole("status")).textContent).toMatch(expected);
   });
 
   it("shows why a pre-load failed instead of leaving the button looking inert", async () => {

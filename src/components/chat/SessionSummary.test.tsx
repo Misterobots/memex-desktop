@@ -1,0 +1,43 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, expect, it } from "vitest";
+import { SessionSummary } from "./SessionSummary";
+import { MessageBubble } from "./MessageBubble";
+import type { Session, MessageEvent, ChatMessage } from "../../types/memex";
+
+afterEach(cleanup);
+const command: MessageEvent[] = [
+  { type: "tool_call_start", content: "", data: { type: "tool_start", tool_call_id: "c", tool_name: "run_command", tool_input: { command: "python check.py" } } },
+  { type: "tool_call_result", content: "[exit 0]", data: { type: "tool_result", tool_call_id: "c", tool_name: "run_command", output: "[exit 0]" } },
+];
+const message = (events: MessageEvent[]): ChatMessage => ({ id: "m", role: "assistant", content: "", events, mode: "code", timestamp: 1 });
+const session = (events: MessageEvent[]): Session => ({ id: "s", title: "Project", experience: "code", createdAt: 1, messages: [message(events)] });
+
+it("does not turn successful commands into completed tasks or outputs", () => {
+  render(<SessionSummary session={session(command)} />);
+  fireEvent.click(screen.getByRole("button", { name: "Session details" }));
+  expect(screen.getByText(/No structured task plan/)).toBeTruthy();
+  expect(screen.getByText("Outputs · 0")).toBeTruthy();
+  expect(screen.queryByText(/tasks reported complete/)).toBeNull();
+});
+
+it("uses structured plan states and stays dismissed after new events", () => {
+  const events: MessageEvent[] = [{ type: "status", content: "", data: { type: "todo", todos: [{ content: "Fix parser", status: "in_progress" }] } }, ...command];
+  const view = render(<SessionSummary session={session(events)} />);
+  fireEvent.click(screen.getByRole("button", { name: "Session details" }));
+  expect(screen.getByText(/0 of 1 tasks reported complete/)).toBeTruthy();
+  fireEvent.keyDown(document, { key: "Escape" });
+  expect(screen.queryByRole("dialog")).toBeNull();
+  view.rerender(<SessionSummary session={session([...events, ...command])} />);
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+it("collapses finished command details while preserving explicit reader expansion", () => {
+  const view = render(<MessageBubble message={message(command.slice(0, 1))} isActive />);
+  expect(screen.getByRole("button", { name: "Toggle command details" }).getAttribute("aria-expanded")).toBe("true");
+  view.rerender(<MessageBubble message={message(command)} isActive />);
+  expect(screen.getByRole("button", { name: "Toggle command details" }).getAttribute("aria-expanded")).toBe("false");
+  fireEvent.click(screen.getByRole("button", { name: "Toggle command details" }));
+  view.rerender(<MessageBubble message={message(command)} isActive={false} />);
+  expect(screen.getByRole("button", { name: "Toggle command details" }).getAttribute("aria-expanded")).toBe("true");
+});

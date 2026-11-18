@@ -208,7 +208,9 @@ DEV_TOOL_DEFINITIONS = [
                 "Delegate a focused, self-contained sub-task to an autonomous subagent in the sandbox. "
                 "Use for well-scoped work (e.g. 'investigate how X works', 'implement and test module Y'). "
                 "The subagent runs to completion and returns a summary; it cannot spawn further subagents. "
-                "Spawning requires user approval."
+                "When the user asks for work to be split across agents or assigns work to workers, use this tool "
+                "for those assignments rather than doing them yourself. Any approval the user's permission mode "
+                "requires is requested for you."
             ),
             "parameters": {
                 "type": "object",

@@ -86,7 +86,7 @@ describe("desktop DevHarness approval bridge", () => {
     expect(onDone).not.toHaveBeenCalled();
 
     resolveApproval?.({ approved: true, scope: "once" });
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await vi.waitFor(() => expect(onDone).toHaveBeenCalledOnce());
     expect(onDone).toHaveBeenCalledOnce();
   });
 });

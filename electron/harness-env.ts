@@ -36,6 +36,11 @@ export interface HarnessEnvOptions {
   /** File describing the app's own sandbox engine (address, TLS client set, image). The runtime
    * reads it per call, so the engine can start or stop without restarting the harness. */
   sandboxConfig?: string;
+  /** Decision-model judge for Code runs. Become MEMEX_JUDGE_URL and MEMEX_JUDGE_MODEL. */
+  judgeUrl?: string;
+  judgeModel?: string;
+  /** "shadow" (judge alongside, record only) or "active" (judge decides). Becomes MEMEX_JUDGE_MODE. */
+  judgeMode?: "shadow" | "active";
 }
 
 /** The variables this function can set; the harness reads exactly these (see runtime/agents/config.py). */
@@ -43,6 +48,7 @@ export const HARNESS_ENV_KEYS = [
   "OLLAMA_HOST", "SECONDARY_OLLAMA_HOST", "MEMPALACE_API_URL", "MEMEX_HARNESS_PORT", "COMFYUI_HOST",
   "OPEN_DESIGN_URL", "MEMEX_EXTRACT_HOST", "MEMEX_EXTRACT_MODEL", "MEMEX_MEMORY_DIR", "MEMEX_MODELS_DIR",
   "MEMEX_DATA_DIR", "TOKEN_ENCRYPTION_KEY", "MEMEX_EMBEDDER", "MEMEX_EXTERNAL_MCP_SERVERS", "SESSION_SANDBOX_NETWORK", "MEMEX_SANDBOX_CONFIG",
+  "MEMEX_JUDGE_URL", "MEMEX_JUDGE_MODEL", "MEMEX_JUDGE_MODE",
 ] as const;
 
 function cleanUrl(value: string | undefined): string | undefined {
@@ -96,6 +102,14 @@ export function buildHarnessEnv(profile: Pick<RuntimeProfile, "agentRuntime" | "
   set("MEMEX_EMBEDDER", (opts.embedder ?? "").trim() || undefined);
   set("SESSION_SANDBOX_NETWORK", (opts.sessionSandboxNetwork ?? "").trim() || undefined);
   set("MEMEX_SANDBOX_CONFIG", (opts.sandboxConfig ?? "").trim() || undefined);
+  // Both or neither: a judge address without a model (or the reverse) is not a judge.
+  const judgeUrl = cleanUrl(opts.judgeUrl);
+  const judgeModel = (opts.judgeModel ?? "").trim();
+  if (judgeUrl && judgeModel) {
+    set("MEMEX_JUDGE_URL", judgeUrl);
+    set("MEMEX_JUDGE_MODEL", judgeModel);
+    set("MEMEX_JUDGE_MODE", opts.judgeMode === "active" ? "active" : "shadow");
+  }
   const servers = profile.externalMcpServers ?? [];
   if (servers.length) set("MEMEX_EXTERNAL_MCP_SERVERS", JSON.stringify(servers.filter(s => s.enabled)));
   return env;

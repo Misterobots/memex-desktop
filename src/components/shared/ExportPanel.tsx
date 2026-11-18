@@ -8,8 +8,7 @@ interface Props { onClose: () => void }
 
 export function ExportPanel({ onClose }: Props) {
   const bridge = desktop();
-  const { activeSession } = useStore();
-  const session = activeSession();
+  const session = useStore((s) => s.activeSession());
 
   const [redact,   setRedact]   = useState(true);
   const [includeRuns, setIncludeRuns] = useState(true);

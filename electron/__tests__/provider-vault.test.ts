@@ -55,6 +55,37 @@ describe("importModels", () => {
     const r = await importModels(importSource("custom")!, "k", "not a url", (async () => json({})) as never);
     expect(r.ok).toBe(false);
   });
+  it("imports PocketPal's OpenAI-compatible model list with bearer auth", async () => {
+    let seenUrl = "";
+    let seenAuthorization: string | null = null;
+    const fetchFn = (async (url: string, init?: RequestInit) => {
+      seenUrl = url;
+      seenAuthorization = new Headers(init?.headers).get("authorization");
+      return json({
+        object: "list",
+        data: [
+          {
+            id: "qwen3.5-4b",
+            object: "model",
+            created: 1_700_000_000,
+            owned_by: "pocketpal",
+          },
+        ],
+      });
+    }) as never;
+    const result = await importModels(
+      importSource("custom")!,
+      "pocketpal-key",
+      "http://192.168.2.55:8080/v1",
+      fetchFn,
+    );
+    expect(seenUrl).toBe("http://192.168.2.55:8080/v1/models");
+    expect(seenAuthorization).toBe("Bearer pocketpal-key");
+    expect(result).toMatchObject({
+      ok: true,
+      models: [{id: "qwen3.5-4b", label: "qwen3.5-4b"}],
+    });
+  });
 });
 
 describe("ProviderVault", () => {

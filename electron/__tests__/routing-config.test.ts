@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  API_ENGINE_ID,
   DEFAULT_OLLAMA_BASE_URL,
   DEFAULT_SLOT,
   ROUTING_ROWS,
@@ -965,5 +966,27 @@ describe("runRoleRoutes", () => {
     expect(runRoleRoutes(broken).researcher).toEqual({
       engine_id: "missing", engine_kind: "unknown", base_url: "", model: "qwen3:14b",
     });
+  });
+});
+
+describe("API-provider role assignments", () => {
+  const table: RoutingConfig = {
+    runStyle: "multi",
+    engines: { ollama: { kind: "ollama", baseUrl: "http://localhost:11434" } },
+    routing: {
+      [DEFAULT_SLOT]: { engine: "ollama", model: "qwen3:14b" },
+      "collective.coordinator": { engine: API_ENGINE_ID, model: "qwen4-max" },
+      architect: { engine: "ollama", model: "qwen3:14b" },
+    },
+  };
+
+  it("accepts the reserved api engine without a matching engines entry", () => {
+    expect(validateRouting(table)).toEqual([]);
+  });
+
+  it("sends an API model as role_models, never as an Ollama lane route", () => {
+    expect(runRoleRoutes(table).coordinator).toBeUndefined();
+    expect(runRoleRoutes(table).architect?.engine_id).toBe("ollama");
+    expect(runRoleMap(table).coordinator).toBe("qwen4-max");
   });
 });

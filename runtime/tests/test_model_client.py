@@ -29,6 +29,7 @@ skip would have meant a test file that runs nowhere.
 import importlib.util
 import os
 import sys
+import types
 
 import pytest
 
@@ -60,6 +61,53 @@ from providers.model_client import (
 )
 
 GATEWAY_ID = "qwen/qwen3.8-flash"
+
+
+def test_pocketpal_custom_endpoint_resolves_as_openai_chat_completions():
+    """Memex must pass its custom provider root through to PocketPal unchanged."""
+    assert pk.resolve_endpoint(
+        "custom", "chat_completions", "http://192.168.2.55:8080/v1"
+    ) == ("chat_completions", "http://192.168.2.55:8080/v1")
+
+
+def test_selected_pocketpal_model_builds_client_for_its_custom_endpoint(monkeypatch):
+    """Exercise selection -> key lookup -> OpenAI-compatible client without phi installed."""
+    monkeypatch.setattr(reg, "provider_for", lambda _model: None)
+    monkeypatch.setattr(pk, "list_connected", lambda _uid: [{
+        "provider": "custom", "selected_models": ["qwen3.5-4b"],
+    }])
+
+    class KeyRecord:
+        def get_api_key(self):
+            return "pocketpal-test-key"
+
+        def endpoint(self):
+            return "chat_completions", "http://192.168.2.55:8080/v1"
+
+    monkeypatch.setattr(pk, "get_key", lambda _uid, _provider: KeyRecord())
+    observed = {}
+
+    class OpenAILike:
+        def __init__(self, **kwargs):
+            observed.update(kwargs)
+
+    modules = {
+        "phi": types.ModuleType("phi"),
+        "phi.model": types.ModuleType("phi.model"),
+        "phi.model.openai": types.ModuleType("phi.model.openai"),
+        "phi.model.openai.like": types.ModuleType("phi.model.openai.like"),
+    }
+    modules["phi.model.openai.like"].OpenAILike = OpenAILike
+    for name, module in modules.items():
+        monkeypatch.setitem(sys.modules, name, module)
+
+    client = model_client("qwen3.5-4b", "Justin")
+    assert isinstance(client, OpenAILike)
+    assert observed == {
+        "id": "qwen3.5-4b",
+        "api_key": "pocketpal-test-key",
+        "base_url": "http://192.168.2.55:8080/v1",
+    }
 
 
 @pytest.fixture

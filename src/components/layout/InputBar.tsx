@@ -1,3 +1,4 @@
+import { useShallow } from "zustand/react/shallow";
 import { useRef, useState, useCallback, useEffect } from "react";
 import { defaultRunPreferences, sessionScopeKey, useStore } from "../../lib/store";
 import { runRoleModels, runRoleRoutes, streamChat } from "../../lib/sse-stream";
@@ -267,11 +268,13 @@ export function InputBar({ extraFlags = {}, lockMode, lockModeLabel, placeholder
     mode: globalMode, setMode, createSession, featureFlags,
     addMessage, appendEvent, applyStreamBatch, updateMessageRunId, setMessageUsage,
     setStreaming, streamingSessions, stopStreams, activeSession, selectedModel, workspaceRunPreferences, cwd
-  } = useStore();
+  } = useStore(useShallow((s) => ({ mode: s.mode, setMode: s.setMode, createSession: s.createSession, featureFlags: s.featureFlags, addMessage: s.addMessage, appendEvent: s.appendEvent, applyStreamBatch: s.applyStreamBatch, updateMessageRunId: s.updateMessageRunId, setMessageUsage: s.setMessageUsage, setStreaming: s.setStreaming, streamingSessions: s.streamingSessions, stopStreams: s.stopStreams, activeSession: s.activeSession, selectedModel: s.selectedModel, workspaceRunPreferences: s.workspaceRunPreferences, cwd: s.cwd })));
 
   const availableModes = (modeOptions ?? CHAT_MODES).filter((m) => !(m === "research" && featureFlags?.research === false));
   const mode = lockMode ?? (availableModes.includes(globalMode) ? globalMode : (defaultMode ?? availableModes[0]));
-  const currentSession = activeSession(experience, workspaceKey);
+  // Only the id is needed while rendering; message history is read on demand so
+  // streamed chunks into this session do not redraw the composer.
+  const currentSessionId = useStore((s) => s.activeSession(experience, workspaceKey)?.id);
   const [visionAssistant, setVisionAssistant] = useState(() => {
     try { return localStorage.getItem("memex.visionAssistant") ?? ""; } catch { return ""; }
   });
@@ -292,7 +295,6 @@ export function InputBar({ extraFlags = {}, lockMode, lockModeLabel, placeholder
       });
     return () => controller.abort();
   }, [hasImages, selectedModel, visionAssistant]);
-  const currentSessionId = currentSession?.id;
   const streaming = currentSessionId ? !!streamingSessions[currentSessionId] : false;
   const stopStream = currentSessionId ? stopStreams[currentSessionId] : undefined;
   // Mid-run messages: only the Code agent can take steering; everything else interrupts.
@@ -363,12 +365,10 @@ export function InputBar({ extraFlags = {}, lockMode, lockModeLabel, placeholder
     useStore.getState().setWorkspaceDraft(gauntletDraftKey, gauntletBar);
   }, [gauntletDraftKey, gauntletBar]);
 
-  useEffect(() => {
-    const ta = textareaRef.current;
-    if (!ta) return;
-    ta.style.height = "auto";
-    ta.style.height = Math.min(ta.scrollHeight, 220) + "px";
-  }, [text]);
+  // The textarea grows with its text through CSS `field-sizing: content` (below).
+  // Measuring it here instead (height = auto, then read scrollHeight) forced a
+  // synchronous layout of the whole conversation on every keystroke, so typing
+  // slowed down in proportion to how long the open conversation was.
 
   useEffect(() => {
     if (!prefillText) return;
@@ -633,7 +633,17 @@ export function InputBar({ extraFlags = {}, lockMode, lockModeLabel, placeholder
     let streamFlushTimer: ReturnType<typeof setTimeout> | undefined;
     let contentDirty = false;
     let lastStreamSyncAt = Date.now();
+    let diagnosticRunId: string | undefined;
+    let lastBatchMetricAt = 0;
+    let batchCount = 0;
+    let batchEventCount = 0;
+    let maxBatchEvents = 0;
+    let maxApplyMs = 0;
+    let streamFlushScheduledAt = 0;
+    let maxFlushDelayMs = 0;
     const flushStreamUpdates = (syncNow = false) => {
+      if (streamFlushScheduledAt) maxFlushDelayMs = Math.max(maxFlushDelayMs, Date.now() - streamFlushScheduledAt);
+      streamFlushScheduledAt = 0;
       if (streamFlushTimer !== undefined) clearTimeout(streamFlushTimer);
       streamFlushTimer = undefined;
       if (pendingStreamEvents.length || contentDirty) {
@@ -641,7 +651,20 @@ export function InputBar({ extraFlags = {}, lockMode, lockModeLabel, placeholder
         const contentSnap = contentDirty ? accumulated : undefined;
         pendingStreamEvents = [];
         contentDirty = false;
+        const applyStarted = performance.now();
         applyStreamBatch(sessionId, assistantId, eventsBatch, contentSnap);
+        batchCount++;
+        batchEventCount += eventsBatch.length;
+        maxBatchEvents = Math.max(maxBatchEvents, eventsBatch.length);
+        maxApplyMs = Math.max(maxApplyMs, performance.now() - applyStarted);
+        if (diagnosticRunId && (syncNow || Date.now() - lastBatchMetricAt >= 1000)) {
+          void desktop()?.runs?.addEvent(diagnosticRunId, "status", {
+            type: "renderer_batch_timing", batches: batchCount, events: batchEventCount,
+            largestBatchEvents: maxBatchEvents, slowestApplyMs: Math.round(maxApplyMs * 100) / 100,
+            longestScheduledFlushDelayMs: maxFlushDelayMs,
+          });
+          lastBatchMetricAt = Date.now();
+        }
       }
       const now = Date.now();
       if (syncNow || now - lastStreamSyncAt >= 5000) {
@@ -653,7 +676,8 @@ export function InputBar({ extraFlags = {}, lockMode, lockModeLabel, placeholder
       pendingStreamEvents.push(event);
       contentDirty ||= contentChanged;
       if (streamFlushTimer === undefined) {
-        streamFlushTimer = setTimeout(() => flushStreamUpdates(false), 75);
+        streamFlushScheduledAt = Date.now();
+        streamFlushTimer = setTimeout(() => flushStreamUpdates(false), 32);
       }
     };
     // Create the durable contract before streaming. The hosted runtime gets a
@@ -738,6 +762,7 @@ export function InputBar({ extraFlags = {}, lockMode, lockModeLabel, placeholder
       currentProjectId: cwd ?? undefined,
       runMeta: { profile: "default" },
       onRunStarted: (runId) => {
+        diagnosticRunId = runId;
         updateMessageRunId(sessionId, assistantId, runId);
         if (handoffId && bridge?.gauntlet) {
           void bridge.gauntlet.patch(handoffId, { runId, phase: "scope", nextAction: "Coordinator is preparing the first builder handoff against the preserved quality bar." });
@@ -886,7 +911,7 @@ export function InputBar({ extraFlags = {}, lockMode, lockModeLabel, placeholder
 
     if (e.key === "ArrowUp" || e.key === "ArrowDown") {
       const textarea = textareaRef.current;
-      const userMessages = (currentSession?.messages ?? [])
+      const userMessages = (useStore.getState().activeSession(experience, workspaceKey)?.messages ?? [])
         .filter((m) => m.role === "user" && m.content?.trim())
         .map((m) => m.content);
 
@@ -1103,7 +1128,8 @@ export function InputBar({ extraFlags = {}, lockMode, lockModeLabel, placeholder
               onKeyDown={handleKeyDown}
               placeholder={disabledReason ?? (streaming ? (effectiveMidRun === "steer" ? "Steer the run… (Enter to steer, Esc to stop)" : "Type to interrupt… (Enter to interrupt, Esc to stop)") : placeholder ?? "Message Memex…")}
               rows={1}
-              className="memex-conversation-text flex-1 min-w-0 bg-transparent px-1 text-text resize-none focus:outline-none placeholder-faint min-h-[1.714rem] leading-relaxed"
+              style={{ fieldSizing: "content" } as React.CSSProperties}
+              className="memex-conversation-text flex-1 min-w-0 bg-transparent px-1 text-text resize-none focus:outline-none placeholder-faint min-h-[1.714rem] max-h-[220px] overflow-y-auto leading-relaxed"
             />
           </div>
           <div className="flex items-center justify-between mt-1.5">

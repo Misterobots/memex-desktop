@@ -269,9 +269,14 @@ export function ToolTerminal({ session, live = false }: { session: TerminalSessi
   const [visibleChars, setVisibleChars] = useState(8_000);
   const [copied, setCopied] = useState(false);
   const isRunning = live && (session.status === "running" || session.status === "approval");
+  const [readerExpanded, setReaderExpanded] = useState<boolean | null>(null);
+  const expanded = readerExpanded ?? isRunning;
   const output = session.output ?? "";
   const shownOutput = output.slice(0, visibleChars);
   const remaining = output.length - shownOutput.length;
+  const failureSummary = session.status === "failed"
+    ? (output.split("\n").filter(line => /(?:Error|Exception):/.test(line)).at(-1) ?? output.split("\n").find(line => line.trim()) ?? "Command failed").slice(0, 200)
+    : "";
 
   const copyText = async () => {
     try {
@@ -316,6 +321,13 @@ export function ToolTerminal({ session, live = false }: { session: TerminalSessi
           )}
           <button
             type="button"
+            aria-label="Toggle command details"
+            aria-expanded={expanded}
+            onClick={() => setReaderExpanded(!expanded)}
+            className="rounded px-1.5 py-0.5 text-xs text-muted hover:text-text"
+          >{expanded ? "Hide details" : "Show details"}</button>
+          <button
+            type="button"
             onClick={() => void copyText()}
             className="rounded px-1.5 py-0.5 font-sans text-[0.714rem] text-faint hover:bg-surface2 hover:text-text"
             aria-label="Copy terminal output"
@@ -325,9 +337,10 @@ export function ToolTerminal({ session, live = false }: { session: TerminalSessi
         </div>
       </div>
 
+      {failureSummary && !expanded && <p className="break-words px-3 py-2 text-xs text-red">{failureSummary}</p>}
       {/* Terminal body */}
-      <div className="space-y-1.5 px-3 py-2.5">
-        <div className="flex items-start gap-2 break-all leading-relaxed text-text">
+      <div hidden={!expanded} className="space-y-1.5 px-3 py-2.5">
+        <div className="flex max-h-40 overflow-auto items-start gap-2 break-all leading-relaxed text-text" aria-label="Command input">
           <span aria-hidden className="select-none font-bold text-accent">$</span>
           <span className="whitespace-pre-wrap">{session.commandLine}</span>
           {isRunning && (

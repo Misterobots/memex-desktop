@@ -146,6 +146,9 @@ export interface ManagedHarnessSettings {
   embedder?: EmbedderSetting;
   /** Path to a Python that has the harness's packages; empty means the app's own runtime folder. */
   python?: string;
+  /** Decision model that judges Code runs (the RL loop's verifier), served over `/v1/systemone`,
+   * e.g. { url: "http://host:11434/v1/systemone", model: "nimble" }. Absent: the LLM verifier. */
+  judge?: { url?: string; model?: string; mode?: "shadow" | "active" };
 }
 
 export interface AppConfig {
@@ -381,6 +384,15 @@ export class ConfigStore {
   }
 
   getEmbedder(): EmbedderSetting { return normalizeEmbedder(this.config.harness?.embedder); }
+
+  /** The decision-model judge, or undefined unless both its address and model are set. */
+  getJudge(): { url: string; model: string; mode: "shadow" | "active" } | undefined {
+    const url = (this.config.harness?.judge?.url ?? "").trim();
+    const model = (this.config.harness?.judge?.model ?? "").trim();
+    // Shadow unless explicitly made active: a new judge earns trust before it decides.
+    const mode = this.config.harness?.judge?.mode === "active" ? "active" : "shadow";
+    return url && model ? { url, model, mode } : undefined;
+  }
 
   /**
    * The address of the harness this app is running itself, while it runs. It is held only in memory and layered over the

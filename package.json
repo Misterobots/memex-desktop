@@ -1,16 +1,18 @@
 {
   "name": "memex-desktop",
-  "version": "0.1.198",
+  "version": "0.1.205",
   "description": "Memex Desktop — local-first AI development harness",
   "author": "Misterobots",
   "main": "dist-electron/main.js",
   "scripts": {
     "dev": "vite",
+    "prebuild": "node scripts/bump-version.mjs",
     "build": "vite build && electron-builder",
     "build:renderer": "vite build --config vite.config.ts",
     "build:electron": "vite build",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "prepackage": "node scripts/bump-version.mjs",
     "package": "npm run typecheck && npm run build:electron && electron-builder",
     "package:install:local": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/package-install-local.ps1",
     "start": "electron ."

@@ -27,7 +27,9 @@ export async function fetchRemoteSessions(): Promise<Session[]> {
       experience: session.experience ?? "chat",
       // Older/synced messages can arrive without an events array; every
       // renderer downstream (MessageBubble, etc.) assumes it's always present.
-      messages: session.messages.map((m) => ({ ...m, events: m.events ?? [] })),
+      // Copies pushed before the sync cap existed can hold thousands of events per
+      // turn; loading them whole made a cold-resumed session heavy from the start.
+      messages: session.messages.map((m) => ({ ...m, events: (m.events ?? []).slice(-SYNC_EVENTS_PER_MESSAGE) })),
     }));
   } catch {
     return [];
@@ -70,12 +72,32 @@ function schedulePush(id: string, pending: PendingPush, delayMs: number): void {
   }, delayMs);
 }
 
+/** Events kept per message in the runtime's copy — the same cap the local snapshot uses. */
+export const SYNC_EVENTS_PER_MESSAGE = 400;
+
+/**
+ * The conversation as pushed to the runtime. Pushes run every few seconds while a
+ * turn streams, and `JSON.stringify` of an untrimmed long Code session (thousands of
+ * events per turn) stalled the UI thread on each one — the lag that showed up only
+ * in long, resumed sessions. The runtime copy is a transcript backup (list/save/
+ * delete only; resume uses the harness checkpoints), so older events are not needed.
+ */
+export function syncPayload(session: Session): Session {
+  return {
+    ...session,
+    updatedAt: session.updatedAt ?? Date.now(),
+    messages: session.messages.map((message) => (message.events?.length ?? 0) > SYNC_EVENTS_PER_MESSAGE
+      ? { ...message, events: message.events.slice(-SYNC_EVENTS_PER_MESSAGE) }
+      : message),
+  };
+}
+
 async function performPush(id: string, pending: PendingPush): Promise<void> {
   // A newer local snapshot has replaced this retry; never let an older
   // in-flight request delete or reschedule the newer entry.
   if (pendingPushes.get(id) !== pending) return;
 
-  const payload = { ...pending.session, updatedAt: pending.session.updatedAt ?? Date.now() };
+  const payload = syncPayload(pending.session);
   try {
     const response = await apiFetch(`${getAgentRuntime()}/v1/conversations/${encodeURIComponent(id)}`, {
       method: "PUT",

@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useShallow } from "zustand/react/shallow";
+import { useEffect, useMemo, useState } from "react";
 import { sessionMatches, useStore } from "../../lib/store";
 import type { ExperienceId, Session } from "../../types/memex";
 
@@ -8,9 +9,12 @@ interface Props {
   newLabel?: string;
 }
 
-const sessionTime = (session: Session) => session.updatedAt ?? session.createdAt ?? 0;
+/** The only session fields this list draws. Message bodies are deliberately absent. */
+type SessionMeta = Pick<Session, "id" | "title" | "pinned" | "createdAt" | "updatedAt">;
 
-function recencyLabel(session: Session): string {
+const sessionTime = (session: SessionMeta) => session.updatedAt ?? session.createdAt ?? 0;
+
+function recencyLabel(session: SessionMeta): string {
   const elapsed = Math.max(0, Date.now() - sessionTime(session));
   if (elapsed < 60_000) return "just now";
   if (elapsed < 3_600_000) return `${Math.floor(elapsed / 60_000)}m ago`;
@@ -20,12 +24,21 @@ function recencyLabel(session: Session): string {
 
 export function SessionList({ experience = "chat", workspaceKey, newLabel = "New chat" }: Props) {
   const {
-    sessions, activeSession, setActiveSession, createSession, deleteSession, setSessionPinned, renameSession,
-  } = useStore();
-  const scoped = sessions
+    setActiveSession, createSession, deleteSession, setSessionPinned, renameSession,
+  } = useStore(useShallow((s) => ({ setActiveSession: s.setActiveSession, createSession: s.createSession, deleteSession: s.deleteSession, setSessionPinned: s.setSessionPinned, renameSession: s.renameSession })));
+  // Streaming rewrites `sessions` on every chunk, but this list only shows titles,
+  // pins and recency. Subscribe to a compact signature of those fields (recency to
+  // the minute, which is all the label shows) so message traffic leaves it alone.
+  const signature = useStore((s) => JSON.stringify(s.sessions
     .filter((session) => sessionMatches(session, experience, workspaceKey))
-    .sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)) || sessionTime(b) - sessionTime(a));
-  const activeSessionId = activeSession(experience, workspaceKey)?.id;
+    .map((session) => [session.id, session.title, Boolean(session.pinned), Math.floor(sessionTime(session) / 60_000)])));
+  const scoped = useMemo(() => useStore.getState().sessions
+    .filter((session) => sessionMatches(session, experience, workspaceKey))
+    .map(({ id, title, pinned, createdAt, updatedAt }): SessionMeta => ({ id, title, pinned, createdAt, updatedAt }))
+    .sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)) || sessionTime(b) - sessionTime(a)),
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- signature carries the store change
+  [signature, experience, workspaceKey]);
+  const activeSessionId = useStore((s) => s.activeSession(experience, workspaceKey)?.id);
   const [visibleCount, setVisibleCount] = useState(20);
   const [query, setQuery] = useState("");
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -36,7 +49,7 @@ export function SessionList({ experience = "chat", workspaceKey, newLabel = "New
   const filtered = query.trim()
     ? scoped.filter((session) => session.title.toLowerCase().includes(query.trim().toLowerCase()))
     : scoped;
-  const startRename = (session: Session) => {
+  const startRename = (session: SessionMeta) => {
     setEditingId(session.id);
     setEditingTitle(session.title);
   };
