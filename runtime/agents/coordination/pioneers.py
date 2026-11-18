@@ -1,4 +1,5 @@
 """Pioneer persona pool and perspective taxonomy for Lamport workers."""
+import threading
 
 WORKER_PIONEERS: dict[str, list[dict]] = {
     "researcher": [
@@ -127,3 +128,31 @@ def find_pioneer(identifier: str) -> dict | None:
 
     return None
 
+
+_active_lock = threading.Lock()
+_active_by_role: dict[str, dict[int, int]] = {}
+
+
+def claim_pioneer(identifier: str):
+    """Like find_pioneer, but concurrent workers of one role get different personas.
+
+    Returns (persona, release). A role key hands out the pool's personas in order
+    (the first worker keeps pool[0]), wrapping around when more workers are running
+    than the pool has names. Call release() when the worker finishes. A persona
+    asked for by name is returned as is.
+    """
+    found = find_pioneer(identifier)
+    ident = str(identifier or "").strip().lower()
+    pool = WORKER_PIONEERS.get(ident)
+    if not found or not pool:
+        return found, (lambda: None)
+    with _active_lock:
+        usage = _active_by_role.setdefault(ident, {})
+        index = min(range(len(pool)), key=lambda i: (usage.get(i, 0), i))
+        usage[index] = usage.get(index, 0) + 1
+
+    def release() -> None:
+        with _active_lock:
+            usage[index] = max(0, usage.get(index, 0) - 1)
+
+    return {**pool[index], "role": ident}, release

@@ -3,6 +3,7 @@ import { SettingsMenu } from "./SettingsMenu";
 import { toggleSidebarForLayout } from "../../lib/sidebar";
 import { isDesktop } from "../../lib/desktop";
 import { fmtTokens } from "../../lib/tokens";
+import { effectiveRuntimeStatus } from "../../lib/runtime-health";
 
 const DOT: Record<string, string> = {
   connected:    "bg-green",
@@ -48,7 +49,9 @@ export function StatusBar() {
   // Ollama endpoint are useful local capabilities, but they are optional: the
   // harness may route inference itself. Do not turn their absence into a
   // misleading global "Degraded" state.
-  const runtimeConnected = connections.agentRuntime === "connected";
+  const streamingSessions = useStore((s) => s.streamingSessions);
+  const runtimeStatus = effectiveRuntimeStatus(connections.agentRuntime, streamingSessions);
+  const runtimeConnected = runtimeStatus === "connected";
   const localServicesLimited = runtimeConnected && (
     connections.mempalace !== "connected" || connections.ollama !== "connected"
   );
@@ -82,7 +85,7 @@ export function StatusBar() {
           className="flex items-center gap-1.5 px-2 py-1 rounded-md hover:bg-surface transition-colors cursor-default"
           title={`runtime: ${connections.agentRuntime} · memory: ${connections.mempalace} · ollama: ${connections.ollama}`}
         >
-          <span className={`w-2 h-2 rounded-full ${runtimeConnected ? DOT.connected : connections.agentRuntime === "checking" ? DOT.checking : DOT.disconnected}`} />
+          <span className={`w-2 h-2 rounded-full ${runtimeConnected ? DOT.connected : runtimeStatus === "checking" ? DOT.checking : DOT.disconnected}`} />
           <span className="text-muted text-xs">
             {runtimeConnected ? (localServicesLimited ? "Connected · limited" : "Connected") : "Runtime unavailable"}
           </span>

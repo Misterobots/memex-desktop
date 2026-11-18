@@ -48,6 +48,7 @@ _SYNTHESIS_LEVELS = {"off": None, "conservative": 3, "balanced": 2, "aggressive"
 # scored by the per-turn reward, so a run that is going nowhere meets the stuck lever.
 _MAX_PLAN_CONTINUATIONS = 5
 _MAX_OFFER_CONTINUATIONS = 4
+_MAX_PARALLEL_TASKS = 3
 _MAX_LENGTH_CONTINUATIONS = int(os.getenv('MEMEX_DEV_HARNESS_MAX_LENGTH_CONTINUATIONS', '10'))
 _OFFER = re.compile(
     r"(would you like (me )?to|do you want me to|shall i|should i (go ahead|proceed|continue|start)|"
@@ -60,6 +61,40 @@ def _ends_with_offer(text: str) -> bool:
     """True when the reply closes by offering to do more instead of doing it."""
     tail = (text or "").strip()[-400:]
     return bool(tail) and bool(_OFFER.search(tail))
+
+
+async def _run_limited(slots, tool_executor, call):
+    """Run one tool call once a parallel slot is free."""
+    async with slots:
+        return await tool_executor(call.call_id, call.name, call.args)
+
+
+async def _timed_call(tool_executor, call, turn, trace_id):
+    started = time.monotonic()
+    raw = await tool_executor(call.call_id, call.name, call.args)
+    logger.info("[dev_tool] trace=%s turn=%d call=%s tool=%s elapsed_ms=%d",
+                trace_id, turn, call.call_id, call.name, round((time.monotonic() - started) * 1000))
+    return raw
+
+
+def _match_todo(items: list[dict], args) -> int | None:
+    """Index of the unfinished plan item a Task call most likely covers, if any."""
+    args = args if isinstance(args, dict) else {}
+    text = f"{args.get('description', '')} {str(args.get('prompt', ''))[:600]}"
+    words = lambda value: {w for w in re.findall(r"[a-z0-9]{4,}", str(value).lower())}
+    wanted = words(text)
+    best, best_score = None, 0.0
+    for index, item in enumerate(items):
+        if item.get("status") == "completed":
+            continue
+        own = words(item.get("content", ""))
+        shared = len(own & wanted)
+        if not own or shared < min(2, len(own)):
+            continue
+        score = shared / len(own)
+        if score >= 0.4 and score > best_score:
+            best, best_score = index, score
+    return best
 
 
 def _tool_output_failed(output: str, tool_name: str = "") -> bool:
@@ -202,6 +237,87 @@ class DevHarness:
         completed_pioneers = 0
         delegation_reminders = 0
         review = getattr(router, "review_progress", None)
+
+        todo_items: list[dict] = []
+        todo_note_due = False
+        task_todo: dict[str, int] = {}
+
+        def _advance_plan_for_task(call, finished):
+            """Move the plan item a Task covers to in-progress (start) or completed (finish)."""
+            nonlocal pending_todos, todos_done, todo_note_due
+            if not todo_items:
+                if finished and pending_todos:
+                    todo_note_due = True
+                return []
+            index = task_todo.get(call.call_id)
+            if index is None and not finished:
+                index = _match_todo(todo_items, call.args)
+                if index is not None:
+                    task_todo[call.call_id] = index
+            if index is None or index >= len(todo_items):
+                if finished and pending_todos:
+                    todo_note_due = True
+                return []
+            item = todo_items[index]
+            target = "completed" if finished else "in_progress"
+            if item.get("status") in (target, "completed"):
+                return []
+            item["status"] = target
+            pending_todos = [str(i.get("content", "")) for i in todo_items if i.get("status") != "completed"]
+            done_now = sum(1 for i in todo_items if i.get("status") == "completed")
+            signals.todos_completed += max(0, done_now - todos_done)
+            todos_done = done_now
+            return [StreamChunk(type="todo", content="", data={"todos": [dict(i) for i in todo_items]})]
+
+        async def finish_call(call, raw):
+            """Record one finished tool call: its UI events, result, evidence and plan progress."""
+            nonlocal pending_todos, todos_done, completed_pioneers, delegation_reminders
+            nonlocal batch_added_evidence, batch_only_failures, todo_items
+            if isinstance(raw, tuple):
+                output, extra_chunks = raw
+            else:
+                output, extra_chunks = raw, ()
+            for ec in extra_chunks:
+                if ec.type == "todo" and isinstance(ec.data, dict):
+                    items = [item for item in ec.data.get("todos", []) if isinstance(item, dict)]
+                    todo_items = [dict(item) for item in items]
+                    pending_todos = [str(item.get("content", "")) for item in items if item.get("status") != "completed"]
+                    done_now = sum(1 for item in items if item.get("status") == "completed")
+                    signals.todos_completed += max(0, done_now - todos_done)
+                    todos_done = done_now
+                if ec.type == "file_change":
+                    signals.files_changed += 1
+                yield ec
+            yield StreamChunk(
+                type="tool_result",
+                content=output,
+                tool_name=call.name,
+                tool_call_id=call.call_id,
+            )
+            tool_results.append(
+                ToolResult(call_id=call.call_id, name=call.name, output=output,
+                           is_error=_tool_output_failed(output, call.name))
+            )
+            failed = _tool_output_failed(output, call.name)
+            if call.name == "Task" and not failed:
+                completed_pioneers += 1
+                delegation_reminders = 0
+                for chunk in _advance_plan_for_task(call, True):
+                    yield chunk
+            batch_only_failures = batch_only_failures and failed
+            planning_call = call.name in {"TodoWrite", "todo_write"}
+            if not planning_call and tracker.repeated(call.name, call.args):
+                signals.repeated_calls += 1
+            if failed and not planning_call:
+                signals.failures.append((call.name, output))
+            if not failed and not planning_call:
+                facts = _evidence_facts(output)
+                if facts - seen_evidence:
+                    seen_evidence.update(facts)
+                    batch_added_evidence = True
+                    signals.new_evidence += 1
+
+
 
         async def process_review(answer=""):
             started = time.monotonic()
@@ -488,6 +604,9 @@ class DevHarness:
             tool_results: list[ToolResult] = []
             batch_added_evidence = False
             batch_only_failures = True
+            task_total = sum(1 for c in result.tool_calls if c.name == "Task")
+            task_slots = asyncio.Semaphore(_MAX_PARALLEL_TASKS)
+            deferred_tasks: list = []
             for call_index, call in enumerate(result.tool_calls):
                 if checkpoint is not None and not await checkpoint(
                     "recovery_required",
@@ -568,50 +687,29 @@ class DevHarness:
 
                 # tool_executor returns a str, or (str, [extra StreamChunks]) for
                 # harness tools that also emit UI events (e.g. TodoWrite -> todo).
-                tool_started = time.monotonic()
-                raw = await tool_executor(call.call_id, call.name, call.args)
-                logger.info("[dev_tool] trace=%s turn=%d call=%s tool=%s elapsed_ms=%d",
-                            trace_id, state.turn, call.call_id, call.name, round((time.monotonic() - tool_started) * 1000))
-                if isinstance(raw, tuple):
-                    output, extra_chunks = raw
-                else:
-                    output, extra_chunks = raw, ()
-                for ec in extra_chunks:
-                    if ec.type == "todo" and isinstance(ec.data, dict):
-                        items = [item for item in ec.data.get("todos", []) if isinstance(item, dict)]
-                        pending_todos = [str(item.get("content", "")) for item in items if item.get("status") != "completed"]
-                        done_now = sum(1 for item in items if item.get("status") == "completed")
-                        signals.todos_completed += max(0, done_now - todos_done)
-                        todos_done = done_now
-                    if ec.type == "file_change":
-                        signals.files_changed += 1
-                    yield ec
-                yield StreamChunk(
-                    type="tool_result",
-                    content=output,
-                    tool_name=call.name,
-                    tool_call_id=call.call_id,
-                )
-                tool_results.append(
-                    ToolResult(call_id=call.call_id, name=call.name, output=output,
-                               is_error=_tool_output_failed(output, call.name))
-                )
-                failed = _tool_output_failed(output, call.name)
-                if call.name == "Task" and not failed:
-                    completed_pioneers += 1
-                    delegation_reminders = 0
-                batch_only_failures = batch_only_failures and failed
-                planning_call = call.name in {"TodoWrite", "todo_write"}
-                if not planning_call and tracker.repeated(call.name, call.args):
-                    signals.repeated_calls += 1
-                if failed and not planning_call:
-                    signals.failures.append((call.name, output))
-                if not failed and not planning_call:
-                    facts = _evidence_facts(output)
-                    if facts - seen_evidence:
-                        seen_evidence.update(facts)
-                        batch_added_evidence = True
-                        signals.new_evidence += 1
+                if call.name == "Task":
+                    for chunk in _advance_plan_for_task(call, False):
+                        yield chunk
+                if call.name == "Task" and task_total > 1:
+                    # Several Task calls in one turn run side by side (bounded); their results
+                    # are collected in call order once the whole batch has been approved.
+                    deferred_tasks.append((call, asyncio.ensure_future(_run_limited(task_slots, tool_executor, call))))
+                    continue
+                raw = await _timed_call(tool_executor, call, state.turn, trace_id)
+                async for chunk in finish_call(call, raw):
+                    yield chunk
+
+            try:
+                for call, future in deferred_tasks:
+                    raw = await future
+                    async for chunk in finish_call(call, raw):
+                        yield chunk
+            finally:
+                for _, future in deferred_tasks:
+                    if not future.done():
+                        future.cancel()
+            order = {c.call_id: i for i, c in enumerate(result.tool_calls)}
+            tool_results.sort(key=lambda r: order.get(r.call_id, 0))
 
             history.add_tool_results(tool_results)
             process_evidence.extend({"call_id": item.call_id, "tool": item.name, "failed": item.is_error,
@@ -619,6 +717,10 @@ class DevHarness:
                                      "output": item.output if len(item.output) <= 1800 else item.output[:1000] + "\n[Excerpt truncated; full tool result remains in solver history]\n" + item.output[-800:]}
                                     for item in tool_results)
             process_evidence = process_evidence[-8:]
+            if todo_note_due and not signals.failures:
+                todo_note_due = False
+                history.add_user(_REMINDER_NOTE + "A delegated Task finished. Update TodoWrite now: mark the plan item it "
+                                 "covered completed and the next one in_progress, then continue.")
             if signals.failures:
                 from dev_harness.progress import failure_summary
                 history.add_user("The last tool failed: " + failure_summary(signals.failures[-1][1])

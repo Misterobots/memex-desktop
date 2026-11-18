@@ -25,8 +25,26 @@ def test_verifier_requires_known_evidence_references():
 def test_verifier_does_not_accept_without_final_answer():
     with pytest.raises(ValueError):
         verify_process(Provider(verdict('accept')), 'task', 'request', [{'call_id': 'call1'}])
-    with pytest.raises(ValueError):
-        verify_process(Provider(verdict()), 'task', 'request', [{'call_id': 'call1'}], 'Claimed done')
+
+
+def test_final_answer_progress_is_read_as_accept_with_evidence_and_correct_without():
+    evidence = [{'call_id': 'call1', 'output': 'same bytes'}]
+    accepted = verify_process(Provider(verdict('progress')), 'task', 'request', evidence, 'Claimed done')
+    assert accepted.decision == 'accept' and accepted.evidence_ids == ['call1']
+    corrected = verify_process(Provider(verdict('progress', ids=['invented'])), 'task', 'request', evidence, 'Claimed done')
+    assert corrected.decision == 'correct' and corrected.next_action and corrected.evidence_ids == []
+    blank = verdict('progress', ids=[]); blank['next_action'] = ''
+    assert verify_process(Provider(blank), 'task', 'request', evidence, 'Claimed done').next_action
+
+
+def test_final_answer_prompt_asks_for_accept_or_correct_only():
+    seen = {}
+    class Capture(Provider):
+        def chat_with_tools(self, history, tools):
+            seen['system'] = history.system
+            return super().chat_with_tools(history, tools)
+    verify_process(Capture(verdict('accept')), 'task', 'request', [{'call_id': 'call1'}], 'Done')
+    assert 'accept or correct only' in seen['system']
 
 def test_final_review_accepts_only_a_supported_candidate():
     result = verify_process(Provider(verdict('accept')), 'task', 'request', [{'call_id': 'call1'}], 'Observed supported result')

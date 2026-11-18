@@ -34,7 +34,12 @@ export function runEventTypeForSSE(event: SSEEvent): RunEventType {
   if (rawType === "memory_read") return "memory_read";
   if (rawType === "memory_write") return "memory_write";
   if (rawType === "file_change") return "file_write";
-  if (rawType === "error" || /^Error:/.test(event.content)) return "error";
+  if (rawType === "error") return "error";
+  // A log line that merely starts with "Error:" is still an error entry in the
+  // inspector, but streamed answer text, tool output and status text can
+  // legitimately begin with those characters (a model quoting
+  // `Error: ${err.message}` from source) and are not runtime errors.
+  if (event.type === "log" && /^Error:/.test(event.content)) return "error";
   if (event.type === "message" || event.type === "response" || event.type === "thought") return "message_chunk";
   return "status";
 }
@@ -368,7 +373,9 @@ For your own tool calls (read_file, edit_file, write_file, run_command), always 
         if (normalized) {
           opts.onEvent(normalized);
           const runEventType = runEventTypeForSSE(normalized);
-          if (runEventType === "error") {
+          // Only an explicit runtime error event fails the stream. Content that
+          // merely looks like an error must never fail a run that completes.
+          if (runEventType === "error" && normalized.data?.type === "error") {
             runtimeStreamError = new Error(normalized.content || "Agent runtime reported an error.");
           }
           const rawDeltaType = typeof normalized.data?.type === "string" ? normalized.data.type : "";
@@ -492,6 +499,7 @@ For your own tool calls (read_file, edit_file, write_file, run_command), always 
     };
   }
 
+  let fetchCompleted = false;
   fetch((() => { let b = getAgentRuntime().trim().replace(/\/$/, ""); if (b.endsWith("/v1/chat/completions") || b.endsWith("/chat/completions")) return b; if (b.endsWith("/v1")) return `${b}/chat/completions`; return `${b}/v1/chat/completions`; })(), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -516,9 +524,13 @@ For your own tool calls (read_file, edit_file, write_file, run_command), always 
 
       recordRunEvent("done", { status: "done" });
       if (runId) bridge?.runs?.end(runId, "done");
+      fetchCompleted = true;
       opts.onDone();
     })
     .catch((err) => {
+      // A failure after the stream already completed successfully must not
+      // add an error to a finished reply.
+      if (fetchCompleted) return;
       if (err.name !== "AbortError") {
         recordRunEvent("error", { message: err instanceof Error ? err.message : String(err) });
         if (runId) bridge?.runs?.end(runId, "error");

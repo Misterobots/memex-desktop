@@ -117,6 +117,39 @@ describe("streamChat terminal errors", () => {
     expect(onDone).not.toHaveBeenCalled();
   });
 
+  it("does not fail a completed run whose streamed text starts with 'Error: ${'", async () => {
+    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(streamedResponse({
+      choices: [{ delta: { content: "Error: ${" } }],
+    }))));
+    const onDone = vi.fn();
+    const onError = vi.fn();
+    streamChat({
+      messages: [{ role: "user", content: "show the code" }],
+      mode: "code",
+      modeFlags: { dev_mode: true },
+      model: "gemma4:26b",
+      onEvent: vi.fn(), onDone, onError,
+    });
+    await vi.waitFor(() => expect(onDone).toHaveBeenCalledTimes(1));
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  it("does not report an error raised after onDone already ran", async () => {
+    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(streamedResponse({ choices: [{ delta: { content: "ok" } }] }))));
+    const onError = vi.fn();
+    const onDone = vi.fn(() => { throw new Error("late failure in done handler"); });
+    streamChat({
+      messages: [{ role: "user", content: "try" }],
+      mode: "chat",
+      modeFlags: {},
+      model: "gemma4:26b",
+      onEvent: vi.fn(), onDone, onError,
+    });
+    await vi.waitFor(() => expect(onDone).toHaveBeenCalledTimes(1));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(onError).not.toHaveBeenCalled();
+  });
+
   it("still marks a normal empty stream as done", async () => {
     vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(streamedResponse({ choices: [{ delta: { content: "" } }] }))));
     const onDone = vi.fn();

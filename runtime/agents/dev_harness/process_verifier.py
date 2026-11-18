@@ -47,7 +47,8 @@ def verify_process(provider, objective, current_request, evidence, answer="", pr
         "Compare previous_reviews: do not repeatedly certify the same investigation or prescribe the same failed correction. "
         "Explain what changed since the prior judgment; if nothing relevant changed, use correct. "
         "A candidate answer may report an honest blocker; do not require fabricated success. "
-        "Return only a JSON object with decision (progress, correct, blocked, or accept), reason, "
+        "Return only a JSON object with decision (progress, correct, blocked, or accept; when candidate_answer "
+        "is present, use accept or correct only, never progress), reason, "
         "next_action (a concrete discriminating check or changed approach), and evidence_ids (tool call IDs). "
         "Use accept only for a candidate answer supported by the evidence. Cite at least one supplied ID "
         "Use blocked ONLY for a demonstrated external dependency requiring user input or unavailable access, "
@@ -87,11 +88,20 @@ def verify_process(provider, objective, current_request, evidence, answer="", pr
     # Keep the real citations and drop invented ones; a judgment that cites nothing
     # real is still refused below when it claims progress or acceptance.
     ids = [item for item in ids if isinstance(item, str) and item in valid_ids]
-    if records and decision in {"progress", "accept"} and not ids:
-        raise ValueError("Verifier supplied no evidence references")
     reason, action = value.get("reason"), value.get("next_action")
     if not isinstance(reason, str) or not reason.strip() or not isinstance(action, str):
         raise ValueError("Incomplete verifier judgment")
+    if answer and decision == "progress":
+        # "Progress" is a mid-task judgment; models still use it when checking a final
+        # answer. Read it as the nearest final-answer verdict instead of failing the check.
+        if ids or not records:
+            decision = "accept"
+        else:
+            decision = "correct"
+            reason = "The answer cites no recorded evidence. " + reason.strip()
+            action = action.strip() or "Support the answer with evidence from the tool results, or run the check that would."
+    if records and decision in {"progress", "accept"} and not ids:
+        raise ValueError("Verifier supplied no evidence references")
     if decision == "correct" and not action.strip():
         raise ValueError("Correction has no next action")
     if decision == "blocked" and not (
@@ -108,6 +118,4 @@ def verify_process(provider, objective, current_request, evidence, answer="", pr
         action = action.strip() or "Choose a discriminating check that can establish a new task-relevant fact instead of reprinting the same observations."
     if not answer and decision == "accept":
         raise ValueError("Verifier accepted without a candidate answer")
-    if answer and decision == "progress":
-        raise ValueError("Final answer requires an acceptance or correction judgment")
     return ProcessVerdict(decision, reason[:1200], action[:1200], ids)

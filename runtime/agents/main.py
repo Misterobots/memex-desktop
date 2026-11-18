@@ -1961,183 +1961,188 @@ async def _run_subagent(uid: str, model: str, description: str, prompt: str,
     from dev_harness.history import History, UserMessage, StreamChunk
     from dev_harness.loop import DevHarness
     from dev_harness.router import ModelRouter
-    from coordination.pioneers import find_pioneer
     from coordination.frameworks import framework_prompt_block
+    from coordination.pioneers import claim_pioneer
+    from dev_harness.report_summary import report_summary
 
     sub_type = subagent_type or "general"
-    pinfo = find_pioneer(sub_type)
-    if not pinfo:
-        pinfo = {
-            "name": sub_type.title() if sub_type else "General",
-            "full_name": sub_type.title() if sub_type else "General Assistant",
-            "motto": "Simplicity and precision in execution.",
-            "role": sub_type or "general",
-        }
-    p_name = pinfo["name"]
-    p_full = pinfo["full_name"]
-    p_motto = pinfo.get("motto", "")
-    p_role = pinfo.get("role", "general")
-
-    sys_parts = [
-        f"You are {p_full} ({p_role}), an autonomous subagent supporting the lead engineer in /workspace.",
-    ]
-    if p_motto:
-        sys_parts.append(f'Guiding principle: "{p_motto}"')
-    if framework:
-        fw_block = framework_prompt_block(framework)
-        if fw_block:
-            sys_parts.append(fw_block)
-    sys_parts.append(
-        "You are operating directly in the project workspace (/workspace). You have sandbox tools "
-        "(read_file, write_file, edit_file, list_directory, glob, grep, run_command, git, TodoWrite). "
-        "Complete the delegated task autonomously, then end with a concise summary of what you did and any findings "
-        "the parent agent needs. You cannot spawn further subagents."
-    )
-    sys = "\n\n".join(sys_parts)
-    child_history = History(system=sys, turns=[UserMessage(prompt or description or "")])
-
+    # Concurrent workers of one role get different personas from the pool.
+    pinfo, release_persona = claim_pioneer(sub_type)
     try:
-        primary, targets = _build_dev_providers(model, uid)
-    except Exception as e:
-        return f"Subagent could not start: {e}", []
-    child_router = ModelRouter(primary=primary, escalation_targets=targets)
-    # No Task tool for the child — hard depth cap of 1.
-    child_tools = [t for t in DEV_TOOL_DEFINITIONS if t["function"]["name"] != "Task"]
+        if not pinfo:
+            pinfo = {
+                "name": sub_type.title() if sub_type else "General",
+                "full_name": sub_type.title() if sub_type else "General Assistant",
+                "motto": "Simplicity and precision in execution.",
+                "role": sub_type or "general",
+            }
+        p_name = pinfo["name"]
+        p_full = pinfo["full_name"]
+        p_motto = pinfo.get("motto", "")
+        p_role = pinfo.get("role", "general")
 
-    async def _child_exec(cid, tname, targs):
-        if tname == "TodoWrite":
-            res, _ = _handle_todowrite(targs)
-            return res
-        if tname == "run_command":
-            from dev_harness.install_guard import SUBAGENT_REFUSAL, is_install_command
-            if is_install_command(str((targs or {}).get("command", ""))):
-                return SUBAGENT_REFUSAL
-        loop = _asyncio.get_event_loop()
-        result, fcs = await loop.run_in_executor(None, _exec_with_sink, tname, targs, container_name)
-        if fcs:
-            return result, [StreamChunk(type="file_change", data=e["content"]) for e in fcs]
-        return result
+        sys_parts = [
+            f"You are {p_full} ({p_role}), an autonomous subagent supporting the lead engineer in /workspace.",
+        ]
+        if p_motto:
+            sys_parts.append(f'Guiding principle: "{p_motto}"')
+        if framework:
+            fw_block = framework_prompt_block(framework)
+            if fw_block:
+                sys_parts.append(fw_block)
+        sys_parts.append(
+            "You are operating directly in the project workspace (/workspace). You have sandbox tools "
+            "(read_file, write_file, edit_file, list_directory, glob, grep, run_command, git, TodoWrite). "
+            "Complete the delegated task autonomously, then end with a concise summary of what you did and any findings "
+            "the parent agent needs. You cannot spawn further subagents."
+        )
+        sys = "\n\n".join(sys_parts)
+        child_history = History(system=sys, turns=[UserMessage(prompt or description or "")])
 
-    agent = f"{p_name} ({p_role})"
-    worker_id = f"subagent_{p_name.lower().replace(' ', '_')}_{int(time.time() * 1000) % 10000}"
-    emitted: list = [StreamChunk(type="agent_event",
-                                 content=f"Started: {_brief(description or prompt, 120)}",
-                                 agent_name=agent,
-                                 pioneer_name=p_name,
-                                 event_type="status",
-                                 data={
-                                     "worker_id": worker_id,
-                                     "pioneer_name": p_name,
-                                     "pioneer_full_name": p_full,
-                                     "pioneer_motto": p_motto,
-                                     "role": p_role,
-                                     "framework": framework or "",
-                                     "task": description or prompt,
-                                     "status": "running",
-                                     "parent_worker_id": "lead_agent",
-                                 })]
-    if event_sink is not None:
-        for initial_event in emitted:
-            event_sink(initial_event)
-        emitted.clear()
+        try:
+            primary, targets = _build_dev_providers(model, uid)
+        except Exception as e:
+            return f"Subagent could not start: {e}", []
+        child_router = ModelRouter(primary=primary, escalation_targets=targets)
+        # No Task tool for the child — hard depth cap of 1.
+        child_tools = [t for t in DEV_TOOL_DEFINITIONS if t["function"]["name"] != "Task"]
 
-    def _emit(chunk):
+        async def _child_exec(cid, tname, targs):
+            if tname == "TodoWrite":
+                res, _ = _handle_todowrite(targs)
+                return res
+            if tname == "run_command":
+                from dev_harness.install_guard import SUBAGENT_REFUSAL, is_install_command
+                if is_install_command(str((targs or {}).get("command", ""))):
+                    return SUBAGENT_REFUSAL
+            loop = _asyncio.get_event_loop()
+            result, fcs = await loop.run_in_executor(None, _exec_with_sink, tname, targs, container_name)
+            if fcs:
+                return result, [StreamChunk(type="file_change", data=e["content"]) for e in fcs]
+            return result
+
+        agent = f"{p_name} ({p_role})"
+        worker_id = f"subagent_{p_name.lower().replace(' ', '_')}_{int(time.time() * 1000) % 10000}"
+        emitted: list = [StreamChunk(type="agent_event",
+                                     content=f"Started: {_brief(description or prompt, 120)}",
+                                     agent_name=agent,
+                                     pioneer_name=p_name,
+                                     event_type="status",
+                                     data={
+                                         "worker_id": worker_id,
+                                         "pioneer_name": p_name,
+                                         "pioneer_full_name": p_full,
+                                         "pioneer_motto": p_motto,
+                                         "role": p_role,
+                                         "framework": framework or "",
+                                         "task": description or prompt,
+                                         "status": "running",
+                                         "parent_worker_id": "lead_agent",
+                                     })]
         if event_sink is not None:
-            event_sink(chunk)
-        else:
-            emitted.append(chunk)
+            for initial_event in emitted:
+                event_sink(initial_event)
+            emitted.clear()
 
-    parts: list[str] = []
-    streamed_text_chars = 0
-    worker_event_data = {
-        "worker_id": worker_id, "pioneer_name": p_name, "role": p_role,
-        "framework": framework or "",
-        "status": "running",
-    }
-    try:
-        async for ch in DevHarness(max_iterations=_MAX_SUBAGENT_ITERS).run(
-            child_history, child_tools, _child_exec, child_router, gate=gate
-        ):
-            if ch.type == "error":
-                raise RuntimeError(ch.content or "Child agent reported an error")
-            if ch.type == "generation_delta":
-                # Preserve the provider channels separately for desktop rendering.
-                delta = ch.data if isinstance(ch.data, dict) else {}
-                text = delta.get("text")
-                if delta.get("channel") == "text" and isinstance(text, str) and text:
-                    streamed_text_chars += len(text)
-                    _emit(StreamChunk(
-                        type="agent_event", content=text, agent_name=agent,
-                        pioneer_name=p_name, event_type="progress",
-                        data=worker_event_data.copy(),
-                    ))
-                elif delta.get("channel") == "thinking" and isinstance(text, str) and text:
-                    _emit(StreamChunk(
-                        type="generation_delta", agent_name=agent, pioneer_name=p_name,
-                        data={**worker_event_data, "channel": "thinking", "text": text},
-                    ))
-            elif ch.type == "content":
-                parts.append(ch.content)
-                duplicate = min(streamed_text_chars, len(ch.content))
-                streamed_text_chars -= duplicate
-                remainder = ch.content[duplicate:]
-                if remainder:
-                    _emit(StreamChunk(
-                        type="agent_event", content=remainder, agent_name=agent,
-                        pioneer_name=p_name, event_type="progress",
-                        data=worker_event_data.copy(),
-                    ))
-            elif ch.type == "tool_start":
-                _emit(StreamChunk(type="agent_event",
-                                           content=f"{ch.tool_name}({_brief(ch.tool_input)})",
-                                           agent_name=agent,
-                                           pioneer_name=p_name,
-                                           event_type="tool",
-                                           data={**worker_event_data,
-                                                 "tool_name": ch.tool_name,
-                                                 "tool_input": ch.tool_input,
-                                                 "tool_call_id": ch.tool_call_id}))
-            elif ch.type == "tool_result":
-                _emit(StreamChunk(type="agent_event", content=_brief(ch.content, 200),
-                                           agent_name=agent,
-                                           pioneer_name=p_name,
-                                           event_type="tool_result",
-                                           data={**worker_event_data,
-                                                 "tool_name": ch.tool_name,
-                                                 "tool_output": ch.content,
-                                                 "tool_call_id": ch.tool_call_id}))
-            elif ch.type == "file_change":
-                _emit(ch)  # forward edits so diffs/chips render in parent
-            elif ch.type == "agent_event":
-                _emit(ch)  # child escalation notices
-    except Exception as e:
-        logger.error(f"[dev_harness] subagent failed: {e}", exc_info=True)
-        _emit(StreamChunk(type="agent_event", content=f"Subagent error: {e}",
+        def _emit(chunk):
+            if event_sink is not None:
+                event_sink(chunk)
+            else:
+                emitted.append(chunk)
+
+        parts: list[str] = []
+        streamed_text_chars = 0
+        worker_event_data = {
+            "worker_id": worker_id, "pioneer_name": p_name, "role": p_role,
+            "framework": framework or "",
+            "status": "running",
+        }
+        try:
+            async for ch in DevHarness(max_iterations=_MAX_SUBAGENT_ITERS).run(
+                child_history, child_tools, _child_exec, child_router, gate=gate
+            ):
+                if ch.type == "error":
+                    raise RuntimeError(ch.content or "Child agent reported an error")
+                if ch.type == "generation_delta":
+                    # Preserve the provider channels separately for desktop rendering.
+                    delta = ch.data if isinstance(ch.data, dict) else {}
+                    text = delta.get("text")
+                    if delta.get("channel") == "text" and isinstance(text, str) and text:
+                        streamed_text_chars += len(text)
+                        _emit(StreamChunk(
+                            type="agent_event", content=text, agent_name=agent,
+                            pioneer_name=p_name, event_type="progress",
+                            data=worker_event_data.copy(),
+                        ))
+                    elif delta.get("channel") == "thinking" and isinstance(text, str) and text:
+                        _emit(StreamChunk(
+                            type="generation_delta", agent_name=agent, pioneer_name=p_name,
+                            data={**worker_event_data, "channel": "thinking", "text": text},
+                        ))
+                elif ch.type == "content":
+                    parts.append(ch.content)
+                    duplicate = min(streamed_text_chars, len(ch.content))
+                    streamed_text_chars -= duplicate
+                    remainder = ch.content[duplicate:]
+                    if remainder:
+                        _emit(StreamChunk(
+                            type="agent_event", content=remainder, agent_name=agent,
+                            pioneer_name=p_name, event_type="progress",
+                            data=worker_event_data.copy(),
+                        ))
+                elif ch.type == "tool_start":
+                    _emit(StreamChunk(type="agent_event",
+                                               content=f"{ch.tool_name}({_brief(ch.tool_input)})",
+                                               agent_name=agent,
+                                               pioneer_name=p_name,
+                                               event_type="tool",
+                                               data={**worker_event_data,
+                                                     "tool_name": ch.tool_name,
+                                                     "tool_input": ch.tool_input,
+                                                     "tool_call_id": ch.tool_call_id}))
+                elif ch.type == "tool_result":
+                    _emit(StreamChunk(type="agent_event", content=_brief(ch.content, 200),
+                                               agent_name=agent,
+                                               pioneer_name=p_name,
+                                               event_type="tool_result",
+                                               data={**worker_event_data,
+                                                     "tool_name": ch.tool_name,
+                                                     "tool_output": ch.content,
+                                                     "tool_call_id": ch.tool_call_id}))
+                elif ch.type == "file_change":
+                    _emit(ch)  # forward edits so diffs/chips render in parent
+                elif ch.type == "agent_event":
+                    _emit(ch)  # child escalation notices
+        except Exception as e:
+            logger.error(f"[dev_harness] subagent failed: {e}", exc_info=True)
+            _emit(StreamChunk(type="agent_event", content=f"Subagent error: {e}",
+                                       agent_name=agent,
+                                       pioneer_name=p_name,
+                                       event_type="error",
+                                       data={
+                                           "worker_id": worker_id,
+                                           "pioneer_name": p_name,
+                                           "role": p_role,
+                                           "status": "failed",
+                                       }))
+            return f"Subagent ({p_name}) failed: {e}", emitted
+
+        summary = "".join(parts).strip() or "(subagent produced no summary)"
+        _emit(StreamChunk(type="agent_event", content=f"Finished: {report_summary(summary, 120) or _brief(summary, 120)}",
                                    agent_name=agent,
                                    pioneer_name=p_name,
-                                   event_type="error",
+                                   event_type="status",
                                    data={
                                        "worker_id": worker_id,
                                        "pioneer_name": p_name,
                                        "role": p_role,
-                                       "status": "failed",
+                                       "framework": framework or "",
+                                       "status": "completed",
+                                       "output": summary,
                                    }))
-        return f"Subagent ({p_name}) failed: {e}", emitted
-
-    summary = "".join(parts).strip() or "(subagent produced no summary)"
-    _emit(StreamChunk(type="agent_event", content=f"Finished: {_brief(summary, 120)}",
-                               agent_name=agent,
-                               pioneer_name=p_name,
-                               event_type="status",
-                               data={
-                                   "worker_id": worker_id,
-                                   "pioneer_name": p_name,
-                                   "role": p_role,
-                                   "framework": framework or "",
-                                   "status": "completed",
-                                   "output": summary,
-                               }))
-    return summary, emitted
+        return summary, emitted
+    finally:
+        release_persona()
 
 
 # ---------------------------------------------------------------------------
