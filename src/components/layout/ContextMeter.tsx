@@ -41,7 +41,7 @@ export const ContextMeter = memo(function ContextMeter() {
   // Latest turn's prompt size ≈ current context occupancy.
   const used = [...(session?.messages ?? [])].reverse().find((m) => m.usage)?.usage?.promptTokens ?? 0;
 
-  if (!win || used === 0) return null;
+  if (!win) return null;
 
   const pct  = Math.min(100, (used / win) * 100);
   const warn = pct >= 80;
@@ -91,16 +91,18 @@ export const ContextMeter = memo(function ContextMeter() {
     <div ref={ref} className="relative">
       <button
         onClick={() => setOpen((o) => !o)}
-        className="flex items-center gap-1.5 px-2 py-1 text-xs text-muted hover:text-text hover:bg-surface2/60 rounded-md transition-colors"
-        title={`Context: ${used.toLocaleString()} / ${win.toLocaleString()} tokens (${pct.toFixed(0)}%) — tap to compact`}
+        className="flex h-7 items-center gap-1.5 rounded-md border border-border/60 px-2 text-xs text-muted hover:bg-surface2/60 hover:text-text transition-colors"
+        aria-label={`Context window ${pct.toFixed(0)}% used`}
+        title={`Context: ${used.toLocaleString()} / ${win.toLocaleString()} tokens (${pct.toFixed(0)}%, ${fmtTokens(used)}/${fmtTokens(win)}) — tap to compact`}
       >
-        <span className="relative inline-block w-10 h-1 rounded-full bg-surface2 overflow-hidden">
+        <span className="text-faint">ctx</span>
+        <span className="relative inline-block w-8 h-1 rounded-full bg-surface2 overflow-hidden">
           <span
             className={`absolute inset-y-0 left-0 rounded-full ${warn ? "bg-yellow" : "bg-accent"}`}
             style={{ width: `${Math.max(3, pct)}%` }}
           />
         </span>
-        <span className="font-mono">{fmtTokens(used)}/{fmtTokens(win)}</span>
+        <span className={`font-mono tabular-nums ${warn ? "text-yellow" : ""}`}>{pct.toFixed(0)}%</span>
       </button>
 
       {open && (

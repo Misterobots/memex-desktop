@@ -19,7 +19,7 @@ import { MODE_FLAGS, MODE_LABELS, type AppTab, type ExperienceId, type MemexMode
 import { ModelPickerPopover } from "./ModelPickerPopover";
 import { ContextMeter } from "./ContextMeter";
 import { RunControls } from "../chat/VerbosityControl";
-import { useDismiss } from "../../lib/use-dismiss";
+import { RunStatusBar } from "../chat/RunStatusBar";
 import { loadMidRunAction, saveMidRunAction, sendSteer, type MidRunAction } from "../../lib/dev-steer-api";
 
 /** General conversation intentionally excludes production-only Gauntlet work. */
@@ -300,19 +300,39 @@ export function InputBar({ extraFlags = {}, lockMode, lockModeLabel, placeholder
   // Mid-run messages: only the Code agent can take steering; everything else interrupts.
   const canSteer = !!extraFlags.dev_mode;
   const [midRunAction, setMidRunAction] = useState<MidRunAction>(loadMidRunAction);
-  const [midRunMenu, setMidRunMenu] = useState(false);
-  const midRunRef = useRef<HTMLDivElement>(null);
-  useDismiss(midRunMenu, useCallback(() => setMidRunMenu(false), []), midRunRef);
   const [steerNotice, setSteerNotice] = useState("");
   const resubmitAfterStop = useRef(false);
-  const effectiveMidRun: MidRunAction = canSteer ? midRunAction : "interrupt";
-  const submitRef = useRef<() => void>(() => {});
+  const effectiveMidRun: MidRunAction = !canSteer && midRunAction === "steer" ? "interrupt" : midRunAction;
+  const submitRef = useRef<(override?: { text: string }) => void>(() => {});
+  // "Queue next": messages held in the renderer until the active run finishes.
+  const [queued, setQueued] = useState<Array<{ id: string; sessionId: string; text: string }>>([]);
+  const queuedRef = useRef(queued);
+  queuedRef.current = queued;
+  const sessionQueue = queued.filter((item) => item.sessionId === currentSessionId);
+  const [inputFocused, setInputFocused] = useState(false);
+  const wasStreaming = useRef<{ id?: string; streaming: boolean }>({ id: currentSessionId, streaming });
   useEffect(() => {
-    if (!streaming && resubmitAfterStop.current) {
+    const previous = wasStreaming.current;
+    wasStreaming.current = { id: currentSessionId, streaming };
+    if (streaming) return;
+    if (resubmitAfterStop.current) {
       resubmitAfterStop.current = false;
       submitRef.current();
+      return;
     }
-  }, [streaming]);
+    // The run in this conversation just finished: send the first queued message.
+    if (previous.streaming && previous.id === currentSessionId) {
+      const next = queuedRef.current.find((item) => item.sessionId === currentSessionId);
+      if (next) {
+        setQueued((items) => items.filter((item) => item.id !== next.id));
+        submitRef.current({ text: next.text });
+      }
+    }
+  }, [streaming, currentSessionId]);
+  const runStatusEvents = useStore((s) => {
+    const last = s.activeSession?.(experience, workspaceKey)?.messages.at(-1);
+    return last?.role === "assistant" ? last.events : undefined;
+  });
   const runPreferences = workspaceRunPreferences[sessionScopeKey(experience, workspaceKey)] ?? defaultRunPreferences;
   const draftKey = `${sessionScopeKey(experience, workspaceKey)}:${currentSessionId ?? "new"}`;
   const gauntletDraftKey = `${draftKey}:gauntlet-bar`;
@@ -547,12 +567,14 @@ export function InputBar({ extraFlags = {}, lockMode, lockModeLabel, placeholder
     return () => window.removeEventListener("chat:attach-file", receiveExplorerAttachment);
   }, [addTextAttachments]);
 
-  const submit = useCallback(async () => {
-    if (hasImages && (!visionRoute || visionRoute.mode === "unavailable")) {
+  // `override` is a queued message sent when the previous run ended: it carries
+  // text only, so the composer's live draft and attachments are left untouched.
+  const submit = useCallback(async (override?: { text: string }) => {
+    if (!override && hasImages && (!visionRoute || visionRoute.mode === "unavailable")) {
       setAttachmentNotice(visionRoute?.detail ?? "Checking the supported image path. Your draft and attachments are retained.");
       return;
     }
-    const content = text.trim();
+    const content = (override?.text ?? text).trim();
     if (!content || streaming || disabledReason) return;
     const recoveryRequested = coordinatorResume?.sessionId === activeSession(experience, workspaceKey)?.id && content === `Resume interrupted coordination ${coordinatorResume?.coordination_id}` ? coordinatorResume : undefined;
     // Browser/dev mode has no durable desktop checkpoint to resolve a resume
@@ -578,17 +600,19 @@ export function InputBar({ extraFlags = {}, lockMode, lockModeLabel, placeholder
       }
     }
 
-    const outgoingAttachments = attachmentPayloads(attachments);
+    const outgoingAttachments = override ? [] : attachmentPayloads(attachments);
     const attachmentMetadata = outgoingAttachments.map(({ name, mimeType, size }) => ({ name, mimeType, size }));
-    useStore.getState().clearWorkspaceDraft(draftKey);
-    useStore.getState().clearWorkspaceDraft(gauntletDraftKey);
-    setText("");
-    setHistoryIndex(-1);
-    draftBeforeHistoryRef.current = "";
-    setCoordinatorResume(null);
-    setAttachments([]);
-    setAttachmentNotice("");
-    setGauntletBar("");
+    if (!override) {
+      useStore.getState().clearWorkspaceDraft(draftKey);
+      useStore.getState().clearWorkspaceDraft(gauntletDraftKey);
+      setText("");
+      setHistoryIndex(-1);
+      draftBeforeHistoryRef.current = "";
+      setCoordinatorResume(null);
+      setAttachments([]);
+      setAttachmentNotice("");
+      setGauntletBar("");
+    }
     setModeNotice("");
 
     addMessage(sessionId, {
@@ -624,6 +648,7 @@ export function InputBar({ extraFlags = {}, lockMode, lockModeLabel, placeholder
 
 
     let accumulated = "";
+    let streamFinished = false;
     let needsTurnBreak = false;
     // SSE often yields many tiny token/activity deltas. Applying each delta to
     // Zustand re-copies the session/message arrays and serializes persisted
@@ -789,6 +814,8 @@ export function InputBar({ extraFlags = {}, lockMode, lockModeLabel, placeholder
         queueStreamEvent({ ...event, receivedAt: Date.now() } as MessageEvent, contentChanged);
       },
       onDone: () => {
+        if (streamFinished) return;
+        streamFinished = true;
         flushStreamUpdates(true);
         appendEvent(sessionId, assistantId, { type: "status", content: "Response stream ended.", receivedAt: Date.now(), data: { type: "stream_complete" } });
         setStreaming(sessionId, false);
@@ -828,6 +855,10 @@ export function InputBar({ extraFlags = {}, lockMode, lockModeLabel, placeholder
         syncSession();
       },
       onError: (err) => {
+        // An error arriving after onDone must not paint a red error onto a
+        // reply that already finished successfully.
+        if (streamFinished) return;
+        streamFinished = true;
         flushStreamUpdates(true);
         appendEvent(sessionId, assistantId, { type: "log", content: `Error: ${err.message}` });
         setStreaming(sessionId, false);
@@ -973,6 +1004,14 @@ export function InputBar({ extraFlags = {}, lockMode, lockModeLabel, placeholder
   };
 
   function stopRun(note = "Stopped by you.") {
+    // A deliberate Stop cancels "send when it finishes": hand queued messages back
+    // to the composer rather than firing them into a run the user just abandoned.
+    if (note === "Stopped by you." && sessionQueue.length) {
+      const returned = sessionQueue.map((item) => item.text).join("\n\n");
+      setQueued((items) => items.filter((item) => item.sessionId !== currentSessionId));
+      setText((current) => current.trim() ? `${returned}\n\n${current}` : returned);
+      setSteerNotice("Queued message returned to the composer.");
+    }
     stopStream?.();
     if (currentSessionId) {
       const message = useStore.getState().activeSession(experience, workspaceKey)?.messages.at(-1);
@@ -999,6 +1038,14 @@ export function InputBar({ extraFlags = {}, lockMode, lockModeLabel, placeholder
       setSteerNotice("The run couldn't take steering right now, so your message is still here. Send it when the run finishes, or interrupt.");
       return;
     }
+    if (action === "queue") {
+      setQueued((items) => [...items, { id: `q-${Date.now()}-${items.length}`, sessionId: currentSessionId, text: content }]);
+      setText("");
+      setHistoryIndex(-1);
+      draftBeforeHistoryRef.current = "";
+      setSteerNotice(attachments.length ? "Queued. Attachments stay in the composer and are not queued." : "");
+      return;
+    }
     // Interrupt: stop the run, then send this as the next message once streaming clears.
     resubmitAfterStop.current = true;
     stopRun("Interrupted by you.");
@@ -1007,12 +1054,12 @@ export function InputBar({ extraFlags = {}, lockMode, lockModeLabel, placeholder
   function chooseMidRun(action: MidRunAction) {
     setMidRunAction(action);
     saveMidRunAction(action);
-    setMidRunMenu(false);
   }
 
   return (
     <div className="memex-composer px-6 pb-5 pt-2 flex-shrink-0">
       <div className="max-w-conversation mx-auto">
+        {streaming && runStatusEvents && <RunStatusBar events={runStatusEvents} />}
         <div className="bg-surface border border-border rounded-2xl px-3 pt-3 pb-2 focus-within:border-accent/50 transition-colors shadow-lg shadow-black/10 relative">
           {isSlash && slashMatches.length > 0 && (
             <div
@@ -1080,6 +1127,19 @@ export function InputBar({ extraFlags = {}, lockMode, lockModeLabel, placeholder
               ))}
             </div>
           )}
+          {sessionQueue.length > 0 && (
+            <div className="mb-2 flex flex-wrap gap-1.5 px-1" data-testid="queued-messages">
+              {sessionQueue.map((item) => (
+                <span key={item.id} className="inline-flex max-w-full items-center gap-1.5 rounded-md border border-border bg-surface2/60 px-2 py-1 text-xs text-text">
+                  <span className="shrink-0 text-[10px] font-medium uppercase tracking-wide text-muted">Queued next</span>
+                  <span className="truncate">{item.text}</span>
+                  <button type="button" aria-label="Remove queued message" title="Remove queued message"
+                    onClick={() => setQueued((items) => items.filter((entry) => entry.id !== item.id))}
+                    className="shrink-0 text-muted hover:text-text">×</button>
+                </span>
+              ))}
+            </div>
+          )}
           {attachmentNotice && <p role="status" className="mb-2 px-2 text-xs text-muted">{attachmentNotice}</p>}
           {hasImages && <div className="mb-2 space-y-1 px-2 text-xs text-muted">
             <p role="status">{visionRoute?.detail ?? "Checking image support…"}</p>
@@ -1126,10 +1186,17 @@ export function InputBar({ extraFlags = {}, lockMode, lockModeLabel, placeholder
                 }
               }}
               onKeyDown={handleKeyDown}
-              placeholder={disabledReason ?? (streaming ? (effectiveMidRun === "steer" ? "Steer the run… (Enter to steer, Esc to stop)" : "Type to interrupt… (Enter to interrupt, Esc to stop)") : placeholder ?? "Message Memex…")}
+              onFocus={() => setInputFocused(true)}
+              onBlur={() => setInputFocused(false)}
+              placeholder={disabledReason ?? (streaming
+                ? (effectiveMidRun === "steer" ? "Steer the run… (Enter to steer, Esc to stop)"
+                  : effectiveMidRun === "queue" ? "Queue next… (Enter to queue, Esc to stop)"
+                  : "Type to interrupt… (Enter to interrupt, Esc to stop)")
+                : placeholder ?? "Message Memex…")}
               rows={1}
-              style={{ fieldSizing: "content" } as React.CSSProperties}
-              className="memex-conversation-text flex-1 min-w-0 bg-transparent px-1 text-text resize-none focus:outline-none placeholder-faint min-h-[1.714rem] max-h-[220px] overflow-y-auto leading-relaxed"
+              // 15px (or the larger UI size setting); grows to about 8 lines, then scrolls.
+              style={{ fieldSizing: "content", fontSize: "max(15px, var(--memex-ui-font-size, 14px))" } as React.CSSProperties}
+              className="memex-conversation-text flex-1 min-w-0 bg-transparent px-1 text-text resize-none focus:outline-none placeholder-faint min-h-[1.714rem] max-h-[12.5rem] overflow-y-auto leading-relaxed"
             />
           </div>
           <div className="flex items-center justify-between mt-1.5">
@@ -1144,7 +1211,7 @@ export function InputBar({ extraFlags = {}, lockMode, lockModeLabel, placeholder
                 <div ref={modeRef} className="relative">
                   <button
                     onClick={() => setModeOpen((o) => !o)}
-                    className={`flex items-center gap-1.5 px-2 py-1 rounded-md text-xs transition-colors
+                    className={`flex h-7 items-center gap-1.5 px-2 rounded-md text-xs transition-colors
                       ${modeOpen ? "bg-surface2 text-text" : "text-muted hover:text-text hover:bg-surface2"}`}
                     title="Select mode"
                   >
@@ -1188,48 +1255,44 @@ export function InputBar({ extraFlags = {}, lockMode, lockModeLabel, placeholder
 
             <div className="flex items-center gap-1.5">
             {streaming && (
-              <div ref={midRunRef} className="relative flex items-center">
+              <div className="flex items-center gap-1.5">
+                <div role="radiogroup" aria-label="When you send during a run" className="flex h-7 items-center rounded-md border border-border/60 bg-surface2/40 p-0.5">
+                  {([
+                    ["steer", "Steer", "Send to the agent while it keeps working. It reads your message after its current step."],
+                    ["queue", "Queue next", "Hold this message and send it automatically when the run finishes."],
+                    ["interrupt", "Interrupt", "Stop the run and send your message as a new turn."],
+                  ] as const).map(([value, label, desc]) => {
+                    const unavailable = value === "steer" && !canSteer;
+                    const selected = effectiveMidRun === value;
+                    return (
+                      <button
+                        key={value}
+                        type="button"
+                        role="radio"
+                        aria-checked={selected}
+                        disabled={unavailable}
+                        onClick={() => chooseMidRun(value)}
+                        title={unavailable ? "Only Code can take steering; other modes interrupt." : desc}
+                        className={`h-6 rounded px-2 text-[11px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${selected ? "bg-accent text-canvas" : "text-muted hover:text-text"}`}
+                      >
+                        {label}
+                      </button>
+                    );
+                  })}
+                </div>
                 <button
+                  type="button"
                   onClick={() => void sendMidRun()}
                   disabled={!text.trim()}
-                  className="h-8 pl-3 pr-2 rounded-l-lg text-xs font-medium bg-accent text-canvas hover:bg-accentdim disabled:bg-surface2 disabled:text-faint disabled:cursor-not-allowed"
-                  title={effectiveMidRun === "steer" ? "Send to the running agent without stopping it" : "Stop the run and send this instead"}
+                  className="h-7 rounded-md border border-border/60 px-2 text-[11px] font-medium text-text hover:bg-surface2 disabled:cursor-not-allowed disabled:text-faint disabled:hover:bg-transparent"
+                  title={`Send with “${effectiveMidRun === "queue" ? "Queue next" : effectiveMidRun === "steer" ? "Steer" : "Interrupt"}” (Enter)`}
                 >
-                  {effectiveMidRun === "steer" ? "Steer" : "Interrupt"}
+                  Send
                 </button>
-                <button
-                  onClick={() => setMidRunMenu((o) => !o)}
-                  className="h-8 px-1.5 rounded-r-lg border-l border-canvas/30 bg-accent text-canvas hover:bg-accentdim"
-                  title="Choose steer or interrupt"
-                  aria-label="Choose steer or interrupt"
-                >
-                  <svg width="9" height="9" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M2 3.5l3 3 3-3" /></svg>
-                </button>
-                {midRunMenu && (
-                  <div className="absolute bottom-full mb-2 right-0 w-64 bg-canvas border border-border/60 rounded-xl shadow-2xl z-50 overflow-hidden py-1">
-                    {([
-                      ["steer", "Steer", "Send to the agent while it keeps working. It reads your message after its current step."],
-                      ["interrupt", "Interrupt", "Stop the run and send your message as a new turn."],
-                    ] as const).map(([value, label, desc]) => {
-                      const unavailable = value === "steer" && !canSteer;
-                      return (
-                        <button
-                          key={value}
-                          disabled={unavailable}
-                          onClick={() => chooseMidRun(value)}
-                          className={`w-full text-left px-3 py-1.5 text-xs transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${effectiveMidRun === value ? "bg-accent/10 text-text" : "text-text/80 hover:bg-surface2/60"}`}
-                        >
-                          <span className="block font-medium">{label}{effectiveMidRun === value ? " (default)" : ""}</span>
-                          <span className="block text-[10px] text-muted leading-snug">{unavailable ? "Only Code can take steering; other modes interrupt." : desc}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
               </div>
             )}
             <button
-              onClick={streaming ? () => stopRun() : submit}
+              onClick={streaming ? () => stopRun() : () => void submit()}
               disabled={!streaming && (!text.trim() || !!disabledReason)}
               className={`flex items-center justify-center w-8 h-8 rounded-lg transition-colors ${
                 streaming
@@ -1248,7 +1311,10 @@ export function InputBar({ extraFlags = {}, lockMode, lockModeLabel, placeholder
             </button>
             </div>
           </div>
-          {steerNotice && <p className="mt-1 text-[11px] text-muted">{steerNotice}</p>}
+          {steerNotice && <p role="status" className="mt-1 text-[11px] text-muted">{steerNotice}</p>}
+          {!text && inputFocused && !streaming && !isSlash && (
+            <p data-testid="composer-hint" className="mt-1 px-1 text-[11px] text-faint">Enter to send · Shift+Enter for a new line · / for commands</p>
+          )}
         </div>
       </div>
     </div>

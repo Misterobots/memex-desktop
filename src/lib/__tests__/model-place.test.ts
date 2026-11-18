@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { hostKey, modelPlace } from "../model-location";
+import { hostKey, modelChipPlace, modelPlace } from "../model-location";
 
 describe("modelPlace", () => {
   it("calls a model on this machine Local <engine>", () => {
@@ -46,5 +46,22 @@ describe("modelPlace with the runtime's host names", () => {
     expect(hostKey("http://[::1]:11434")).toBe("::1");
     expect(hostKey("192.168.2.103")).toBe("192.168.2.103");
     expect(hostKey(undefined)).toBe("");
+  });
+});
+
+describe("modelChipPlace", () => {
+  it("says API for a gateway model", () => {
+    expect(modelChipPlace({ gateway: "openrouter" })).toEqual({ text: "API", remote: false });
+    expect(modelChipPlace(undefined, "openrouter")).toEqual({ text: "API", remote: false });
+  });
+  it("says which lane on this PC for a local engine", () => {
+    expect(modelChipPlace({ baseUrl: "http://[::1]:11434", engineLabel: "GPU0" })).toEqual({ text: "GPU0, this PC", remote: false });
+  });
+  it("flags a remote engine with its host name", () => {
+    expect(modelChipPlace({ baseUrl: "http://192.168.2.103:11434", engineLabel: "Ollama" }, null, { "192.168.2.103": "Turing" }))
+      .toEqual({ text: "Ollama, Turing", remote: true });
+  });
+  it("shows nothing when the model's place is unknown", () => {
+    expect(modelChipPlace(undefined)).toBeNull();
   });
 });

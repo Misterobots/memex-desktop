@@ -2,13 +2,15 @@
 import { getAgentRuntime } from "./runtime-urls";
 import { apiFetch } from "./api-fetch";
 
-export type MidRunAction = "steer" | "interrupt";
+/** "queue" holds the message in the renderer and sends it when the run ends. */
+export type MidRunAction = "steer" | "queue" | "interrupt";
 
 const KEY = "memex.midRunAction";
 
 export function loadMidRunAction(): MidRunAction {
   try {
-    return localStorage.getItem(KEY) === "interrupt" ? "interrupt" : "steer";
+    const stored = localStorage.getItem(KEY);
+    return stored === "interrupt" || stored === "queue" ? stored : "steer";
   } catch {
     return "steer";
   }

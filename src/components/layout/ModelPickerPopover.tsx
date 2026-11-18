@@ -4,7 +4,7 @@ import { desktop, type CapabilityReport, type EngineModel, type RuntimeProfile, 
 import { getAgentRuntime } from "../../lib/runtime-urls";
 import { useStore } from "../../lib/store";
 import { getMyPermissions } from "../../lib/user-permissions";
-import { compareLocations, hostKey, hostLabel, modelLocation, modelPlace } from "../../lib/model-location";
+import { compareLocations, hostKey, hostLabel, modelChipPlace, modelLocation, modelPlace } from "../../lib/model-location";
 import { AddModel } from "../settings/AddModel";
 import { formatRates, formatUsage, useMeterStyle, useProviderMeter, usedFraction, remainingUsd } from "../../lib/provider-meter";
 import { UsageBar, UsageMeter } from "../shared/UsageMeter";
@@ -683,6 +683,7 @@ export const ModelPickerPopover = memo(function ModelPickerPopover() {
     ?? meter.entries.find((e) => e.models.some((m) => m.id === selectedModel))?.id;
   const gatewayOwner = selectedRow?.gateway ?? vaultProvider
     ?? (pickSource === "gateway" ? "provider" : null);
+  const chipPlace = modelChipPlace(selectedRow, gatewayOwner && !selectedRow ? gatewayOwner : null, hostnames);
   const routingNote = gatewayOwner
     ? `served by your ${gatewayOwner} key · routing.${routed?.route.slot ?? DEFAULT_SLOT} still names ${routed?.route.target?.model ?? "(nothing)"}`
     : routed?.route.slot ? `routed from routing.${routed.route.slot} on ${routed.engineLabel}` : "";
@@ -723,7 +724,7 @@ export const ModelPickerPopover = memo(function ModelPickerPopover() {
       {/* Trigger button */}
       <button
         onClick={() => setOpen((o) => !o)}
-        className={`flex items-center gap-1.5 px-2 py-1 rounded-md text-xs transition-colors
+        className={`flex h-7 items-center gap-1.5 px-2 rounded-md text-xs transition-colors
           ${open ? "bg-surface2 text-text" : "text-muted hover:text-text hover:bg-surface2/60"}`}
         title={
           `${isSelectedLoaded
@@ -743,8 +744,9 @@ export const ModelPickerPopover = memo(function ModelPickerPopover() {
           <span className="h-1.5 w-1.5 rounded-full bg-amber-500/70 flex-shrink-0" title={`Selected model is idle (${loadedModels.length} background model${loadedModels.length > 1 ? "s" : ""} in VRAM)`} />
         )}
         <span className="font-mono max-w-[120px] truncate">{shortName(selectedModel)}</span>
-        {selectedRow && (selectedRow.engineLabel || selectedRow.gateway) && (
-          <span data-place="selected" className="hidden sm:inline max-w-[110px] truncate text-[10px] text-faint">{modelPlace(selectedRow, hostnames)}</span>
+        {chipPlace && (
+          <span data-place="selected" title={chipPlace.remote ? "This model runs on another machine" : undefined}
+            className={`max-w-[150px] truncate text-[10px] ${chipPlace.remote ? "text-amber-400" : "text-faint"}`}>· {chipPlace.text}</span>
         )}
         {notOffered && (
           // Said on the trigger, where the choice was already made, rather than only

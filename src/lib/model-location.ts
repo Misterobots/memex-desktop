@@ -64,6 +64,26 @@ export function modelPlace(
   return `${where} ${engine}`;
 }
 
+/**
+ * The short "where it runs" tag on the composer's model chip: "API" for a provider
+ * gateway, "<lane>, this PC" for an engine on this machine, and the host's name for a
+ * remote engine (flagged, so a model that leaves this PC is never mistaken for local).
+ */
+export function modelChipPlace(
+  row: { baseUrl?: string; gateway?: string; engineKind?: string; engineLabel?: string } | null | undefined,
+  gatewayOwner: string | null = null,
+  hostnames: Record<string, string> = {},
+): { text: string; remote: boolean } | null {
+  if (row?.gateway || (!row && gatewayOwner)) return { text: "API", remote: false };
+  if (!row) return null;
+  const where = hostLabel(row.baseUrl);
+  const lane = row.engineLabel?.trim() ?? "";
+  if (!where) return lane ? { text: lane, remote: false } : null;
+  if (where === "This machine") return { text: lane ? `${lane}, this PC` : "this PC", remote: false };
+  const host = hostnames[hostKey(row.baseUrl)] ?? where;
+  return { text: lane && lane.toLowerCase() !== host.toLowerCase() ? `${lane}, ${host}` : host, remote: true };
+}
+
 /** Local first, then other machines alphabetically, then providers, then unknown. */
 export function compareLocations(a: ModelLocation, b: ModelLocation): number {
   const rank = (l: ModelLocation) => (l.kind === "local" ? 0 : l.key === "unknown" ? 3 : l.kind === "remote" ? 1 : 2);
