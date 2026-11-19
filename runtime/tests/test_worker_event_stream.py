@@ -112,7 +112,10 @@ def _fake_modules(chunks, boom):
 def run_worker(chunks, boom=None, *, pioneer=PIONEER, worker_id="w-42"):
     """Run one fake worker turn and report what it published, in order."""
     from coordination.devharness_worker import _run_async
-    with _fake_modules(chunks, boom) as (q, observed):
+    # These tests count queue depth to prove streaming order; guidance layers (B11) are
+    # tested in test_guidance_layers.py and would add an event here.
+    with _fake_modules(chunks, boom) as (q, observed), \
+            patch("specs.runtime.guidance_layers", lambda *a, **k: []):
         error = None
         summary = None
         try:

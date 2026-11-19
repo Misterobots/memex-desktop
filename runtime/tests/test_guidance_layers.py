@@ -6,6 +6,7 @@ def _no_palace(monkeypatch, lessons=None):
     import coordination.palace as palace
     monkeypatch.setattr(palace, "_member_recall", lambda *a, **k: lessons or {})
     monkeypatch.setattr(rt, "_lessons_off_until", 0.0)   # earlier tests may have tripped the breaker
+    monkeypatch.setattr(rt, "_lessons_failures", 0)
 
 
 def test_order_and_report(tmp_path, monkeypatch):
@@ -34,21 +35,80 @@ def test_failing_sources_are_skipped(monkeypatch):
         raise ConnectionError("palace down")
     monkeypatch.setattr(palace, "_member_recall", boom)
     monkeypatch.delenv("MEMEX_PROJECT_ROOT", raising=False)
-    assert rt.guidance_layers("coder", "task") == []
+    monkeypatch.setattr(rt, "_lessons_off_until", 0.0)
+    monkeypatch.setattr(rt, "_lessons_failures", 0)
+    assert [n for n, _ in rt.guidance_layers("coder", "task")] == ["lessons_unavailable"]
 
 
-def test_slow_empty_palace_pauses_lessons(monkeypatch):
+class _Clock:
+    def __init__(self):
+        self.t = 1000.0
+
+    def __call__(self):
+        return self.t
+
+
+def _palace(monkeypatch, behaviour):
+    """behaviour(clock) -> lessons dict, or raises. Returns (clock, calls)."""
     import time
     import coordination.palace as palace
-    calls = []
-
-    def slow(*a, **k):
-        calls.append(1)
-        time.sleep(1.1)
-        return {}
-    monkeypatch.setattr(palace, "_member_recall", slow)
+    clock, calls = _Clock(), []
+    monkeypatch.setattr(time, "monotonic", clock)
     monkeypatch.setattr(rt, "_lessons_off_until", 0.0)
+    monkeypatch.setattr(rt, "_lessons_failures", 0)
     monkeypatch.delenv("MEMEX_PROJECT_ROOT", raising=False)
+
+    def recall(*a, **k):
+        calls.append(clock.t)
+        return behaviour(clock)
+    monkeypatch.setattr(palace, "_member_recall", recall)
+    return clock, calls
+
+
+def test_pause_schedule_doubles_and_caps():
+    assert [rt._lessons_pause_s(n) for n in range(1, 7)] == [30, 60, 120, 240, 300, 300]
+
+
+def test_unreachable_palace_backs_off_and_worker_is_told(monkeypatch):
+    def down(clock):
+        clock.t += 5.0          # an unreachable service: slow, then empty
+        return {}
+    clock, calls = _palace(monkeypatch, down)
+    names = [n for n, _ in rt.guidance_layers("coder", "a")]
+    assert names == ["lessons_unavailable"] and len(calls) == 1
+    clock.t += 29               # inside the 30 s pause: no call, still told
+    assert [n for n, _ in rt.guidance_layers("coder", "b")] == ["lessons_unavailable"] and len(calls) == 1
+    clock.t += 2                # pause over: one retry, fails, pause doubles to 60 s
+    rt.guidance_layers("coder", "c")
+    assert len(calls) == 2 and rt._lessons_failures == 2
+    clock.t += 59
+    rt.guidance_layers("coder", "d")
+    assert len(calls) == 2
+
+
+def test_success_resets_backoff(monkeypatch):
+    state = {"up": False}
+
+    def flaky(clock):
+        if state["up"]:
+            return {"k": "Check the Windows path handling."}
+        clock.t += 5.0
+        return {}
+    clock, calls = _palace(monkeypatch, flaky)
     rt.guidance_layers("coder", "a")
-    rt.guidance_layers("coder", "b")
-    assert len(calls) == 1
+    assert rt._lessons_failures == 1
+    state["up"] = True
+    clock.t += 31
+    layers = dict(rt.guidance_layers("coder", "b"))
+    assert "Windows path" in layers["lessons"] and rt._lessons_failures == 0 and rt._lessons_off_until <= clock.t
+
+
+def test_fast_empty_reply_is_healthy_not_unavailable(monkeypatch):
+    clock, calls = _palace(monkeypatch, lambda clock: {})
+    assert rt.guidance_layers("coder", "a") == []        # no lessons yet is fine, nothing to warn about
+    assert rt._lessons_failures == 0
+
+
+def test_unavailable_note_asks_for_a_check_and_a_not_checked_entry():
+    assert "check the current state yourself" in rt.LESSONS_UNAVAILABLE_NOTE
+    assert "NOT CHECKED" in rt.LESSONS_UNAVAILABLE_NOTE

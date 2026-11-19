@@ -95,6 +95,51 @@ def worker_config(role: str) -> WorkerConfig:
 # AGENTS.md/CLAUDE.md -> member lessons -> graphify code context. Every layer is optional,
 # bounded, and skipped with a log line if its source fails.
 _lessons_off_until = 0.0
+_lessons_failures = 0
+LESSONS_PAUSE_FIRST_S, LESSONS_PAUSE_MAX_S, LESSONS_SLOW_S = 30.0, 300.0, 1.0
+LESSONS_UNAVAILABLE_NOTE = (
+    "## Lessons unavailable\n"
+    "Lessons from earlier work in this role could not be loaded for this task (memory service "
+    "unreachable). Before acting, check the current state yourself: read the relevant files and "
+    "recent changes, and don't assume earlier attempts or corrections. Mention in NOT CHECKED "
+    "that role lessons were unavailable."
+)
+
+
+def _lessons_pause_s(failures: int) -> float:
+    """30 s after the first failure, doubling each time, capped at 5 minutes."""
+    return min(LESSONS_PAUSE_FIRST_S * (2 ** max(failures - 1, 0)), LESSONS_PAUSE_MAX_S)
+
+
+def _recall_lessons(role: str, task: str) -> tuple[dict, bool]:
+    """(lessons, available). ``available`` is False when MemPalace failed, was slow, or is paused.
+
+    A fast reply, even an empty one, counts as success and resets the backoff. A failure
+    (exception, or an empty reply slower than LESSONS_SLOW_S, which is how an unreachable
+    service looks through palace's own error handling) pauses lookups with a doubling backoff.
+    """
+    global _lessons_off_until, _lessons_failures
+    import time
+    if time.monotonic() < _lessons_off_until:
+        return {}, False
+    started = time.monotonic()
+    try:
+        from coordination.palace import _member_recall
+        lessons = _member_recall(f"core:{role}", query=task[:500], budget_tokens=LAYER_BUDGETS["lessons"])
+        failed = not lessons and time.monotonic() - started > LESSONS_SLOW_S
+    except Exception as exc:
+        logger.info("[specs] member lessons failed: %s", exc)
+        lessons, failed = {}, True
+    if failed:
+        _lessons_failures += 1
+        pause = _lessons_pause_s(_lessons_failures)
+        _lessons_off_until = time.monotonic() + pause
+        logger.info("[specs] member lessons paused for %.0fs after %d failure(s)", pause, _lessons_failures)
+        return {}, False
+    _lessons_failures = 0
+    return lessons or {}, True
+
+
 LAYER_BUDGETS = {"culture": 300, "project": 800, "lessons": 600, "code_context": 800}
 _PATHISH = __import__("re").compile(r"[\w./\\:-]+\.(?:py|ts|tsx|js|md|json|yaml|yml|rs|go|java|cs)\b")
 
@@ -120,23 +165,14 @@ def guidance_layers(role: str, task: str, *, culture: str = "", project_root: st
                     break
             except Exception as exc:
                 logger.info("[specs] project guidance skipped: %s", exc)
-    global _lessons_off_until
-    try:
-        import time
-        from coordination.palace import _member_recall
-        lessons = {}
-        if time.monotonic() >= _lessons_off_until:
-            started = time.monotonic()
-            lessons = _member_recall(f"core:{role}", query=task[:500], budget_tokens=LAYER_BUDGETS["lessons"])
-            if not lessons and time.monotonic() - started > 1.0:
-                # MemPalace is unreachable or slow: don't make every worker wait on it.
-                _lessons_off_until = time.monotonic() + 300
-                logger.info("[specs] member lessons paused for 5 minutes (MemPalace slow or unreachable)")
-        if lessons:
-            body = "\n".join(f"- {v}" for v in lessons.values())
-            layers.append(("lessons", "## Lessons from earlier work in this role\n" + body))
-    except Exception as exc:
-        logger.info("[specs] member lessons skipped: %s", exc)
+    lessons, available = _recall_lessons(role, task)
+    if lessons:
+        body = "\n".join(f"- {v}" for v in lessons.values())
+        layers.append(("lessons", "## Lessons from earlier work in this role\n" + body))
+    elif not available:
+        # Never skip silently: a worker that doesn't know its lessons are missing can redo
+        # work or drift from a past correction. Tell it, so it checks before acting.
+        layers.append(("lessons_unavailable", LESSONS_UNAVAILABLE_NOTE))
     if root:
         try:
             from context.graphify_context import graphify_context
