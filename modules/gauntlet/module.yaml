@@ -1,0 +1,11 @@
+# Gauntlet: build, critic verdict, repair loop. Specs land in A2.
+id: gauntlet
+version: 1.0.0
+name: Gauntlet
+description: Work is checked by a critic against a quality bar and repaired until it passes.
+requires_core: ">=1"
+requires_modules: [core>=1]
+enabled_by_default: true
+provides:
+  agent_specs: [specs/agents/*.yaml]
+  team_specs: [specs/teams/*.yaml]
