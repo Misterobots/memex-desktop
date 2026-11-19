@@ -26,7 +26,7 @@ STORE_INITS = [
     ("dev_harness.checkpoints", "init_table"), ("dev_projects.store", "init_tables"), ("dev_sessions.store", "init_tables"),
     ("github_publish_audit_store", "init_table"), ("github_push_audit_store", "init_table"), ("github_push_tokens", "init_table"),
     ("goals.store", "init_tables"), ("prefs_store", "init_table"), ("swarm_run_event_store", "init_table"),
-    ("swarm_run_local_store", "init_table"), ("swarm_run_repo_store", "init_table"), ("swarm_run_store", "init_table"),
+    ("swarm_run_local_store", "init_table"), ("swarm_run_repo_store", "init_table"), ("swarm_run_store", "init_table"), ("work_items.store", "init_table"), ("work_items.proofs", "init_table"),
 ]
 
 
