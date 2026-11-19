@@ -1,6 +1,6 @@
 # AgentSpec and TeamSpec (A0)
 
-*Status: design, awaiting approval (milestone M0). Plan: [AGENT_PLATFORM_EXECUTION_PLAN.md](../AGENT_PLATFORM_EXECUTION_PLAN.md) §4 A0. Module system: [MODULES.md](MODULES.md) (A0.5, implemented). Consumers: A1 (schema/loader), A2 (built-in specs), A3 (runtime), A4 (Agent Builder).*
+*Status: design, settled 2026-11-19 (milestone M0; open points resolved in §9). Plan: [AGENT_PLATFORM_EXECUTION_PLAN.md](../AGENT_PLATFORM_EXECUTION_PLAN.md) §4 A0. Module system: [MODULES.md](MODULES.md) (A0.5, implemented). Consumers: A1 (schema/loader), A2 (built-in specs), A3 (runtime), A4 (Agent Builder).*
 
 Every agent and every team in Memex becomes a YAML spec. Built-in modes (Code, Collective, Gauntlet, Plan) are specs too, shipped by modules, and must reproduce today's behavior exactly until someone edits them.
 
@@ -65,10 +65,10 @@ persona:
   assign: claim               # claim (distinct per concurrent worker, wraps) | first | none
 guidance:
   contract:                   # B1 role working contract
-    owns: []                  # what this member is responsible for
-    done_means: []            # evidence that counts as done
-    returns: []               # sections of the required return block (B2)
-    never: []                 # forbidden behaviors
+    owns: ""                  # what this member is responsible for (string, as role_contracts.RoleContract)
+    done_means: ""            # what counts as done
+    returns: ""               # what the member hands back; the B2 return block format is fixed, not per spec
+    never: []                 # forbidden behaviors (list)
   notes: ""                   # free prompt text; today's _ROLE_SYSTEM goes here
 skills: []                    # skill ids attached to this agent only (not installed globally)
 model:                        # exactly one of routing_slot / pinned; omitted = inherit team/default
@@ -131,7 +131,7 @@ Loop params by kind:
 |---|---|---|
 | `single` | `delegation: allowed \| when_assigned \| off` | `when_assigned` (hivecode delegation rule) |
 | `collective` | `lenses: auto \| [lens ids]`, `max_attempts`, `synthesis_cap` | `auto`, 3, B2 value |
-| `gauntlet` | `quality_bar: from_request \| <text>`, `verdict_marker: VERDICT`, `max_repair_rounds` | `from_request`, `VERDICT`, today's value (A2 must read it from `orchestrator.py`; not confirmed here) |
+| `gauntlet` | `quality_bar: from_request \| <text>`, `verdict_marker: VERDICT`, `max_repair_rounds` | `from_request`, `VERDICT`, `1` (today: one repair pass, then a recheck; a failed recheck ends the run as `needs_input`, `orchestrator.py` ~2720–2800) |
 | `workflow` | `steps[]` (J1) | reserved; rejected until J1 |
 
 ## 5. Expert kind
@@ -333,7 +333,7 @@ edges:
   - {from: critic, to: lead, kind: escalates_to}
 loop:
   kind: gauntlet
-  params: {quality_bar: from_request, verdict_marker: VERDICT}   # max_repair_rounds: filled in A2
+  params: {quality_bar: from_request, verdict_marker: VERDICT, max_repair_rounds: 1}
 max_parallel: 3
 permission_policy: ask
 review_boundary: wave
@@ -380,9 +380,10 @@ A team reaches it with `- {from: lead, to: sqlite, kind: consults}`.
 
 ---
 
-## 9. Open points for approval
+## 9. Settled points
 
-1. Plan in `core` rather than its own module (§2).
-2. Overlay merge rule: lists replace, not append (§2).
-3. `count: auto` bounded by `max_parallel` as the representation of today's coordinator-chosen worker set.
-4. Gauntlet `max_repair_rounds` default must be read from `orchestrator.py` in A2; this doc did not confirm the current value.
+1. **Plan lives in `core`.** It uses only core roles; moving it later is a spec move, not code.
+2. **Overlay lists replace, not append.** Appending makes it impossible to remove a tool or persona in an overlay.
+3. **`count: auto` bounded by `max_parallel`** represents today's coordinator-chosen worker set.
+4. **Gauntlet `max_repair_rounds` defaults to 1**, matching `orchestrator.py` today.
+5. **`guidance.contract` matches B1:** strings for `owns` / `done_means` / `returns`, a list for `never` (`runtime/agents/prompts/role_contracts.py`).
