@@ -140,7 +140,9 @@ _WORKER_CLAUSE = (
     "do not label a criterion passed merely because it is marked complete in a todo list.\n"
     "Approvals belong to the user. When a permission prompt or approval gate stops you, do not "
     "work around it or answer it: stop and end with NEXT: BLOCKED: needs <the exact decision>. "
-    "A permission prompt is unfinished work, not a failure. A yes covers only the prompt it answered."
+    "A permission prompt is unfinished work, not a failure. A yes covers only the prompt it answered.\n"
+    "Quality over speed: a checked result beats a fast one. Take the extra step to verify when it "
+    "changes whether the work is right; skip steps that only make the report longer."
 )
 
 

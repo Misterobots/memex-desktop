@@ -27,6 +27,7 @@ These instructions apply to Codex agents working in this repository, including L
 - Use an independent reviewer when authorized and useful for substantial changes. Reviewers use the original contract and evidence, reproduce critical checks, and return failed items to implementation. A larger model is not a mandatory approval gate.
 - Persist a compact handoff in the plan: original objective, milestone/item status, evidence, failures/blockers, relevant commits/files, and next action. Do not store credentials or copy unrelated user data into evidence.
 - Every completion/check-in report states: implemented scope; verified scope and method; remaining criteria/blockers; commit; packaged version; installed acceptance. Use “not performed” where applicable. Never use “done,” “fixed,” or “reviewed successfully” to imply acceptance beyond the evidence.
+- PR checklist (calibration test): for every prompt, rule or guidance change, ask "does this help the agent make a better decision faster?" Keep it only if the answer is yes; quality beats speed, but added text that does not change a decision is cost, not quality.
 - Do not produce repeated installers as substitutes for acceptance testing. Package and qualify the requested behavior before claiming a release resolves it. Continue remaining authorized work after intermediate check-ins.
 
 ## Retired Memex service tools
