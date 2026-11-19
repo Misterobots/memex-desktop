@@ -1,0 +1,11 @@
+# Core module: always enabled. Base roles and the Code team ship here (specs land in A2).
+id: core
+version: 1.0.0
+name: Memex Core
+description: Base roles (coordinator, coder, verifier, ...) and the Code and Plan teams.
+enabled_by_default: true
+provides:
+  agent_specs: [specs/agents/*.yaml]
+  team_specs: [specs/teams/*.yaml]
+  skills: []
+  experts: []
