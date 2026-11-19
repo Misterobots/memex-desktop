@@ -75,6 +75,13 @@
         ]
       },
       {
+        "from": "modules",
+        "to": "modules",
+        "filter": [
+          "**/*"
+        ]
+      },
+      {
         "from": "runtime/native",
         "to": "harness/native",
         "filter": [
