@@ -36,7 +36,11 @@ DEV_TOOL_DEFINITIONS = [
         "type": "function",
         "function": {
             "name": "write_file",
-            "description": "Write or overwrite a file in the dev sandbox workspace.",
+            "description": (
+                "Write or overwrite a file in the dev sandbox workspace. "
+                "Use this (not shell redirection or heredocs) to create files, especially "
+                "content containing backslashes, Windows paths, or regex escapes."
+            ),
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -77,7 +81,10 @@ DEV_TOOL_DEFINITIONS = [
             "description": (
                 "Execute a shell command in the dev sandbox. "
                 "The sandbox has Python 3, Node.js 20, git, and common build tools. "
-                "Use this to run tests, build projects, etc. To install software, use install_tool."
+                "Use this to run tests, build projects, etc. To install software, use install_tool. "
+                "Run ONE command per call. Do not write or edit files from the shell "
+                "(no heredocs, echo/cat redirection, or sed -i, and no shell-escaped content "
+                "or Windows paths): use write_file or edit_file."
             ),
             "parameters": {
                 "type": "object",
@@ -101,7 +108,7 @@ DEV_TOOL_DEFINITIONS = [
             "name": "edit_file",
             "description": (
                 "Make a precise edit to an EXISTING file by replacing an exact string. "
-                "Prefer this over write_file for changes to existing files. old_string must "
+                "Prefer this over write_file, and over any shell edit, for changes to existing files. old_string must "
                 "match exactly (including whitespace/indentation) and be unique unless "
                 "replace_all is true. Returns a unified diff of the change."
             ),

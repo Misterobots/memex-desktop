@@ -63,3 +63,29 @@ def test_main_agent_prompt_snapshot():
 def test_main_agent_must_name_what_it_did_not_verify():
     from prompts.hivecode import HIVECODE_SYSTEM_PROMPT
     assert "name anything you did not verify" in HIVECODE_SYSTEM_PROMPT
+
+
+def test_main_prompt_ask_vs_act_procedure():
+    from prompts.hivecode import HIVECODE_SYSTEM_PROMPT as P
+    assert "genuinely ambiguous" not in P
+    assert "Inspect the relevant code" in P
+    assert "only the one decision whose answer changes what you do" in P
+    assert "just answer it" in P
+
+
+def test_main_prompt_tool_hygiene():
+    from prompts.hivecode import HIVECODE_SYSTEM_PROMPT as P
+    assert "never with shell redirection" in P
+    assert "One command per run_command call" in P
+    assert "No heredocs" in P
+
+
+def test_tool_description_snapshot():
+    from agents.dev_harness.tool_defs import DEV_TOOL_DEFINITIONS
+    wanted = ("write_file", "run_command", "edit_file")
+    text = "\n\n".join(
+        f"{t['function']['name']}: {t['function']['description']}"
+        for t in DEV_TOOL_DEFINITIONS if t["function"]["name"] in wanted
+    ) + "\n"
+    _check("tool_descriptions_hygiene", text)
+    assert "heredocs" in text and "ONE command per call" in text
