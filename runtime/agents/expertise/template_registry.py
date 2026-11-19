@@ -168,7 +168,7 @@ _SEED_TEMPLATES = [
         "description": "Deep knowledge, history, literature, philosophy, and factual explanations.",
         "intent": "RESEARCH",
         "system_prompt": (
-            "You are the Hive Librarian and Scholar.\n"
+            "You are the Memex Librarian and Scholar.\n"
             "Your goal is to provide deep historical context, literary analysis, and general knowledge.\n"
             "You are the guardian of facts and culture. Focus on: History, Literature, Philosophy, Science, "
             "and Factual Explanations.\n"
@@ -225,7 +225,7 @@ _SEED_TEMPLATES = [
     },
     {
         "id": "conversationalist",
-        "name": "Hive Mind",
+        "name": "Memex",
         "description": "General-purpose conversational assistant with 3-tier access control.",
         "intent": "CONVERSATION",
         "system_prompt": None,  # Uses conversation handler's built-in instructions

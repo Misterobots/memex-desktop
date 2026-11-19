@@ -368,7 +368,7 @@ def sandbox_git(command: str, message: Optional[str] = None, paths: Optional[lis
     if sub not in _GIT_ALLOW:
         return f"Error: unsupported git command {command!r}. Allowed: {', '.join(sorted(_GIT_ALLOW))}"
     base = ["git", "-C", SANDBOX_WORKSPACE,
-            "-c", "user.email=dev@hive.local", "-c", "user.name=HiveCode"]
+            "-c", "user.email=memex@localhost", "-c", "user.name=Memex"]
     paths = [str(p) for p in (paths or [])]
     if sub == "status":
         cmd = base + ["status", "--short", "--branch"]

@@ -139,7 +139,7 @@ INTENT_CAPABILITY_MAP = {
         "expiry_hours": 4,
     },
     "CONVERSATION": {
-        "agent_name": "Hive Mind",
+        "agent_name": "Memex",
         "template_id": "conversationalist",
         "capabilities": [
             "model_generate",

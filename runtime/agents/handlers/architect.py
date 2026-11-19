@@ -77,7 +77,7 @@ def handle_architect(user_input: str, ctx: dict):
         yield _emit_stream_mode("thinking")
         yield {"type": "status", "content": "Architect (Fast): Generating..."}
         AGENT_STATE.labels(agent_name="Architect").set(2)
-        yield {"type": "thought", "content": f"→ Hive Fast: single-pass Architect ({ARCH_MODEL})"}
+        yield {"type": "thought", "content": f"→ Memex Fast: single-pass Architect ({ARCH_MODEL})"}
 
         fast_agent = Agent(
             name="Architect",
@@ -87,9 +87,9 @@ def handle_architect(user_input: str, ctx: dict):
             add_history_to_messages=True,
             num_history_responses=10,
             instructions=apply_style_policy(
-                "You are the Hive Mind Architect, an expert software engineer and system designer.\n"
+                "You are the Memex Architect, an expert software engineer and system designer.\n"
                 "Write clean, correct, production-quality code. Explain your reasoning concisely.\n"
-                "You run on local hardware in a self-hosted home lab."
+                "You run on local hardware owned by the user."
             ),
             show_tool_calls=False,
         )

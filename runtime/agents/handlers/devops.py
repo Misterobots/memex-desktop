@@ -62,7 +62,7 @@ def handle_devops(user_input: str, ctx: dict):
         devops_input = f"{devops_input}\n\n[Attached Context]:\n{extracted_context}"
 
     if fast_mode:
-        yield {"type": "thought", "content": f"→ Hive Fast: single-pass DevOps ({DEVOPS_MODEL})"}
+        yield {"type": "thought", "content": f"→ Memex Fast: single-pass DevOps ({DEVOPS_MODEL})"}
         devops_agent = Agent(
             name="DevOps Engineer",
             model=Ollama(id=DEVOPS_MODEL, host=OLLAMA_HOST, client_kwargs={"timeout": 120.0}, options=get_ollama_options(DEVOPS_MODEL)),

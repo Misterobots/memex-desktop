@@ -26,7 +26,7 @@ def handle_conversation(user_input: str, ctx: dict):
     "Hive Mind" was the name this agent introduced itself by. The owner's ruling on
     2026-09-29 is that the assistant is Memex; the name stays here rather than being read
     from config because a turn has to say who is answering even when the store cannot be
-    reached. `Hive Mind Architect` in handlers/architect.py is a *role* and was left alone.
+    reached. The architect handler now says "Memex Architect" for the same reason.
     """
     session_id = ctx["session_id"]
     owner_id = ctx["owner_id"]
@@ -67,7 +67,7 @@ def handle_conversation(user_input: str, ctx: dict):
     requested_model = (ctx.get("model") or "").strip()
     if fast_mode:
         CONV_MODEL = os.getenv("ROUTER_MODEL", "qwen3:8b")
-        yield {"type": "thought", "content": f"→ Hive Fast: conversation on {CONV_MODEL} (router model, already hot)"}
+        yield {"type": "thought", "content": f"→ Memex Fast: conversation on {CONV_MODEL} (router model, already hot)"}
     elif is_honourable_pick(requested_model):
         CONV_MODEL = requested_model
     else:
@@ -132,7 +132,7 @@ def handle_conversation(user_input: str, ctx: dict):
             git_status, git_checkout, git_commit, git_push, git_pull, git_branch_list,
         ]
         instructions = (
-            "You are Memex, the AI assistant for the Agent Swarm infrastructure.\n\n"
+            "You are Memex, the AI assistant for this workspace and its infrastructure.\n\n"
             "ADMIN MODE ACTIVE - Full System Access:\n\n"
             "YOUR CAPABILITIES:\n"
             "1. **Workspace Files**: read_file, write_file, list_dir (sandbox: /workspace/)\n"

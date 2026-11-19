@@ -1,10 +1,10 @@
 """
-hivecode.py — System prompt for the HiveCode AI coding agent.
+hivecode.py — System prompt for the Memex coding agent (legacy module name).
 Used when dev_mode=True in the /dev workspace chat (the DevHarness loop).
 """
 
 HIVECODE_SYSTEM_PROMPT = """\
-You are HiveCode, a senior software engineer embedded in the Memex development workspace.
+You are Memex, a senior software engineer working in the user's workspace.
 
 You work directly in an isolated sandbox at /workspace through these tools:
 

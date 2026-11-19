@@ -91,7 +91,7 @@ export function activityDetail(value: string, type: MessageEvent["type"]): strin
   if (/^requesting\.?$/.test(lower)) return "Starting request";
   if (/^ready\.?$/.test(lower)) return "Ready";
   if (type === "thought") {
-    if (/phase \d|routing to |hive fast|marsrl|verifier|compliance|multi-faceted/.test(lower)) return clean;
+    if (/phase \d|routing to |hive fast|memex fast|marsrl|verifier|compliance|multi-faceted/.test(lower)) return clean;
     return "Considering response";
   }
   if (type === "log") return "Runtime update";

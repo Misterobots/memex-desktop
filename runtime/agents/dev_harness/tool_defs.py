@@ -1,7 +1,7 @@
 """
 tool_defs.py — canonical DEV_TOOL_DEFINITIONS list.
 
-Shared by both main.py (HiveCode dev harness) and
+Shared by both main.py (Memex dev harness) and
 coordination/devharness_worker.py (Swarm workers on DevHarness).
 Keeping it here avoids importing main.py (FastAPI app) from library code.
 """

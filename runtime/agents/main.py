@@ -377,7 +377,7 @@ async def lifespan(app: FastAPI):
         raise
 
 # --- App Definition ---
-app = FastAPI(lifespan=lifespan, title="Home AI Lab Swarm API")
+app = FastAPI(lifespan=lifespan, title="Memex Runtime API")
 mcp_server = get_mcp_server()
 
 # Goals router
@@ -1096,14 +1096,20 @@ _approval_owners: dict[str, str] = {}
 # "workspace" scope is persisted to a simple JSON file on the same volume.
 _session_auto_approve: dict[str, dict[str, set[str]]] = {}
 
-_WORKSPACE_AUTO_APPROVE_FILE = "/workspace/.hivecode_auto_approve.json"
+_WORKSPACE_AUTO_APPROVE_FILE = "/workspace/.memex_auto_approve.json"
+# Pre-rename name; read once as a fallback so saved "always allow" grants survive.
+_LEGACY_WORKSPACE_AUTO_APPROVE_FILE = "/workspace/.hivecode_auto_approve.json"
 
 
 def _load_workspace_auto_approve() -> dict[str, object]:
     """Load workspace-scoped auto-approve rules from the JSON file, if present."""
     try:
         import json as _json
-        with open(_WORKSPACE_AUTO_APPROVE_FILE, "r") as f:
+        import os as _os
+        path = _WORKSPACE_AUTO_APPROVE_FILE
+        if not _os.path.exists(path) and _os.path.exists(_LEGACY_WORKSPACE_AUTO_APPROVE_FILE):
+            path = _LEGACY_WORKSPACE_AUTO_APPROVE_FILE  # migrated on next save
+        with open(path, "r") as f:
             return _json.load(f)
     except Exception:
         return {}
@@ -1959,7 +1965,7 @@ def _exec_with_sink(tool_name: str, args: dict, container_name: str | None = Non
 
 
 _SUBAGENT_SYSTEM = """\
-You are a HiveCode subagent ({subagent_type}). You have the same sandbox tools \
+You are a Memex sub-agent ({subagent_type}). You have the same sandbox tools \
 (read_file, write_file, edit_file, list_directory, glob, grep, run_command, git, \
 TodoWrite) scoped to /workspace. Complete the delegated task autonomously, then \
 end with a concise summary of what you did and any findings the parent agent \
@@ -2219,7 +2225,7 @@ def _run_mcp_tool(uid: str, dev_name: str, args: dict) -> str:
         caps = sorted({c for (_n, c) in _DEV_MCP_TOOLS.values()})
         card = EphemeralAgentCard(
             template_id="hivecode_dev", template_version="1.0",
-            agent_name=f"HiveCode_{uid}", activated_capabilities=caps,
+            agent_name=f"Memex_{uid}", activated_capabilities=caps,
             security_level="L2_USER", user_id=uid, session_id=uid, expiry_hours=2,
         )
         token = get_token_issuer().issue_token(card)

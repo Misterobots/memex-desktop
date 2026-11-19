@@ -2,7 +2,7 @@
 Capability Introspection & Governance Tools
 =============================================
 
-Two callable tools that give agents real introspection into the Hive's
+Two callable tools that give agents real introspection into Memex's
 capabilities and a bridge to the governance system for requesting access
 to missing tooling.
 
@@ -23,7 +23,7 @@ logger = logging.getLogger("CapabilityTools")
 # ---------------------------------------------------------------------------
 
 def check_capability(capability_name: str) -> str:
-    """Check whether a specific capability or tool is available in the Hive system.
+    """Check whether a specific capability or tool is available in Memex.
 
     Use this whenever the user asks about access to a specific tool, capability,
     or functionality (e.g., "Do you have access to Browser?", "Can you search the web?").
@@ -131,7 +131,7 @@ def check_capability(capability_name: str) -> str:
     has_skills = any("Skill Registry" in r and "skill(s) match" in r for r in results)
 
     if has_agents or has_skills:
-        results.append(f"\n**Summary**: '{capability_name}' capability IS available in the Hive system.")
+        results.append(f"\n**Summary**: '{capability_name}' capability IS available in Memex.")
     else:
         results.append(
             f"\n**Summary**: '{capability_name}' capability is NOT currently available. "

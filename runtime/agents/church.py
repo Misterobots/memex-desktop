@@ -932,7 +932,7 @@ def chat_swarm(
                     if history:
                         api_messages = [{"role": m.get("role", "user"), "content": m.get("content", "")} for m in history]
                         api_messages.append({"role": "user", "content": user_input})
-                    for chunk in provider.generate_stream(prompt=user_input, messages=api_messages, system="You are Hive Mind, a helpful AI assistant in a self-hosted home lab."):
+                    for chunk in provider.generate_stream(prompt=user_input, messages=api_messages, system="You are Memex, a helpful AI assistant running on the user's own hardware."):
                         yield chunk.as_dict()
                     _score_trace(lf_trace, langfuse, 0.9, output="[anthropic stream]")
                     WORKFLOW_STEPS.labels(status="success", agent_type="Anthropic").inc()
@@ -1192,7 +1192,7 @@ def chat_swarm(
 
         _fast_mode = (model == "hive-fast")
         if _fast_mode:
-            yield _l("[Router] Hive Fast mode — single-pass, no MarsRL verification.")
+            yield _l("[Router] Memex Fast mode — single-pass, no MarsRL verification.")
 
         # Skill hint override
         _skill_to_intent = {"code": "DEVOPS", "devops": "DEVOPS", "data": "DATA", "creative": "IMAGE", "research": "RESEARCH"}
