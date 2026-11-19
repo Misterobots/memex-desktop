@@ -22,6 +22,7 @@ EVIDENCE: the tool-call IDs, commands with their results, or file:line that back
 NOT CHECKED: what you did not verify
 UNCERTAINTY: open questions and risks
 NEXT: follow-ups, or "BLOCKED: needs <the exact decision>" when you cannot continue without the user
+OBJECTION (optional, only when you believe the assignment itself is wrong, unsafe or impossible): what is wrong and why. The coordinator must adjust the plan or ask the user; it will not ignore it.
 A verifier writes this block before its final VERDICT line.
 
 ## Style

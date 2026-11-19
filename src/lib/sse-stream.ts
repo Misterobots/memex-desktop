@@ -106,7 +106,7 @@ export function normalizeSSEDelta(delta: Record<string, unknown>): SSEEvent | nu
     file_change: "agent_event", todo: "status", approval_requested: "status",
     approval_granted: "status", approval_denied: "status", continuation: "status",
     narration: "status", swarm_plan: "status", report: "status", stuck: "status",
-    work_item_error: "status",
+    work_item_error: "status", objection: "status",
   };
   const knownTypes: EventType[] = ["message", "status", "thought", "response", "log", "agent_event", "clarification_card", "tool_call_start", "tool_call_result"];
   const isActivitySignal = rawType === "turn_metadata" || rawType === "stream_mode" || rawType === "model_queue_status";

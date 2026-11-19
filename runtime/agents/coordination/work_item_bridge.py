@@ -144,6 +144,7 @@ def claim_for_worker(session, worker_id: str) -> str | None:
     if worker is None or not run:
         return None  # not a coordinated run: nothing to track
     worker.work_item_error = None
+    worker.objection = None
 
     def attempt():
         st = _store()
@@ -172,6 +173,40 @@ def claim_for_worker(session, worker_id: str) -> str | None:
         return None
 
 
+def handle_objection(session, worker_id: str, result: str) -> str | None:
+    """Plan B8: a worker's OBJECTION is escalated to the user and narrated. Returns the objection text."""
+    from coordination.failure_ladder import is_failed_result
+    from coordination.veto import decide_objection, parse_objection
+    if is_failed_result(result):
+        return None
+    objection = parse_objection(result)
+    if not objection:
+        return None
+    worker = getattr(session, "workers", {}).get(worker_id)
+    _action, narration = decide_objection(objection)
+    record = {"worker_id": worker_id, "item_id": getattr(worker, "work_item_id", None), "objection": objection,
+              "action": _action, "at": time.time()}
+    if worker is not None:
+        worker.objection = objection
+    objections = getattr(session, "objections", None)
+    if objections is None:
+        try:
+            session.objections = objections = []
+        except Exception:
+            objections = []
+    objections.append(record)
+    logger.warning("[Objection] worker %s: %s", worker_id, objection)
+    q = getattr(session, "file_change_queue", None)
+    if q is not None:
+        try:
+            q.put_nowait({"type": "objection", "event_type": "status", "worker_id": worker_id,
+                          "item_id": record["item_id"], "objection": objection, "action": _action,
+                          "content": narration})
+        except Exception:
+            pass
+    return objection
+
+
 def close_for_worker(session, worker_id: str, result: str) -> str | None:
     """Close or release the worker's item from its result. Returns the new state, or None."""
     from coordination.failure_ladder import is_failed_result
@@ -193,6 +228,10 @@ def close_for_worker(session, worker_id: str, result: str) -> str | None:
         if cancelled or is_failed_result(result):
             st.release(item_id, worker_id)
             return "open"
+        objection = getattr(worker, "objection", None)
+        if objection:
+            st.close(item_id, worker_id, ESCALATED, f"escalated: objection to user: {objection}"[:500])
+            return ESCALATED
         decision = is_blocked(block)
         if decision:
             st.block(item_id, worker_id, user_decision=decision[:500])

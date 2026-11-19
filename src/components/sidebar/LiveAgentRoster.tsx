@@ -13,6 +13,8 @@ export interface LiveAgent {
   /** Set when this worker's work-item record failed to save after retries (plan C2). The work
    * itself carries on, so this never changes `state`; it only says the board is missing a step. */
   trackingIssue?: string;
+  /** The worker's objection to its assignment (plan B8); escalated to the user, never a state change. */
+  objection?: string;
 }
 
 function object(value: unknown): Record<string, unknown> {
@@ -34,7 +36,8 @@ function stateFor(value: unknown): AgentState {
 /** Extract a stable worker roster from streamed coordinator events. */
 export function liveAgentsFromEvents(events: MessageEvent[]): LiveAgent[] {
   const agents = new Map<string, LiveAgent>();
-  const upsert = (candidate: Record<string, unknown>, event?: MessageEvent, trackingIssue?: string) => {
+  /** `flag` marks a note that never changes the worker's state (the work carried on). */
+  const upsert = (candidate: Record<string, unknown>, event?: MessageEvent, flag?: { trackingIssue?: string; objection?: string }) => {
     const id = string(candidate.worker_id ?? candidate.id ?? candidate.agent_id ?? candidate.pioneer_name ?? candidate.agent_name ?? candidate.role);
     if (!id) return;
     const prior = agents.get(id);
@@ -43,12 +46,13 @@ export function liveAgentsFromEvents(events: MessageEvent[]): LiveAgent[] {
       name: string(candidate.pioneer_name ?? candidate.agent_name ?? candidate.name) ?? prior?.name ?? string(candidate.role) ?? "Worker",
       role: string(candidate.role) ?? prior?.role,
       task: string(candidate.task ?? candidate.current_task ?? candidate.phase_name) ?? prior?.task,
-      state: trackingIssue && prior ? prior.state
-        : stateFor(candidate.status ?? candidate.state ?? (trackingIssue ? undefined : candidate.event_type) ?? prior?.state),
+      state: flag && prior ? prior.state
+        : stateFor(candidate.status ?? candidate.state ?? (flag ? undefined : candidate.event_type) ?? prior?.state),
       events: prior?.events ?? [],
-      trackingIssue: trackingIssue ?? prior?.trackingIssue,
+      trackingIssue: flag?.trackingIssue ?? prior?.trackingIssue,
+      objection: flag?.objection ?? prior?.objection,
     };
-    if (event && event.content.trim() && !trackingIssue) next.events = [...next.events, event];
+    if (event && event.content.trim() && !flag) next.events = [...next.events, event];
     agents.set(id, next);
   };
   for (const event of events) {
@@ -59,9 +63,11 @@ export function liveAgentsFromEvents(events: MessageEvent[]): LiveAgent[] {
       workers.forEach((worker) => upsert(object(worker)));
       continue;
     }
-    if (rawType === "work_item_error") {
-      upsert({ ...data, pioneer_name: event.pioneer_name ?? data.pioneer_name, agent_name: event.agent_name ?? data.agent_name },
-        event, string(data.content) ?? event.content ?? "Work tracking failed.");
+    if (rawType === "objection" || rawType === "work_item_error") {
+      const who = { ...data, pioneer_name: event.pioneer_name ?? data.pioneer_name, agent_name: event.agent_name ?? data.agent_name };
+      upsert(who, event, rawType === "objection"
+        ? { objection: string(data.objection) ?? event.content ?? "Objected to the assignment." }
+        : { trackingIssue: string(data.content) ?? event.content ?? "Work tracking failed." });
       continue;
     }
     if (rawType === "swarm_worker_created" || event.type === "agent_event" || data.worker_id || data.pioneer_name) {
@@ -94,8 +100,9 @@ export function LiveAgentRoster({ events, active }: { events: MessageEvent[]; ac
           {agent.trackingIssue && <span title="Work-item record failed to save" className="shrink-0 text-[10px] text-yellow">untracked</span>}
           <span className="ml-auto text-muted transition-transform group-open:rotate-90">›</span>
         </summary>
-        {(agent.task || agent.events.length > 0 || agent.trackingIssue) && <div className="ml-3.5 mt-1.5 border-l border-border/60 pl-2.5">
+        {(agent.task || agent.events.length > 0 || agent.trackingIssue || agent.objection) && <div className="ml-3.5 mt-1.5 border-l border-border/60 pl-2.5">
           {agent.task && <p className="mb-1 text-[11px] leading-4 text-muted">{agent.task}</p>}
+          {agent.objection && <p role="alert" className="mb-1 break-words text-[11px] leading-4 text-yellow">Objected: {agent.objection} · waiting for your decision</p>}
           {agent.trackingIssue && <p role="alert" className="mb-1 break-words text-[11px] leading-4 text-yellow">Not tracked: {agent.trackingIssue}</p>}
           {agent.events.length > 0 ? <ol className="space-y-0.5 text-[11px] leading-4 text-text/75">
             {agent.events.slice(-10).map((event, index) => <li key={`${event.receivedAt ?? index}-${index}`} className="break-words">{event.content}</li>)}

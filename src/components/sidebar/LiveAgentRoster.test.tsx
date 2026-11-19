@@ -37,4 +37,12 @@ describe("LiveAgentRoster", () => {
     expect(markup).toContain("untracked");
     expect(markup).toContain("Not tracked:");
   });
+
+  it("shows a worker's objection without changing its state", () => {
+    const objected: MessageEvent[] = [...events, { type: "status", content: "A worker objected",
+      data: { type: "objection", event_type: "status", worker_id: "build", objection: "dropping the column loses data" } }];
+    const build = liveAgentsFromEvents(objected).find((agent) => agent.id === "build");
+    expect(build).toEqual(expect.objectContaining({ state: "complete", objection: "dropping the column loses data" }));
+    expect(renderToStaticMarkup(<LiveAgentRoster events={objected} active />)).toContain("Objected: dropping the column loses data");
+  });
 });

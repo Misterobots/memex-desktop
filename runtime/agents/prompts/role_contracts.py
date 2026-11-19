@@ -112,6 +112,8 @@ RETURN_BLOCK_SPEC = (
     "NOT CHECKED: what you did not verify\n"
     "UNCERTAINTY: open questions and risks\n"
     "NEXT: follow-ups, or \"BLOCKED: needs <the exact decision>\" when you cannot continue without the user\n"
+    "OBJECTION (optional, only when you believe the assignment itself is wrong, unsafe or impossible): "
+    "what is wrong and why. The coordinator must adjust the plan or ask the user; it will not ignore it.\n"
     "A verifier writes this block before its final VERDICT line."
 )
 

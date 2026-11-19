@@ -3166,10 +3166,18 @@ def coordinate_task(
                 logger.warning(f"[Coordinator] Branch finalize failed (push unavailable for this task): {_fe}")
                 yield {"type": "log", "content": f"[Coordinator] Branch finalize failed: {_fe}"}
 
+        # Plan B8: a verifier FAIL decides the outcome; synthesis confidence never overrides it.
+        # An escalated worker objection leaves the run waiting for the user.
+        from coordination.veto import run_outcome
+        _outcome, _outcome_error = run_outcome(verify_result, synth_confidence,
+                                               objections=len(getattr(session, "objections", None) or []))
+        if _outcome != "completed":
+            yield {"type": "status", "content": f"Run ends {_outcome.replace('_', ' ')}: {_outcome_error}."}
         _finish_run(
-            session.coordination_id, status="completed",
+            session.coordination_id, status=_outcome, error=_outcome_error,
             workers_total=total_workers, workers_completed=completed,
-            workers_failed=failed, summary=synthesis, ended_at=int(time.time()),
+            workers_failed=failed, summary=synthesis,
+            ended_at=None if _outcome == "needs_input" else int(time.time()),
         )
 
     except CoordinationCancelled:

@@ -62,6 +62,7 @@ def _run_worker(session, worker_id, agent, prompt, child_token=None, role=None, 
         return result
     finally:
         # An exception escaping here (result None) counts as a failed result: the item goes back to open.
+        work_item_bridge.handle_objection(session, worker_id, result or "")
         work_item_bridge.close_for_worker(session, worker_id, result or "")
         session.checkpoint()
 

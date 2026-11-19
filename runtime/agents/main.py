@@ -2890,6 +2890,8 @@ _RICH_EVENT_TYPES = frozenset({
     "model_queue_status", "tool_start", "tool_progress", "tool_result", "todo",
     # A work-item write that failed after its retries (plan C2): the step is not on the board.
     "work_item_error",
+    # A worker's objection to its assignment, escalated to the user (plan B8).
+    "objection",
 })
 # UI-routing signals forwarded only in non-standard mode (standard mode handles
 # status/thought/plan individually above the allowlist).
