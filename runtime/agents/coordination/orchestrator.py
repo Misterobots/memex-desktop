@@ -637,6 +637,15 @@ def coordinate_task(
             session.checkpoint()
             _session_container_owned = True
             logger.info(f"[Coordinator] Session container ready ({_resolved_mode}): {session.container_name}")
+            if _resolved_mode == "host_dir":
+                # Work-item copies (SPEC/PROGRESS/PROOF.md) go into the linked folder (plan C4).
+                try:
+                    from work_items import projection as _projection
+                    _projection.register_root(session.coordination_id,
+                                              str(owner_id) if owner_id is not None else "anonymous",
+                                              host_path, user_input)
+                except Exception as _pe:
+                    logger.warning(f"[Coordinator] work-item projection not registered: {_pe}")
         except Exception as _sce:
             # No container engine, but the run is linked to a folder on this machine:
             # continue read-only against that folder rather than failing outright.

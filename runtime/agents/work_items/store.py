@@ -100,7 +100,20 @@ def _record(cur, item_id: str, frm: str | None, to: str, actor: str, reason: str
 
 
 def _emit(events: list[dict]) -> None:
-    """Append work_item events after commit. Best effort: the transitions table is the durable record."""
+    """Append work_item events after commit, then refresh the run's Markdown copies (section 8).
+
+    Best effort: the transitions table is the durable record.
+    """
+    _append_events(events)
+    try:
+        from work_items import projection
+        for run, owner in dict.fromkeys((ev["coordination_id"], ev["owner_id"]) for ev in events):
+            projection.on_transition(run, owner)
+    except Exception as exc:
+        logger.warning("[WorkItems] projection hook failed: %s", exc)
+
+
+def _append_events(events: list[dict]) -> None:
     for ev in events:
         try:
             swarm_run_event_store.init_table()

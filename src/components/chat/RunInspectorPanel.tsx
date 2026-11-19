@@ -5,6 +5,7 @@ import type { RunRecord, RunEvent, RunEventType } from "../../types/memex";
 import { modeLabel } from "../../types/memex";
 import { AgentGraph } from "./AgentGraph";
 import { ArtifactViewer } from "../artifacts/ArtifactViewer";
+import { WorkItemList } from "../tasks/WorkItemList";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -59,7 +60,20 @@ interface Props {
   onClose: () => void;
 }
 
-const INSPECTOR_TABS = ["timeline", "graph", "artifacts", "payload"] as const;
+const INSPECTOR_TABS = ["timeline", "graph", "work", "artifacts", "payload"] as const;
+const TAB_LABEL: Partial<Record<(typeof INSPECTOR_TABS)[number], string>> = { work: "work items" };
+
+/** The runtime coordination id a run's events carry, if it was a coordinated run (plan C4). */
+export function coordinationIdFromEvents(events: RunEvent[]): string | null {
+  for (const event of events) {
+    const p = event.payload ?? {};
+    for (const key of ["coordination_id", "run_id"]) {
+      const value = p[key];
+      if (typeof value === "string" && /^coord-[\w-]+$/.test(value.trim())) return value.trim();
+    }
+  }
+  return null;
+}
 type InspectorTab = (typeof INSPECTOR_TABS)[number];
 
 /** The tab an arrow/Home/End key moves to, or null for any other key. Wraps at both ends. */
@@ -144,6 +158,7 @@ export function RunInspectorPanel({ runId, onClose }: Props) {
   for (const e of events) {
     counts[e.type] = (counts[e.type] ?? 0) + 1;
   }
+  const coordinationId = coordinationIdFromEvents(events);
   const toolCalls   = counts.tool_call   ?? 0;
   const fileWrites  = counts.file_write  ?? 0;
   const permissions = counts.permission  ?? 0;
@@ -245,7 +260,7 @@ export function RunInspectorPanel({ runId, onClose }: Props) {
                 className={`flex-1 py-1.5 text-[11px] capitalize transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent
                   ${tab === t ? "text-accent border-b border-accent" : "text-muted hover:text-text"}`}
               >
-                {t}{t === "artifacts" && artifs.length > 0 ? ` (${artifs.length})` : ""}
+                {TAB_LABEL[t] ?? t}{t === "artifacts" && artifs.length > 0 ? ` (${artifs.length})` : ""}
               </button>
             ))}
           </div>
@@ -275,6 +290,13 @@ export function RunInspectorPanel({ runId, onClose }: Props) {
             )}
             {tab === "graph" && (
               <AgentGraph events={events} />
+            )}
+            {tab === "work" && (
+              <div className="p-4">
+                {coordinationId
+                  ? <WorkItemList runId={coordinationId} pollMs={run.status === "running" ? 3000 : 0} />
+                  : <p className="text-xs text-muted">This run wasn't coordinated, so it has no work items.</p>}
+              </div>
             )}
             {tab === "artifacts" && (
               <div className="py-2">

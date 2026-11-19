@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { RunInspectorPanel, nextInspectorTab } from "./RunInspectorPanel";
+import { RunInspectorPanel, coordinationIdFromEvents, nextInspectorTab } from "./RunInspectorPanel";
 import { ErrorNotice } from "./MessageBubble";
 
 type Win = { memex?: unknown };
@@ -53,24 +53,32 @@ describe("RunInspectorPanel tabs", () => {
     render(<RunInspectorPanel runId="run-1" onClose={() => {}} />);
     const list = await screen.findByRole("tablist", { name: "Run inspector" });
     const tabs = screen.getAllByRole("tab");
-    expect(tabs.map((t) => t.textContent)).toEqual(["timeline", "graph", "artifacts", "payload"]);
+    expect(tabs.map((t) => t.textContent)).toEqual(["timeline", "graph", "work items", "artifacts", "payload"]);
     expect(tabs[0].getAttribute("aria-selected")).toBe("true");
-    expect(tabs.map((t) => t.getAttribute("tabindex"))).toEqual(["0", "-1", "-1", "-1"]);
+    expect(tabs.map((t) => t.getAttribute("tabindex"))).toEqual(["0", "-1", "-1", "-1", "-1"]);
     expect(screen.getByRole("tabpanel").getAttribute("aria-labelledby")).toBe(tabs[0].id);
 
     fireEvent.keyDown(list, { key: "ArrowRight" });
     expect(screen.getAllByRole("tab")[1].getAttribute("aria-selected")).toBe("true");
     expect(screen.getByRole("tabpanel").getAttribute("aria-labelledby")).toBe(tabs[1].id);
     fireEvent.keyDown(list, { key: "End" });
-    expect(screen.getAllByRole("tab")[3].getAttribute("aria-selected")).toBe("true");
+    expect(screen.getAllByRole("tab")[tabs.length - 1].getAttribute("aria-selected")).toBe("true");
     fireEvent.keyDown(list, { key: "ArrowRight" });
     expect(screen.getAllByRole("tab")[0].getAttribute("aria-selected")).toBe("true");
     fireEvent.keyDown(list, { key: "ArrowLeft" });
-    expect(screen.getAllByRole("tab")[3].getAttribute("aria-selected")).toBe("true");
+    expect(screen.getAllByRole("tab")[tabs.length - 1].getAttribute("aria-selected")).toBe("true");
   });
 
   it("nextInspectorTab ignores unrelated keys", () => {
     expect(nextInspectorTab("graph", "a")).toBeNull();
     expect(nextInspectorTab("graph", "Home")).toBe("timeline");
+  });
+});
+
+describe("coordinationIdFromEvents", () => {
+  it("finds the runtime coordination id a coordinated run's events carry", () => {
+    const ev = (payload: Record<string, unknown>) => ({ runId: "r", seq: 0, type: "status" as const, ts: "", payload });
+    expect(coordinationIdFromEvents([ev({}), ev({ coordination_id: "coord-ab12" })])).toBe("coord-ab12");
+    expect(coordinationIdFromEvents([ev({ run_id: "not-a-coord" })])).toBeNull();
   });
 });

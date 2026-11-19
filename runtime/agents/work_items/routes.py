@@ -50,3 +50,16 @@ def get_gauntlet_item(handoff_id: str, request: Request):
     if not item:
         raise HTTPException(status_code=404, detail="No work item for this handoff")
     return {"item": item, "transitions": store.transitions(item_id, owner)}
+
+
+@router.get("/runs/{coordination_id}")
+def list_run_items(coordination_id: str, request: Request):
+    """Every work item of a run with its transitions, for the RunInspector and the Tasks board (plan C4)."""
+    owner = _owner(request)
+    try:
+        store.init_table()
+        items = store.list_items(coordination_id, owner)
+        return {"run_id": coordination_id,
+                "items": [{**i, "transitions": store.transitions(i["item_id"], owner)} for i in items]}
+    except WorkItemError as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc

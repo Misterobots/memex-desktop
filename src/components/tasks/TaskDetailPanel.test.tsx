@@ -14,6 +14,7 @@ vi.mock("../../lib/tasks-api", () => ({
 }));
 vi.mock("./WebDiffViewer", () => ({ WebDiffViewer: () => <div>Diff</div> }));
 vi.mock("./PushPreviewModal", () => ({ PushPreviewModal: () => null }));
+vi.mock("./WorkItemList", () => ({ WorkItemList: ({ runId }: { runId: string }) => <div>Work items for {runId}</div> }));
 vi.mock("../chat/LiveActivity", () => ({ LiveActivity: ({ events }: { events: Array<{ content: string }> }) => <div>{events.map((event, index) => <span key={index}>{event.content}</span>)}</div> }));
 
 afterEach(() => {
