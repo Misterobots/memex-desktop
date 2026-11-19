@@ -1,0 +1,101 @@
+# MCP Bridge — status finding (I0)
+
+Status: finding, no code changed. Feeds I1–I4 in `docs/AGENT_PLATFORM_EXECUTION_PLAN.md` §4 WS-I.
+
+## 1. What Claude Code is configured to run today
+
+- `C:\Users\panca\.claude.json` has a `memex` stdio server: `node C:\Users\panca\.codex\memex_mcp.js`.
+- That file **does not exist** (checked 2026-11-19). The server fails at connect (`CONNECTION_CLOSED`), so none of the
+  `mcp__memex__memex_*` tools named in the global CLAUDE.md (`memex_swarm`, `memex_perspectives`, …) are callable.
+- No file in this repo defines those `memex_*` tool names (`grep memex_swarm` over `runtime/` and `electron/` finds
+  nothing). They were served by the missing script, not by the runtime.
+- `.claude.json` is **not** edited by this task. Repointing it is I4 and needs the user's go-ahead.
+
+## 2. What the runtime's own MCP bridge is
+
+`runtime/agents/mcp/` holds a JSON-RPC MCP server, `MCPBridgeServer` (`server.py`), with two transports:
+
+| Transport | Entry | Where tools run |
+|---|---|---|
+| HTTP / SSE / WebSocket | `main.py` routes `POST /api/v1/mcp/rpc`, `GET /api/v1/mcp/sse`, `WS /api/v1/mcp/ws` (`main.py:3820-3871`) | Inside the **running** harness process |
+| stdio | `python -m mcp.stdio` (`mcp/stdio.py`) | **In-process in a new Python process** started by the client |
+
+Finding: **the stdio server does not talk to a running runtime.** `stdio.py` calls `get_mcp_server()` and
+`server.handle_rpc()` directly; `tools/call` goes to `ToolHookRegistry.execute()` (`mcp/tool_hooks.py:115`) in that
+same process. `MCP_BASE_URL` (`server.py:30`) is only used to *print* URLs in `client_config()`; nothing calls it.
+
+Consequences of using stdio as-is:
+
+- It needs the runtime's Python environment and `runtime/agents` on `sys.path`, which the installed MSIX does not expose.
+- It has none of the app's state: no managed harness config, no engines, no runs, no approvals, no work items.
+- It exposes a different, low-level tool set (`hive.fs.*`, `hive.terminal.run`, `hive.browser.*`, …), not run control.
+- Capability checks in `enforce_capability` get no `Authorization` header from stdio, so behaviour depends on policy mode.
+
+`mcp/external.py` is the other direction: the runtime as an MCP **client** of user-configured servers (stdio or
+streamable-http). It is what `mobile_mode` exposes to PocketPal (`main.py:2477-2513`). It is not a server for agents.
+
+Conclusion: the bridge I3 needs is a **thin proxy that attaches to the app-managed harness over HTTP**, not
+`mcp.stdio`. It must never start the harness or the app.
+
+## 3. How the running harness is reached today
+
+- The Electron app launches the harness (`electron/harness-service.ts`, `harness-supervisor.ts`) on loopback with
+  `MEMEX_HARNESS_PORT` (`harness-env.ts:108`, `harness-supervisor.ts:101`).
+- It passes a random per-launch secret in `MEMEX_LOCAL_SECRET`. `security/local_secret.py` removes it from the
+  environment at start (`take_secret_from_environment`) and `LocalSecretMiddleware` then requires
+  `Authorization: Bearer <secret>` and a loopback `Host` on every request (`main.py:449-455`).
+- Refusals carry `X-Memex-Harness: 1`, so a client can tell "Memex is here but you are not authorised" from
+  "nothing / something else is on this port".
+- Neither the port nor the secret is written anywhere a second process can read. **There is no discovery today.**
+
+## 4. The pattern to copy: PocketPal bridge
+
+`electron/mobile-bridge.ts` (0.1.205) is the template:
+
+1. **Own secret.** `enable()` generates a fresh 32-byte secret, shown once, stored with Electron `safeStorage`
+   (DPAPI on Windows) at mode 0600. The launch secret is never shown or forwarded.
+2. **Attach only.** Every request first checks `harness.status().state === "ready"`; otherwise 503
+   `memex_harness_unavailable`. The bridge never starts the harness.
+3. **The app injects harness auth.** The bridge validates the client secret with `timingSafeEqual`, then calls the
+   harness itself via `harnessTarget()`, which adds the launch-secret header inside the Electron process.
+4. **Feature gate.** Requests carry `mobile_mode`, and `_enforce_chat_features` (`main.py:814`) requires the
+   `mobile_bridge` feature. `user_permissions.py:74` defaults it to **off once permissions are configured**.
+
+## 5. Proposed discovery and auth for the CLI/MCP bridge (I1–I3)
+
+**Lock file (written by the app, I1).** When the managed harness reaches `ready` and the `cli_bridge` feature is on,
+write `%MEMEX_DATA_DIR%\runtime.lock` (user-only ACL):
+
+```json
+{ "pid": 12345, "port": 8770, "version": "0.1.213", "bridge_port": 8766, "secret_ref": "cli-bridge.secret", "started_at": "…" }
+```
+
+- Removed on harness stop/failure; a client treats a lock whose `pid` is not alive as **stale** ("Memex is not running").
+- `port` is informational only. Clients talk to `bridge_port`, never to the harness port directly.
+
+**Client secret.** A separate `cli_bridge` secret, generated by the app like the PocketPal pairing secret.
+`cli-bridge.secret` is a `safeStorage`-encrypted file the CLI cannot decrypt (DPAPI ties it to the app identity
+— see the MSIX note below), so the user copies the secret once from Settings into the CLI's own store
+(`memex auth login`, kept in Windows Credential Manager). The **launch secret is never written, shown or forwarded**.
+
+**Bridge listener.** An Electron-side loopback listener, structured like `MobileBridge`: validate the client secret,
+check harness ready, then forward to the harness with the app-held launch secret, plus `X-authentik-uid` from
+`getCurrentUid()`. Allow-list the forwarded paths (MCP RPC, run start/status/steer/abort, queue, specs, proof).
+
+**Feature gate.** Add `cli_bridge` to `user_permissions.py`, defaulting off once permissions are configured, exactly
+like `mobile_bridge`. Requests through the bridge carry a flag the harness checks with `_enforce_chat_features`.
+
+**Client behaviour (I2/I3).** `memex` / `memex mcp`: read the lock → check pid → connect to `bridge_port` with the
+stored secret. No lock, dead pid, refused connection, or 503 → exit 2 "Memex is not running". **Never spawn the app,
+the harness or `python -m mcp.stdio`.**
+
+**MSIX note.** Launching Memex from an agent session gives it a different encryption identity and breaks saved keys.
+This is why discovery is a passive lock file and the client never starts anything, and why the CLI keeps its own copy
+of the client secret instead of decrypting the app's.
+
+## 6. Open questions
+
+- Should the bridge reuse the PocketPal listener with a second secret, or run its own port? (Recommend own port:
+  different allow-list, loopback only, PocketPal binds LAN.)
+- `MEMEX_DATA_DIR` under MSIX is virtualised; confirm the path a non-packaged CLI sees is the same folder.
+- Whether the old `memex_*` tool names (`memex_swarm`, …) should be kept as proxy aliases in I3.
