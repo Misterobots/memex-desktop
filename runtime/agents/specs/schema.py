@@ -84,6 +84,10 @@ class Memory(_Strict):
 
 class Context(_Strict):
     graphify_scope: str = "project"
+    # Plan E2: refocus questions after compaction, past refocus_at_tokens, on the verifier's first
+    # correction and on a flat reward. None for the threshold means the harness default.
+    refocus: bool = True
+    refocus_at_tokens: Optional[int] = Field(default=None, ge=1000)
 
 
 class KnowledgeSource(_Strict):

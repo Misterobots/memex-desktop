@@ -73,7 +73,7 @@ def _fake_modules(chunks, boom):
     observed = []
 
     class FakeHarness:
-        def __init__(self, max_iterations=16):
+        def __init__(self, max_iterations=16, **_kw):
             pass
 
         async def run(self, history, tool_defs, exec_fn, router):

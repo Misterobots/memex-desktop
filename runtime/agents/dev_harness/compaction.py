@@ -113,3 +113,24 @@ def fallback_note(dropped: int) -> str:
     return (REMINDER + f"[Conversation Summary]: {dropped} earlier turns were removed to fit the context. "
             "No restore map was available, so check the current state (files, results) before acting and "
             "never redo finished work.")
+
+
+# -- refocus (plan E2, template from B6: prompts/refocus.md) ----------------------------------------------------
+
+DEFAULT_REFOCUS_AT_TOKENS = 16000
+_REFOCUS_TEMPLATE = Path(__file__).resolve().parents[1] / "prompts" / "refocus.md"
+
+
+def refocus_at_tokens(override: int | None = None) -> int:
+    if override:
+        return int(override)
+    try:
+        return int(os.getenv("MEMEX_REFOCUS_AT_TOKENS", "") or DEFAULT_REFOCUS_AT_TOKENS)
+    except ValueError:
+        return DEFAULT_REFOCUS_AT_TOKENS
+
+
+def refocus_text() -> str:
+    """The three refocus questions, without the template's delivery comment."""
+    body = _REFOCUS_TEMPLATE.read_text(encoding="utf-8")
+    return "\n".join(l for l in body.splitlines() if not l.startswith("<!--")).strip()

@@ -73,6 +73,8 @@ class WorkerConfig:
     notes: str                # tool/how-to guidance (today's _ROLE_SYSTEM text)
     contract: object | None   # specs.schema.Contract or None (use B1 default)
     tools: frozenset | None   # allowed tool names, or None (use role default)
+    refocus: bool = True                  # plan E2, from AgentSpec context.refocus
+    refocus_at_tokens: int | None = None  # plan E2, from AgentSpec context.refocus_at_tokens
 
 
 def worker_config(role: str) -> WorkerConfig:
@@ -83,7 +85,8 @@ def worker_config(role: str) -> WorkerConfig:
         try:
             a = reg.agent(ref)
             tools = frozenset(a.tools.allow) - frozenset(a.tools.deny) if a.tools.allow is not None else None
-            return WorkerConfig(ref, a.guidance.notes, a.guidance.contract, tools)
+            return WorkerConfig(ref, a.guidance.notes, a.guidance.contract, tools,
+                                a.context.refocus, a.context.refocus_at_tokens)
         except Exception as exc:
             logger.warning("[specs] %s is invalid, using built-in constants: %s", ref, exc)
     return WorkerConfig("builtin", "", None, None)

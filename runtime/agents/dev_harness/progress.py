@@ -45,6 +45,7 @@ _TWEAKS = {
 }
 
 STUCK_WINDOW = 3          # turns looked at together
+FLAT_WINDOW = 2           # turns with no gain before the refocus questions (earlier than stuck)
 STUCK_EMA = 0.05          # running average at or below this, plus a flat window -> stuck
 # 0.4 let two bad turns erase two strong ones (run 4c45e129); 0.25 weighs the run's history.
 EMA_ALPHA = 0.25
@@ -114,6 +115,11 @@ class ProgressTracker:
         window = self.rewards[-STUCK_WINDOW:]
         return (len(self.rewards) >= WARMUP_TURNS and len(window) == STUCK_WINDOW
                 and all(r <= 0.0 for r in window) and self.ema <= STUCK_EMA)
+
+    def flat(self) -> bool:
+        """The early warning before stuck(): two turns in a row added nothing (plan E2 refocus trigger)."""
+        window = self.rewards[-FLAT_WINDOW:]
+        return len(self.rewards) > FLAT_WINDOW and len(window) == FLAT_WINDOW and all(r <= 0.0 for r in window)
 
     def rearm(self) -> None:
         """After the user chooses to continue, give the run a fresh window."""

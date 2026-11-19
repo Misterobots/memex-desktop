@@ -43,7 +43,7 @@ def test_blocked_worker_decision_reaches_user_verbatim(monkeypatch):
             "NOT CHECKED: build\nUNCERTAINTY: none\nNEXT: BLOCKED: needs approval to install ffmpeg 7.1 via winget")
 
     class FakeHarness:
-        def __init__(self, max_iterations):
+        def __init__(self, max_iterations, **_kw):
             pass
 
         async def run(self, history, tool_defs, executor, router):

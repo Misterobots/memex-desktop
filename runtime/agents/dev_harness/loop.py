@@ -171,10 +171,14 @@ ToolExecutor = Callable[[str, str, dict], Awaitable[str]]
 
 class DevHarness:
     def __init__(self, max_iterations: int = 12, synthesis_level: str = "balanced",
-                 compact_at_tokens: int | None = None):
-        from dev_harness.compaction import compact_at_tokens as _compact_at
+                 compact_at_tokens: int | None = None, refocus: bool = True,
+                 refocus_at_tokens: int | None = None):
+        from dev_harness.compaction import compact_at_tokens as _compact_at, refocus_at_tokens as _refocus_at
         self.max_iterations = max_iterations
         self.compact_at_tokens = _compact_at(compact_at_tokens)
+        # Plan E2: per-AgentSpec (context.refocus / context.refocus_at_tokens).
+        self.refocus = bool(refocus)
+        self.refocus_at_tokens = _refocus_at(refocus_at_tokens)
         self.synthesis_level = synthesis_level.strip().lower()
         if self.synthesis_level not in _SYNTHESIS_LEVELS:
             raise ValueError(f"Unknown synthesis level: {synthesis_level}")
@@ -337,9 +341,23 @@ class DevHarness:
 
         from dev_harness.compaction import (
             KEEP_TURNS, MAX_COMPACTIONS, compact, estimate_tokens, fallback_note, map_request,
-            parse_restore_map, render_restore_map,
+            parse_restore_map, render_restore_map, refocus_text,
         )
         compactions = 0
+        refocused_threshold = flat_refocus_used = verifier_refocus_used = False
+
+        def _refocus_chunk(trigger: str) -> StreamChunk:
+            return StreamChunk(type="status", content=f"Refocus questions sent ({trigger.replace('_', ' ')}).",
+                               data={"type": "refocus", "trigger": trigger})
+
+        def _review_message(judgment) -> str:
+            """The verifier's correction; on its first one, with the refocus questions in the same message."""
+            nonlocal verifier_refocus_used
+            text = _REVIEW_NOTE + "Assessment: " + judgment.reason + "\nSuggested next step: " + judgment.next_action
+            if self.refocus and not verifier_refocus_used:
+                verifier_refocus_used = True
+                text += "\n\n" + refocus_text()
+            return text
         for _ in range(self.max_iterations):
             state.turn += 1
             turn_started = time.monotonic()
@@ -379,6 +397,13 @@ class DevHarness:
                 yield StreamChunk(type="status", content=note, data={
                     "type": "compaction", "restore_map": bool(fields), "flagged": not fields,
                     "before_tokens": before, "after_tokens": after})
+                if self.refocus:
+                    history.add_user(_REMINDER_NOTE + refocus_text())
+                    yield _refocus_chunk("compaction")
+            elif self.refocus and not refocused_threshold and estimate_tokens(history) > self.refocus_at_tokens:
+                refocused_threshold = True
+                history.add_user(_REMINDER_NOTE + refocus_text())
+                yield _refocus_chunk("token_threshold")
 
             # --- one model turn (blocking call + escalation, off the event loop) ---
             final_turn = force_final_next or state.turn == self.max_iterations
@@ -603,7 +628,7 @@ class DevHarness:
                             yield StreamChunk(type="error", content="Verifier could not accept the corrected answer: " + judgment.reason)
                             return
                         corrected = True
-                        history.add_user(_REVIEW_NOTE + "Assessment: " + judgment.reason + "\nSuggested next step: " + judgment.next_action)
+                        history.add_user(_review_message(judgment))
                         continue
                 # An offer ("Would you like me to…?") is not a finished task: the model is
                 # handing back a turn it could take itself, which is why the user kept
@@ -772,6 +797,11 @@ class DevHarness:
             # The verifier is the RL loop's judge: the per-turn reward drives the stuck
             # lever, and only a tripped lever asks for a review. It used to also run every
             # sixth turn and inject orders, which steadily replaced the user's plan.
+            # Plan E2: a flat reward first gets the refocus questions; the verifier is asked only if it stays flat.
+            if self.refocus and not flat_refocus_used and tracker.flat() and state.turn < self.max_iterations:
+                flat_refocus_used = True
+                history.add_user(_REMINDER_NOTE + refocus_text())
+                yield _refocus_chunk("flat_reward")
             if review and tracker.stuck() and state.turn < self.max_iterations:
                 yield StreamChunk(type="status", content="Verifier is checking whether the investigation is making progress.")
                 judgment, error = await process_review()
@@ -785,7 +815,8 @@ class DevHarness:
                     yield StreamChunk(type="status", content=judgment.reason, data={"type": "process_verdict", "stage": "progress", "decision": judgment.decision, "evidence_ids": judgment.evidence_ids})
                     if judgment.decision in {"correct", "blocked"}:
                         process_corrections += 1
-                        history.add_user(_REVIEW_NOTE + "Assessment: " + judgment.reason + "\nSuggested next step: " + judgment.next_action)
+                        history.add_user(_review_message(judgment) if judgment.decision == "correct" else
+                                         _REVIEW_NOTE + "Assessment: " + judgment.reason + "\nSuggested next step: " + judgment.next_action)
                         if judgment.decision == "blocked" or process_corrections >= 2:
                             stuck_report = {**tracker.diagnosis(), "mode": "external_blocker" if judgment.decision == "blocked" else "verifier", "reason": judgment.reason, "tweak": judgment.next_action}
                             force_final_next = True

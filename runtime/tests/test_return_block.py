@@ -66,7 +66,7 @@ class _Chunk(SimpleNamespace):
 
 def _fake_harness(replies, seen_histories):
     class FakeHarness:
-        def __init__(self, max_iterations):
+        def __init__(self, max_iterations, **_kw):
             pass
 
         async def run(self, history, tool_defs, executor, router):

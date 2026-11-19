@@ -386,6 +386,8 @@ async def _run_async(
     action_recorder=None,
     contract=None,
     promote=None,
+    refocus: bool = True,
+    refocus_at_tokens: int | None = None,
 ):
     """Async core: runs the DevHarness loop, publishing this worker's activity live.
 
@@ -476,7 +478,8 @@ async def _run_async(
 
     for attempt in range(2):
         try:
-            async for ch in DevHarness(max_iterations=_MAX_WORKER_ITERS).run(
+            async for ch in DevHarness(max_iterations=_MAX_WORKER_ITERS, refocus=refocus,
+                                       refocus_at_tokens=refocus_at_tokens).run(
                 history, tool_defs, _exec_recorded, router
             ):
                 if ch.type == "clarification_card":
@@ -637,6 +640,8 @@ def run_devharness_worker(
             action_recorder=session.record_action,
             contract=spec_cfg.contract,
             promote=_promoter(session),
+            refocus=spec_cfg.refocus,
+            refocus_at_tokens=spec_cfg.refocus_at_tokens,
         ))
 
         worker.result = summary
