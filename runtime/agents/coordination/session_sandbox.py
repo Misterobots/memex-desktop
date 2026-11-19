@@ -39,7 +39,7 @@ Two modes:
     `source` field — never guessed here. Because multiple live_repo sessions
     would each get their OWN container but still share the SAME host path,
     this module intentionally does NOT serialize them — that's
-    coordination/task_queue.py's job (a Redis lock scoped to this mode only,
+    coordination/live_repo_lock.py's job (a Redis lock scoped to this mode only,
     since ephemeral sessions have nothing left to collide over).
 
 Container identity resolution (which container a running tool call should
@@ -86,7 +86,7 @@ manual verification of this phase):
     # -> stops + removes the container; safe to call even if it's already gone.
 
     # At app startup, after other reconciliation (swarm_run_store.reconcile_stale_runs(),
-    # task_queue.clear_all()) has already run:
+    # live_repo_lock.clear_all()) has already run:
     n = cleanup_orphans()
     # -> force-removes any leftover dev-task-* containers from a crashed process,
     #    returns how many were reaped.
@@ -321,7 +321,7 @@ def ensure_session_container(
     mount source is introspected from agent_runtime's OWN /workspace mount
     (see _resolve_own_workspace_mount), never hardcoded. Concurrency between
     multiple live_repo sessions is NOT this module's job — it's a Redis lock
-    at the caller level (coordination/task_queue.py, scoped to this mode
+    at the caller level (coordination/live_repo_lock.py, scoped to this mode
     only), since two containers legitimately sharing one host path can still
     race each other on git operations even though each has its own container.
 
@@ -431,7 +431,7 @@ def ensure_session_container(
 
 def release_session_container(coordination_id: str, preserve: bool = False) -> None:
     """Best-effort stop+remove of a session container. NEVER raises —
-    mirrors task_queue.py::release()'s "never blow up the caller" posture,
+    mirrors live_repo_lock.py::release()'s "never blow up the caller" posture,
     since this typically runs in a `finally` block covering every return
     path of a swarm run.
 
@@ -490,7 +490,7 @@ def cleanup_orphans() -> int:
     container from a prior process's crash.
 
     Intended to be called once at app startup, AFTER other reconciliation
-    steps (swarm_run_store.reconcile_stale_runs(), task_queue.clear_all())
+    steps (swarm_run_store.reconcile_stale_runs(), live_repo_lock.clear_all())
     have already run — mirrors reconcile_stale_runs()'s framing: by the
     time this runs, nothing should legitimately hold a session container,
     so everything found here is treated as a leak, not a live session.

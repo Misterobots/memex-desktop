@@ -262,7 +262,7 @@ async def lifespan(app: FastAPI):
         try:
             logger.info("Startup: reconciling task queue")
             import swarm_run_store as _swarm_run_store_reconcile
-            from coordination import task_queue as _task_queue_reconcile
+            from coordination import live_repo_lock as _task_queue_reconcile
             _fixed = _swarm_run_store_reconcile.reconcile_stale_runs()
             _task_queue_reconcile.clear_all()
             if _fixed:
@@ -4650,7 +4650,7 @@ async def stop_task(coordination_id: str, request: Request):
         logger.warning(f"[TaskQueue] active cancellation signal failed: {exc}")
 
     if run.get("status") == "queued":
-        from coordination import task_queue as _task_queue
+        from coordination import live_repo_lock as _task_queue
         with _pending_task_dispatch_lock:
             pending = _PENDING_TASK_DISPATCH.get(coordination_id)
             task_scope_id = (pending or {}).get("task_scope_id")
@@ -4754,8 +4754,8 @@ class CreateTaskRequest(BaseModel):
 
 
 # In-process registry of dispatch kwargs for tasks currently sitting in the
-# Redis wait list (coordination/task_queue.py). Deliberately not persisted —
-# see task_queue.py's module docstring for why that's an accepted tradeoff.
+# Redis wait list (coordination/live_repo_lock.py). Deliberately not persisted —
+# see live_repo_lock.py's module docstring for why that's an accepted tradeoff.
 _PENDING_TASK_DISPATCH: dict = {}
 _pending_task_dispatch_lock = threading.Lock()
 _CANCELLED_TASKS: set[str] = set()
@@ -4767,7 +4767,7 @@ def _dispatch_task_now(coordination_id: str, dispatch_kwargs: dict) -> None:
     sandbox lock and advances the queue — this is the only place that happens,
     so every acquire is guaranteed a matching release."""
     import swarm_run_store
-    from coordination import task_queue as _task_queue
+    from coordination import live_repo_lock as _task_queue
 
     with _pending_task_dispatch_lock:
         if coordination_id in _CANCELLED_TASKS:
@@ -4806,7 +4806,7 @@ def _dispatch_task_now(coordination_id: str, dispatch_kwargs: dict) -> None:
 def _advance_task_queue(scope_id: str | None = None) -> None:
     """Pop the next queued task (if any) and dispatch it now that the shared
     sandbox lock is free."""
-    from coordination import task_queue as _task_queue
+    from coordination import live_repo_lock as _task_queue
 
     next_id = _task_queue.pop_next(scope_id)
     if not next_id:
@@ -4848,7 +4848,7 @@ async def create_task(body: CreateTaskRequest, request: Request):
     (see coordination/orchestrator.py's Phase 0). dev_sandbox is one shared
     container/working tree, so only one task may run at a time — a second
     POST while another task holds it is recorded as status="queued" and
-    dispatched automatically once the sandbox frees up (coordination/task_queue.py).
+    dispatched automatically once the sandbox frees up (coordination/live_repo_lock.py).
     """
     if not TASKS_DIRECT_CREATE_ENABLED:
         raise HTTPException(status_code=404, detail="Direct task creation is not enabled")
@@ -4892,7 +4892,7 @@ async def create_task(body: CreateTaskRequest, request: Request):
             session_mode = "local"
 
     import swarm_run_store
-    from coordination import task_queue as _task_queue
+    from coordination import live_repo_lock as _task_queue
 
     coordination_id = f"coord-{uuid.uuid4().hex[:8]}"
     session_id = f"task-{uuid.uuid4().hex[:12]}"

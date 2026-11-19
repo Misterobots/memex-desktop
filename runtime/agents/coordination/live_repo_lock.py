@@ -1,5 +1,5 @@
 """
-coordination/task_queue.py — single-active-run lock for the shared "live_repo"
+coordination/live_repo_lock.py — single-active-run lock for the shared "live_repo"
 container mount (Agent_Swarm improving its own codebase).
 
 Originally serialized ALL swarm task creation against one shared dev_sandbox
@@ -58,7 +58,7 @@ import logging
 
 from utils.gpu_queue import get_redis_client
 
-logger = logging.getLogger("agents.coordination.task_queue")
+logger = logging.getLogger("agents.coordination.live_repo_lock")
 
 LIVE_REPO_LOCK_KEY = "swarm:live_repo_lock"
 LIVE_REPO_LOCK_TTL = 45 * 60  # seconds — safety valve so a crashed holder can't wedge the queue forever

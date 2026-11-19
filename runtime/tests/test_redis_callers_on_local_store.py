@@ -25,10 +25,10 @@ def real_modules(monkeypatch):
     """Some other test modules replace utils.gpu_queue with a MagicMock in sys.modules at import time and never put it
     back, which would turn every lock in these tests into a truthy mock. Load the real ones, and restore afterwards."""
     import importlib
-    for name in ("utils.gpu_queue", "coordination.task_queue"):
+    for name in ("utils.gpu_queue", "coordination.live_repo_lock"):
         monkeypatch.delitem(sys.modules, name, raising=False)
     gq = importlib.import_module("utils.gpu_queue")
-    tq = importlib.import_module("coordination.task_queue")
+    tq = importlib.import_module("coordination.live_repo_lock")
     assert hasattr(gq, "LOCK_KEY"), "got a stub, not the real GPU queue"
     return gq, tq
 

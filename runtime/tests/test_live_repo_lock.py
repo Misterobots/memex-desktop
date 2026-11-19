@@ -5,7 +5,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "agents"))
 
-from coordination import task_queue
+from coordination import live_repo_lock
 
 
 class FakeRedis:
@@ -54,23 +54,23 @@ class FakeRedis:
 
 def test_project_scopes_do_not_share_lock_or_fifo(monkeypatch):
     redis = FakeRedis()
-    monkeypatch.setattr(task_queue, "get_redis_client", lambda: redis)
+    monkeypatch.setattr(live_repo_lock, "get_redis_client", lambda: redis)
 
-    assert task_queue.try_acquire("run-a", "project-a")
-    assert task_queue.try_acquire("run-b", "project-b")
-    assert not task_queue.try_acquire("run-a-2", "project-a")
+    assert live_repo_lock.try_acquire("run-a", "project-a")
+    assert live_repo_lock.try_acquire("run-b", "project-b")
+    assert not live_repo_lock.try_acquire("run-a-2", "project-a")
 
-    assert task_queue.enqueue("queued-a", "project-a") == 1
-    assert task_queue.enqueue("queued-b", "project-b") == 1
-    assert task_queue.pop_next("project-a") == "queued-a"
-    assert task_queue.pop_next("project-b") == "queued-b"
+    assert live_repo_lock.enqueue("queued-a", "project-a") == 1
+    assert live_repo_lock.enqueue("queued-b", "project-b") == 1
+    assert live_repo_lock.pop_next("project-a") == "queued-a"
+    assert live_repo_lock.pop_next("project-b") == "queued-b"
 
 
 def test_default_scope_remains_serialized(monkeypatch):
     redis = FakeRedis()
-    monkeypatch.setattr(task_queue, "get_redis_client", lambda: redis)
+    monkeypatch.setattr(live_repo_lock, "get_redis_client", lambda: redis)
 
-    assert task_queue.try_acquire("run-1")
-    assert not task_queue.try_acquire("run-2")
-    task_queue.release("run-1")
-    assert task_queue.try_acquire("run-2")
+    assert live_repo_lock.try_acquire("run-1")
+    assert not live_repo_lock.try_acquire("run-2")
+    live_repo_lock.release("run-1")
+    assert live_repo_lock.try_acquire("run-2")
