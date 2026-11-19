@@ -132,6 +132,22 @@ _ROLE_SYSTEM: dict[str, str] = {
     ),
 }
 
+_WORKER_CLAUSE = (
+    "You are one worker dispatched by the coordinator. Only the coordinator can "
+    "delegate another agent unless an actual delegation tool is provided. A subprocess, "
+    "second script execution, or simulated worker is not agent delegation. Report that "
+    "capability as unavailable when you cannot perform it. Cite actual tool results; "
+    "do not label a criterion passed merely because it is marked complete in a todo list."
+)
+
+
+def compose_worker_system(role: str, tool_guidance: str, pioneer: dict | None) -> str:
+    """Contract first, then how to work, then the shared worker rules, then persona as style."""
+    from prompts.role_contracts import contract_text, persona_style
+    parts = [contract_text(role), tool_guidance, _WORKER_CLAUSE, persona_style(pioneer)]
+    return "\n\n".join(p for p in parts if p)
+
+
 _BRIEF_LEN = 80
 _MAX_WORKER_ITERS = 16
 
@@ -347,18 +363,7 @@ async def _run_async(
     from dev_harness.router import ModelRouter
     from providers.coordination_client import devharness_provider
 
-    if pioneer:
-        system_prompt = (
-            f"You embody the spirit of {pioneer['full_name']} — {pioneer['motto']}.\n\n"
-            + system_prompt
-        )
-    system_prompt += (
-        "\n\nYou are one worker dispatched by the coordinator. Only the coordinator can "
-        "delegate another agent unless an actual delegation tool is provided. A subprocess, "
-        "second script execution, or simulated worker is not agent delegation. Report that "
-        "capability as unavailable when you cannot perform it. Cite actual tool results; "
-        "do not label a criterion passed merely because it is marked complete in a todo list."
-    )
+    system_prompt = compose_worker_system(role, system_prompt, pioneer)
     history = History(system=system_prompt, turns=[UserMessage(prompt)])
     primary = devharness_provider(
         model, host_url, context_profile=context_profile, task_mode=task_mode,
