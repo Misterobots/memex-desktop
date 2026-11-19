@@ -38,9 +38,20 @@ export function GpuLanesSection() {
 
   useEffect(() => { void refresh().catch((error) => setNotice(error instanceof Error ? error.message : "Could not read GPU lanes")); }, [refresh]);
 
+  // While a start is in flight (a first start may download the multi-GB Ollama
+  // image), re-read lane status so the download progress shows.
+  const [startingUuid, setStartingUuid] = useState<string | null>(null);
+  useEffect(() => {
+    if (!bridge || !startingUuid) return;
+    const timer = setInterval(() => {
+      bridge.gpuLanes.list().then(setLanes).catch(() => undefined);
+    }, 1500);
+    return () => clearInterval(timer);
+  }, [bridge, startingUuid]);
+
   const startLane = async (uuid: string) => {
     if (!bridge) return;
-    setBusy(uuid); setNotice("");
+    setBusy(uuid); setStartingUuid(uuid); setNotice("");
     try {
       const result = await bridge.gpuLanes.start(uuid, runtimeHost) as LaneResult;
       if (!result.ok) throw new Error(result.error ?? "Could not start lane");
@@ -48,7 +59,7 @@ export function GpuLanesSection() {
       setNotice(`${result.lane?.gpuName ?? "GPU lane"} is running and registered as ${result.lane?.engineId}.`);
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "Could not start GPU lane");
-    } finally { setBusy(null); }
+    } finally { setBusy(null); setStartingUuid(null); }
   };
 
   const stopLane = async (uuid: string) => {
@@ -156,6 +167,7 @@ export function GpuLanesSection() {
                     {lane.utilizationPercent === undefined ? " · utilization unknown" : ` · ${lane.utilizationPercent}% GPU`}
                   </div>
                   <div className="text-[11px] text-muted">{lane.state}{lane.enforcedGpuUuid ? ` · pinned to ${lane.enforcedGpuUuid}` : ""}</div>
+                  {lane.progress && <div aria-live="polite" aria-label={`Progress for ${lane.gpuName}`} className="text-[11px] text-accent">{lane.progress.text}</div>}
                   {lane.error && <div role="alert" className="text-[11px] text-red-400">{lane.error}</div>}
                 </div>
                 {lane.state === "running" ? (

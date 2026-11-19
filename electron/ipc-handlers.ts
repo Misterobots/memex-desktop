@@ -151,7 +151,44 @@ export function registerAllIpc(ctx: IpcContext): void {
       const result = await execFileAsync(command, args, { timeout: timeoutMs, windowsHide: true, maxBuffer: 8 * 1024 * 1024 });
       return String(result.stdout ?? "");
     },
+    // execFile with an argument array (no shell); output is forwarded as it arrives
+    // so `docker pull` layer progress can be shown.
+    runStreaming: (command, args, onOutput, timeoutMs = 30 * 60_000) => new Promise<void>((resolveRun, rejectRun) => {
+      const child = execFile(command, args, { timeout: timeoutMs, windowsHide: true, maxBuffer: 64 * 1024 * 1024 }, (error, _stdout, stderr) => {
+        if (error) rejectRun(new Error(String(stderr || error.message).trim().slice(-500) || error.message));
+        else resolveRun();
+      });
+      child.stdout?.on("data", (chunk) => onOutput(String(chunk)));
+      child.stderr?.on("data", (chunk) => onOutput(String(chunk)));
+    }),
   });
+
+  // Lanes the user started before (saved in routing config as managed lanes) whose
+  // container was removed outside the app are recreated from their surviving model
+  // volume. A lane that was never started has no entry here and is never created.
+  void (async () => {
+    const engines = config.getRouting().engines;
+    const lanes = Object.entries(engines).filter(([, engine]) => engine.managedGpuLane === true && typeof engine.gpuUuid === "string");
+    if (lanes.length === 0) return;
+    const recovered = await gpuLaneManager.recoverMissing(lanes.map(([, engine]) => engine.gpuUuid!));
+    if (recovered.length === 0) return;
+    // The recreated container gets a new published port; keep the saved engine addresses in step.
+    const current = config.getRoutingState();
+    const nextEngines = { ...current.routing.engines };
+    for (const lane of recovered) {
+      const entry = Object.entries(nextEngines).find(([, engine]) => engine.gpuUuid?.toLowerCase() === lane.gpuUuid.toLowerCase());
+      if (!entry || !lane.baseUrl) continue;
+      const [id, engine] = entry;
+      let runtimeBaseUrl = engine.runtimeBaseUrl;
+      try {
+        if (runtimeBaseUrl) { const u = new URL(runtimeBaseUrl); u.port = new URL(lane.baseUrl).port; runtimeBaseUrl = u.origin; }
+      } catch { /* keep the saved address */ }
+      nextEngines[id] = { ...engine, baseUrl: lane.baseUrl, ...(runtimeBaseUrl ? { runtimeBaseUrl } : {}) };
+    }
+    const saved = config.saveRouting({ ...current.routing, engines: nextEngines });
+    if (saved.ok) getMain()?.webContents.send("routing:changed");
+    else console.warn(`[gpu-lanes] recreated lanes but could not update saved addresses: ${saved.issues.map((i) => i.message).join("; ")}`);
+  })().catch((error) => console.warn(`[gpu-lanes] startup lane recovery failed: ${error instanceof Error ? error.message : String(error)}`));
 
   // Local skill discovery has its own narrow approval. It never changes the
   // general filesystem firewall used by file browsing, writes, or commands.
@@ -994,7 +1031,13 @@ export function registerAllIpc(ctx: IpcContext): void {
   // what they hold is runtime state, not user intent.
   ipcMain.handle("runtime:nodes", () => {
     const agentRuntime = config.getUrls().agentRuntime;
-    return readRuntimeTopology(agentRuntime, fetch, harness?.headersFor(agentRuntime) ?? undefined);
+    // Managed GPU lanes are local Ollama containers the runtime reaches at their
+    // runtimeBaseUrl; hand those to the node report so the panel lists them.
+    const laneHosts = Object.values(config.getRouting().engines)
+      .filter((engine) => engine.managedGpuLane === true)
+      .map((engine) => engine.runtimeBaseUrl || engine.baseUrl)
+      .filter((url): url is string => typeof url === "string" && url.length > 0);
+    return readRuntimeTopology(agentRuntime, fetch, harness?.headersFor(agentRuntime) ?? undefined, laneHosts);
   });
 
   // ── Model providers (D6) ──────────────────────────────────────────────────

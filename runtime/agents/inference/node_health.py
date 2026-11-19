@@ -13,6 +13,7 @@ Usage:
 """
 
 import os
+import threading
 import time
 import shutil
 import logging
@@ -138,6 +139,12 @@ class NodeHealthMonitor:
             self.nodes = nodes
         else:
             self.nodes = self._build_default_nodes()
+        # Hosts that are only *reported* (the desktop's managed GPU lanes). They are
+        # kept apart from `nodes` so they never become placement candidates for
+        # get_hosts_with_model / gpu_queue.
+        self.report_nodes: Dict[str, NodeStatus] = {}
+        self._inflight: set = set()
+        self._lock = threading.Lock()
 
     def _build_default_nodes(self) -> Dict[str, NodeStatus]:
         ollama_host = os.getenv("OLLAMA_HOST", "http://localhost:11434")
@@ -165,6 +172,12 @@ class NodeHealthMonitor:
         now = time.time()
         if now - status.last_checked < CACHE_TTL_SECONDS:
             return status
+        return self._probe(status, now)
+
+    def _probe(self, status: NodeStatus, now: Optional[float] = None) -> NodeStatus:
+        """Blocking probe of one node (tags + ps); updates `status` in place."""
+        host = status.host
+        now = time.time() if now is None else now
 
         # Check /api/tags (available models on disk)
         try:
@@ -233,23 +246,71 @@ class NodeHealthMonitor:
                 results.append(host)
         return results
 
+    @staticmethod
+    def _as_dict(s: NodeStatus) -> dict:
+        return {
+            "name": s.name,
+            "host": s.host,
+            "healthy": s.healthy,
+            "vram_mb": s.vram_mb,
+            "vram_source": s.vram_source,
+            "loaded_models": s.loaded_models,
+            "available_models": s.available_models,
+            "last_checked": s.last_checked,
+            # True until the first probe lands, so a reader can tell "not probed
+            # yet" from "probed and down".
+            "pending": s.last_checked == 0.0,
+        }
+
     def get_all_statuses(self) -> List[dict]:
-        """Returns all node statuses as dicts (for API responses)."""
+        """Returns all node statuses as dicts, probing stale nodes inline (blocking)."""
         for host in self.nodes:
             self.check_node(host)
-        return [
-            {
-                "name": s.name,
-                "host": s.host,
-                "healthy": s.healthy,
-                "vram_mb": s.vram_mb,
-                "vram_source": s.vram_source,
-                "loaded_models": s.loaded_models,
-                "available_models": s.available_models,
-                "last_checked": s.last_checked,
-            }
-            for s in self.nodes.values()
-        ]
+        return [self._as_dict(s) for s in self.nodes.values()]
+
+    def _refresh_in_background(self, status: NodeStatus) -> None:
+        if time.time() - status.last_checked < CACHE_TTL_SECONDS:
+            return
+        with self._lock:
+            if status.host in self._inflight:
+                return
+            self._inflight.add(status.host)
+
+        def run() -> None:
+            try:
+                self._probe(status)
+            except Exception:
+                logger.exception("[NodeHealth] background probe of %s failed", status.host)
+            finally:
+                with self._lock:
+                    self._inflight.discard(status.host)
+
+        threading.Thread(target=run, name=f"node-probe-{status.host}", daemon=True).start()
+
+    def set_report_hosts(self, hosts: List[str]) -> None:
+        """Replace the report-only hosts. Non-local hosts are refused (ollama_policy)."""
+        from ollama_policy import is_local
+        wanted: Dict[str, str] = {}
+        for raw in hosts:
+            host = (raw or "").strip().rstrip("/")
+            if not host or host in self.nodes or not is_local(host):
+                continue
+            wanted[host] = f"GPU lane :{urlparse(host).port or ''}".rstrip(":")
+        self.report_nodes = {
+            host: self.report_nodes.get(host) or NodeStatus(host=host, name=name)
+            for host, name in wanted.items()
+        }
+
+    def get_cached_statuses(self, extra_hosts: Optional[List[str]] = None) -> List[dict]:
+        """Last known statuses, returned immediately. Stale nodes are re-probed on
+        background threads, so a down host never holds the HTTP response open."""
+        if extra_hosts is not None:
+            self.set_report_hosts(extra_hosts)
+        statuses = list(self.nodes.values()) + list(self.report_nodes.values())
+        snapshot = [self._as_dict(s) for s in statuses]  # before probes can land
+        for status in statuses:
+            self._refresh_in_background(status)
+        return snapshot
 
 
 def _model_matches(query: str, model_list: List[str]) -> bool:

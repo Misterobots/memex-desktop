@@ -132,16 +132,25 @@ function isHttpUrl(value: string): boolean {
   }
 }
 
+/** The runtime answers from its cache, so this only has to cover a slow machine,
+ * not a probe of a dead host. */
+export const NODE_REPORT_TIMEOUT_MS = 10_000;
+
 export async function readRuntimeTopology(
   agentRuntimeUrl: string,
   fetchFn: FetchLike = fetch,
   headers?: Record<string, string>,
+  /** Managed GPU lane addresses as the runtime sees them. The runtime lists only
+   * the ones its Ollama host policy calls local. */
+  laneHosts: string[] = [],
 ): Promise<RuntimeTopology> {
   const base = (agentRuntimeUrl || "").trim().replace(/\/+$/, "");
   const fail = (reason: string): RuntimeTopology => ({ nodes: [], reason, checkedAt: new Date().toISOString() });
   if (!isHttpUrl(base)) return fail("The active profile has no usable runtime address.");
   try {
-    const response = await fetchFn(`${base}/api/v1/health/nodes`, { headers, signal: AbortSignal.timeout(4000) });
+    const lanes = laneHosts.filter(isHttpUrl).map((url) => url.replace(/\/+$/, ""));
+    const query = lanes.length > 0 ? `?lane_hosts=${encodeURIComponent(lanes.join(","))}` : "";
+    const response = await fetchFn(`${base}/api/v1/health/nodes${query}`, { headers, signal: AbortSignal.timeout(NODE_REPORT_TIMEOUT_MS) });
     if (!response.ok) return fail(`The runtime answered ${response.status} for its node report.`);
     const nodes = parseRuntimeNodes(await response.json());
     if (nodes.length === 0) return fail("The runtime reported no model hosts.");

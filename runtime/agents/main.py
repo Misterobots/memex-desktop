@@ -4000,11 +4000,17 @@ async def update_request_status(req_id: str, update: UpdateRequestModel):
 
 # --- Node Health Endpoint (Phase 6) ---
 @app.get("/api/v1/health/nodes")
-async def health_nodes():
-    """Returns health status of all Ollama inference nodes."""
+async def health_nodes(lane_hosts: str = ""):
+    """Returns the last cached health of all Ollama inference nodes, immediately.
+
+    Stale nodes are refreshed on background threads, so one unreachable host cannot
+    hold this response open. `lane_hosts` is a comma-separated list of the desktop's
+    managed GPU lane addresses; only hosts ollama_policy calls local are reported.
+    """
     from inference.node_health import get_node_monitor
     monitor = get_node_monitor()
-    return {"nodes": monitor.get_all_statuses()}
+    extra = [h for h in lane_hosts.split(",") if h.strip()] if lane_hosts else []
+    return {"nodes": monitor.get_cached_statuses(extra)}
 
 
 # ---------------------------------------------------------------------------

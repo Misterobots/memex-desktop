@@ -7,6 +7,7 @@ import {
   parseRuntimeNodes,
   readRuntimeTopology,
   type RuntimeNode,
+  NODE_REPORT_TIMEOUT_MS,
 } from "../runtime-nodes";
 
 /**
@@ -161,6 +162,22 @@ describe("readRuntimeTopology", () => {
       "http://127.0.0.1:58152/api/v1/health/nodes",
       expect.objectContaining({ headers: { Authorization: "Bearer launch-secret" } }),
     );
+  });
+
+  it("waits up to 10s for the node report instead of aborting at 4s", async () => {
+    const timeout = vi.spyOn(AbortSignal, "timeout");
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify(LIVE), { status: 200 }));
+    await readRuntimeTopology("http://127.0.0.1:8008", fetchMock);
+    expect(timeout).toHaveBeenCalledWith(10_000);
+    expect(NODE_REPORT_TIMEOUT_MS).toBe(10_000);
+    timeout.mockRestore();
+  });
+
+  it("passes managed GPU lane hosts to the runtime so it lists them", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify(LIVE), { status: 200 }));
+    await readRuntimeTopology("http://127.0.0.1:8008", fetchMock, undefined, ["http://host.docker.internal:49153/", "file:///x"]);
+    const url = new URL(fetchMock.mock.calls[0][0]);
+    expect(url.searchParams.get("lane_hosts")).toBe("http://host.docker.internal:49153");
   });
 
   it("refuses an address that is not http(s) without fetching it", async () => {

@@ -9,6 +9,7 @@ import {
   inspectManagedGpuLane,
   managedGpuLaneIdentity,
   ManagedGpuLaneManager,
+  createPullProgressParser,
 } from "../gpu-lanes";
 
 const GPU_A = "GPU-0236956d-3c81-9ccd-d1f5-c12e0745366e";
@@ -154,5 +155,130 @@ describe("managed Ollama GPU lanes", () => {
     await manager.stop(GPU_A);
     expect(run).toHaveBeenCalledWith("docker", ["container", "stop", "--time", "10", managedGpuLaneIdentity(GPU_A).containerName], 30_000);
     expect(run).not.toHaveBeenCalledWith("docker", expect.arrayContaining(["rm"]), expect.anything());
+  });
+
+  it("parses docker pull output into layer and byte progress", () => {
+    const parser = createPullProgressParser();
+    expect(parser.snapshot().text).toBe("Downloading Ollama image… starting");
+    let p = parser.push("latest: Pulling from ollama/ollama\naaaaaa111111: Pulling fs layer\nbbbbbb222222: Pulling fs layer\nbbbbbb222222: Pull comp");
+    expect(p).toMatchObject({ layersDone: 0, layersTotal: 2 });
+    expect(p.text).toBe("Downloading Ollama image… layer 0 / 2");
+    p = parser.push("lete\naaaaaa111111: Already exists\n");
+    expect(p).toMatchObject({ layersDone: 2, layersTotal: 2 });
+    // TTY-style output with byte counts, carriage-return separated.
+    const tty = createPullProgressParser();
+    p = tty.push("cccccc333333: Downloading [==>   ]  500MB/1GB\rdddddd444444: Downloading [=>    ]  1.5GB/3GB\r");
+    expect(p.bytesDone).toBe(2e9);
+    expect(p.bytesTotal).toBe(4e9);
+    expect(p.text).toBe("Downloading Ollama image… 2.0 GB / 4.0 GB");
+  });
+
+  it("pulls a missing image first, exposing progress through list(), then runs the container", async () => {
+    const calls: string[][] = [];
+    const name = managedGpuLaneIdentity(GPU_A).containerName;
+    let created = false;
+    let release: () => void = () => undefined;
+    const run = vi.fn(async (_command: string, args: string[]) => {
+      calls.push(args);
+      if (_command === "nvidia-smi") return inventory;
+      if (args[0] === "image" && args[1] === "inspect") throw new Error("Error: No such image: ollama/ollama:latest");
+      if (args[0] === "container" && args[1] === "inspect" && args[2] === name) {
+        if (!created) throw new Error(`Error: No such object: ${name}`);
+        return inspect(GPU_A);
+      }
+      if (args[0] === "run") created = true;
+      return "ok";
+    });
+    const runStreaming = vi.fn(async (_c: string, _a: string[], onOutput: (t: string) => void) => {
+      onOutput("aaaaaa111111: Pulling fs layer\nbbbbbb222222: Pulling fs layer\naaaaaa111111: Pull complete\n");
+      await new Promise<void>((resolve) => { release = resolve; });
+    });
+    const fetchFn = vi.fn(async () => new Response("{}", { status: 200 }));
+    const manager = new ManagedGpuLaneManager({ run, runStreaming, fetchFn, platform: "win32" });
+    const started = manager.start(GPU_A);
+    await vi.waitFor(() => expect(runStreaming).toHaveBeenCalled());
+    expect(runStreaming.mock.calls[0]!.slice(0, 2)).toEqual(["docker", ["pull", "ollama/ollama:latest"]]);
+    const during = (await manager.list()).find((lane) => lane.gpuUuid === GPU_A)!;
+    expect(during.progress).toMatchObject({ phase: "pulling", layersDone: 1, layersTotal: 2, text: "Downloading Ollama image… layer 1 / 2" });
+    release();
+    await expect(started).resolves.toMatchObject({ state: "running" });
+    expect(calls.some((a) => a[0] === "run")).toBe(true);
+    const after = (await manager.list()).find((lane) => lane.gpuUuid === GPU_A)!;
+    expect(after.progress).toBeUndefined();
+  });
+
+  it("skips the pull when the image is already present", async () => {
+    const name = managedGpuLaneIdentity(GPU_A).containerName;
+    let created = false;
+    const run = vi.fn(async (_command: string, args: string[]) => {
+      if (_command === "nvidia-smi") return inventory;
+      if (args[0] === "container" && args[1] === "inspect" && args[2] === name) {
+        if (!created) throw new Error(`No such object: ${name}`);
+        return inspect(GPU_A);
+      }
+      if (args[0] === "run") created = true;
+      return "ok";
+    });
+    const runStreaming = vi.fn(async () => undefined);
+    const manager = new ManagedGpuLaneManager({ run, runStreaming, fetchFn: vi.fn(async () => new Response("{}")), platform: "win32" });
+    await manager.start(GPU_A);
+    expect(runStreaming).not.toHaveBeenCalled();
+  });
+
+  describe("startup recovery", () => {
+    function setup(opts: { containerExists: boolean; volumeExists: boolean }) {
+      const id = managedGpuLaneIdentity(GPU_A);
+      let created = false;
+      const calls: string[][] = [];
+      const run = vi.fn(async (command: string, args: string[]) => {
+        calls.push(args);
+        if (command === "nvidia-smi") return inventory;
+        if (args[0] === "container" && args[1] === "inspect") {
+          if (opts.containerExists || created) return inspect(GPU_A);
+          throw new Error(`Error response from daemon: No such container: ${id.containerName}`);
+        }
+        if (args[0] === "volume" && args[1] === "inspect") {
+          if (opts.volumeExists) return "[]";
+          throw new Error(`No such volume: ${id.volumeName}`);
+        }
+        if (args[0] === "run") created = true;
+        return "ok";
+      });
+      const warn = vi.fn();
+      const manager = new ManagedGpuLaneManager({ run, warn, fetchFn: vi.fn(async () => new Response("{}")), platform: "win32" });
+      return { manager, calls, warn };
+    }
+
+    it("recreates a missing container from its surviving volume and logs a warning", async () => {
+      const { manager, calls, warn } = setup({ containerExists: false, volumeExists: true });
+      const recovered = await manager.recoverMissing([GPU_A]);
+      expect(recovered).toHaveLength(1);
+      const runArgs = calls.find((a) => a[0] === "run")!;
+      expect(runArgs).toEqual(buildManagedGpuLaneArgs({ uuid: GPU_A, ...managedGpuLaneIdentity(GPU_A) }));
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining("lane container was missing; recreated from volume"));
+    });
+
+    it("does nothing when there is no surviving volume (lane never started)", async () => {
+      const { manager, calls, warn } = setup({ containerExists: false, volumeExists: false });
+      expect(await manager.recoverMissing([GPU_A])).toEqual([]);
+      expect(calls.some((a) => a[0] === "run")).toBe(false);
+      expect(warn).not.toHaveBeenCalled();
+    });
+
+    it("leaves an existing container alone", async () => {
+      const { manager, calls } = setup({ containerExists: true, volumeExists: true });
+      expect(await manager.recoverMissing([GPU_A])).toEqual([]);
+      expect(calls.some((a) => a[0] === "run" || (a[0] === "container" && a[1] === "start"))).toBe(false);
+    });
+
+    it("does not guess when Docker itself is unreachable", async () => {
+      const run = vi.fn(async (command: string) => {
+        if (command === "nvidia-smi") return inventory;
+        throw new Error("Cannot connect to the Docker daemon");
+      });
+      const manager = new ManagedGpuLaneManager({ run, warn: vi.fn(), platform: "win32" });
+      expect(await manager.recoverMissing([GPU_A])).toEqual([]);
+      expect(run).not.toHaveBeenCalledWith("docker", expect.arrayContaining(["run"]), expect.anything());
+    });
   });
 });

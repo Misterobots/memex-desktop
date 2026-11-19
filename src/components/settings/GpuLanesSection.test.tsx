@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { GpuLanesSection } from "./GpuLanesSection";
 
 vi.mock("../layout/ModelPickerPopover", () => ({
@@ -57,6 +57,20 @@ describe("GPU lane settings", () => {
     fireEvent.click(screen.getByRole("button", { name: "Start pinned lane" }));
     expect((await screen.findByRole("status")).textContent).toContain("registered as gpuB");
     expect(bridge.gpuLanes.start).toHaveBeenCalledWith(GPU_B, "http://127.0.0.1");
+  });
+
+  it("shows image download progress from the lane status while a start is in flight", async () => {
+    let resolveStart: (value: unknown) => void = () => undefined;
+    bridge.gpuLanes.start = vi.fn(() => new Promise((resolve) => { resolveStart = resolve; }));
+    render(<GpuLanesSection />);
+    await screen.findByText(GPU_A);
+    const inventory = await bridge.gpuLanes.list();
+    bridge.gpuLanes.list = vi.fn().mockResolvedValue(inventory.map((lane: { gpuUuid: string }) => lane.gpuUuid === GPU_B
+      ? { ...lane, progress: { phase: "pulling", text: "Downloading Ollama image… layer 2 / 7", layersDone: 2, layersTotal: 7 } }
+      : lane));
+    fireEvent.click(screen.getByRole("button", { name: "Start pinned lane" }));
+    await waitFor(() => expect(screen.getByLabelText("Progress for RTX 5060 Ti B").textContent).toBe("Downloading Ollama image… layer 2 / 7"), { timeout: 4000 });
+    resolveStart({ ok: true, lane: { gpuName: "RTX 5060 Ti B", engineId: "gpuB" } });
   });
 
   it("routes an explicit role to the selected lane and model", async () => {
