@@ -2874,6 +2874,8 @@ _RICH_EVENT_TYPES = frozenset({
     # queue/VRAM status, tool lifecycle, and DevHarness todos — the UI already
     # parses and renders these; they were previously dropped here at the allowlist.
     "model_queue_status", "tool_start", "tool_progress", "tool_result", "todo",
+    # A work-item write that failed after its retries (plan C2): the step is not on the board.
+    "work_item_error",
 })
 # UI-routing signals forwarded only in non-standard mode (standard mode handles
 # status/thought/plan individually above the allowlist).

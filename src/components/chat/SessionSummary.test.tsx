@@ -57,3 +57,11 @@ it("shows no Not checked section when every agent verified everything", () => {
   fireEvent.click(screen.getByRole("button", { name: "Session details" }));
   expect(screen.queryByRole("region", { name: "Not checked" })).toBeNull();
 });
+
+it("lists steps whose work-item record failed to save as Not tracked", () => {
+  const untracked: MessageEvent = { type: "status", content: "Work tracking failed for \"fix the bug\"", data: { type: "work_item_error", worker_id: "w1", content: "Work tracking failed for \"fix the bug\"" } };
+  render(<SessionSummary session={session([untracked, ...command])} />);
+  fireEvent.click(screen.getByRole("button", { name: "Session details" }));
+  const section = screen.getByRole("region", { name: "Not tracked" });
+  expect(section.textContent).toContain("fix the bug");
+});

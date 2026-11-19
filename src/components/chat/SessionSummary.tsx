@@ -14,7 +14,7 @@ export function SessionSummary({ session }: { session: Session }) {
   const close = useCallback(() => { setOpen(false); trigger.current?.focus(); }, []);
   useDismiss(open, close, root);
   const data = useMemo(() => {
-    if (!open) return { events: [], plan: null, changes: [], uploads: [], sources: [], outputs: [], unchecked: [] };
+    if (!open) return { events: [], plan: null, changes: [], uploads: [], sources: [], outputs: [], unchecked: [], untracked: [] };
     const events = session.messages.flatMap(message => message.events ?? []);
     const plan = planFromEvents(events);
     const changes = fileChangesOf(events);
@@ -35,6 +35,11 @@ export function SessionSummary({ session }: { session: Session }) {
         if (call && !/^\s*(error|failed|denied)/i.test(output)) sources.set(call.url, call.name);
       }
     }
+    const untracked = new Set<string>();
+    for (const event of events) {
+      const d = event.data ?? {};
+      if (d.type === "work_item_error") untracked.add(String(d.content ?? event.content ?? "Work tracking failed."));
+    }
     const unchecked = new Set<string>();
     for (const event of events) {
       const d = event.data ?? {};
@@ -42,7 +47,7 @@ export function SessionSummary({ session }: { session: Session }) {
       const value = typeof block?.["NOT CHECKED"] === "string" ? (block["NOT CHECKED"] as string).trim() : "";
       if (value && !/^(none|n\/a|-)\.?$/i.test(value)) unchecked.add(value);
     }
-    return { events, plan, changes, uploads, sources: [...sources], outputs: outputsFromEvents(events), unchecked: [...unchecked] };
+    return { events, plan, changes, uploads, sources: [...sources], outputs: outputsFromEvents(events), unchecked: [...unchecked], untracked: [...untracked] };
   }, [open, session.messages]);
   return <div ref={root} className="relative ml-auto shrink-0">
     <button ref={trigger} type="button" aria-label="Session details" aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(value => !value)} className="rounded-lg border border-border px-2 py-1 text-xs text-muted hover:bg-surface2">
@@ -59,6 +64,10 @@ export function SessionSummary({ session }: { session: Session }) {
       {data.unchecked.length > 0 && <section className="border-t border-border py-3" aria-label="Not checked"><h3>Not checked</h3>
         <p className="my-1 text-xs text-muted">Agents reported these as not verified.</p>
         <ul className="space-y-1">{data.unchecked.map(item => <li key={item} className="text-xs">{item}</li>)}</ul>
+      </section>}
+      {data.untracked.length > 0 && <section className="border-t border-border py-3" aria-label="Not tracked"><h3>Not tracked</h3>
+        <p className="my-1 text-xs text-muted">These steps ran, but their task-board record failed to save after retries. They will not resume on their own after a restart.</p>
+        <ul className="space-y-1">{data.untracked.map(item => <li key={item} className="break-words text-xs">{item}</li>)}</ul>
       </section>}
       <details className="border-t border-border py-3"><summary className="cursor-pointer">Outputs · {data.outputs.length}</summary>{data.outputs.length ? <MessageOutputs events={data.events} /> : <p className="mt-2 text-xs text-muted">No recorded outputs.</p>}</details>
       <section className="border-t border-border pt-3" aria-label="Session sources"><h3>Sources and inputs</h3>

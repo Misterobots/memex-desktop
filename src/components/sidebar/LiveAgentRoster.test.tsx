@@ -27,4 +27,14 @@ describe("LiveAgentRoster", () => {
     expect(markup).toContain("Live");
     expect(markup).toContain("Builder completed");
   });
+
+  it("flags a worker whose work-item record failed without marking the worker failed", () => {
+    const tracked: MessageEvent[] = [...events, { type: "status", content: "Work tracking failed for \"Implement the feature\"",
+      data: { type: "work_item_error", event_type: "error", worker_id: "build", content: "Work tracking failed for \"Implement the feature\"" } }];
+    const build = liveAgentsFromEvents(tracked).find((agent) => agent.id === "build");
+    expect(build).toEqual(expect.objectContaining({ state: "complete", trackingIssue: expect.stringContaining("Implement the feature") }));
+    const markup = renderToStaticMarkup(<LiveAgentRoster events={tracked} active />);
+    expect(markup).toContain("untracked");
+    expect(markup).toContain("Not tracked:");
+  });
 });
