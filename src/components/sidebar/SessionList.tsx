@@ -1,6 +1,7 @@
 import { useShallow } from "zustand/react/shallow";
 import { useEffect, useMemo, useState } from "react";
 import { sessionMatches, useStore } from "../../lib/store";
+import { archiveSessionWithUndo } from "../../lib/archive-undo";
 import type { ExperienceId, Session } from "../../types/memex";
 
 interface Props {
@@ -24,8 +25,8 @@ function recencyLabel(session: SessionMeta): string {
 
 export function SessionList({ experience = "chat", workspaceKey, newLabel = "New chat" }: Props) {
   const {
-    setActiveSession, createSession, deleteSession, setSessionPinned, renameSession,
-  } = useStore(useShallow((s) => ({ setActiveSession: s.setActiveSession, createSession: s.createSession, deleteSession: s.deleteSession, setSessionPinned: s.setSessionPinned, renameSession: s.renameSession })));
+    setActiveSession, createSession, setSessionPinned, renameSession,
+  } = useStore(useShallow((s) => ({ setActiveSession: s.setActiveSession, createSession: s.createSession, setSessionPinned: s.setSessionPinned, renameSession: s.renameSession })));
   // Streaming rewrites `sessions` on every chunk, but this list only shows titles,
   // pins and recency. Subscribe to a compact signature of those fields (recency to
   // the minute, which is all the label shows) so message traffic leaves it alone.
@@ -153,8 +154,7 @@ export function SessionList({ experience = "chat", workspaceKey, newLabel = "New
                   </button>
                   <button
                     onClick={() => {
-                      if (!window.confirm(`Archive “${session.title}”? This removes it from recents on this device and Memex sync.`)) return;
-                      deleteSession(session.id);
+                      archiveSessionWithUndo(session.id);
                     }}
                     title="Archive conversation"
                     aria-label={`Archive conversation: ${session.title}`}

@@ -10,6 +10,7 @@ import type { AppTab } from "../../types/memex";
 import { NARROW_PX, SIDEBAR_OVERLAY_EVENT, SIDEBAR_OVERLAY_STATE_EVENT } from "../../lib/sidebar";
 import { studioKind, studioKindForExperience } from "../../lib/studio";
 import { TAB_FOR_EXPERIENCE } from "../../lib/session-search";
+import { archiveSessionWithUndo } from "../../lib/archive-undo";
 
 function basename(path: string) {
   return path.split(/[\\/]/).filter(Boolean).pop() || path;
@@ -57,7 +58,6 @@ export function UnifiedSidebar() {
   const createSession = useStore((s) => s.createSession);
   const activeSession = useStore((s) => s.activeSession);
   const setActiveSession = useStore((s) => s.setActiveSession);
-  const deleteSession = useStore((s) => s.deleteSession);
   const sessionMeta = useStore(
     (s) => s.sessions.map((sess) => ({
       id: sess.id,
@@ -277,9 +277,8 @@ export function UnifiedSidebar() {
     const session = useStore.getState().sessions.find((item) => item.id === id);
     if (session) useStore.getState().setSessionPinned(id, !session.pinned);
   };
-  const archiveSession = (id: string, title: string) => {
-    if (!window.confirm(`Archive “${title}”? This removes it from recents on this device and Memex sync.`)) return;
-    deleteSession(id);
+  const archiveSession = (id: string) => {
+    archiveSessionWithUndo(id);
   };
   const visibleProjects = projects.filter(p => !archivedProjects.has(p.id) && !archivedProjects.has(p.path));
 
@@ -555,7 +554,7 @@ export function UnifiedSidebar() {
                                   onClick={(e) => e.stopPropagation()}
                                 >
                                   <MenuItem onClick={() => { togglePin(s.id); setSessionMenuOpen(null); }} className="w-full text-left px-3 py-1.5 hover:bg-surface2">{s.pinned ? "Unpin" : "Pin"}</MenuItem>
-                                  <MenuItem onClick={() => { setSessionMenuOpen(null); archiveSession(s.id, s.title); }} className="w-full text-left px-3 py-1.5 hover:bg-red-500/10 text-red-400">Archive</MenuItem>
+                                  <MenuItem onClick={() => { setSessionMenuOpen(null); archiveSession(s.id); }} className="w-full text-left px-3 py-1.5 hover:bg-red-500/10 text-red-400">Archive</MenuItem>
                                 </Menu>
                               )}
                             </div>

@@ -2,6 +2,7 @@ import { deferredJSONStorage } from "./deferred-storage";
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { archiveRemoteSession, pushSession } from "./conv-sync";
+import { pendingArchiveIds } from "./pending-archive";
 import { createSessionPersister, indexedDbBackend, mergeSessionLists } from "./session-db";
 import type { FeatureKey } from "./user-permissions";
 import { studioKind, type StudioKind } from "./studio";
@@ -510,7 +511,7 @@ export const useStore = create<AppState>()(
       // The newer copy of a session wins, but a reply left empty by a mid-stream save
       // is filled from the other copy (see mergeSessionCopies).
       mergeRemoteSessions: (remote) =>
-        set((s) => ({ sessions: mergeSessionLists(s.sessions, remote) })),
+        set((s) => ({ sessions: mergeSessionLists(s.sessions, pendingArchiveIds.size ? remote.filter((r) => !pendingArchiveIds.has(r.id)) : remote) })),
 
       appendEvent: (sessionId, msgId, event) =>
         set((s) => ({

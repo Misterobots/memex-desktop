@@ -15,6 +15,7 @@ import { SkillsView } from "../views/SkillsView";
 import { AgentsView } from "../views/AgentsView";
 import { DiffReviewModal } from "../shared/DiffReviewModal";
 import { ExportPanel }     from "../shared/ExportPanel";
+import { UndoToastHost } from "../shared/UndoToastHost";
 import { DiffReviewContext, useDiffReviewStore } from "../../hooks/useDiffReview";
 import { IDENTITY_CHANGED_EVENT, refreshFeatureFlags } from "../../lib/user-permissions";
 
@@ -95,6 +96,7 @@ function AppShellInner() {
         />
       )}
       {exportOpen && <ExportPanel onClose={() => setExportOpen(false)} />}
+      <UndoToastHost />
     </DiffReviewContext.Provider>
   );
 }
