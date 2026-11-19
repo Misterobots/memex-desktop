@@ -100,3 +100,9 @@ def test_reprompt_exactly_once(monkeypatch, replies, expected_passes):
     block_events = [e for e in events if e.get("type") == "return_block"]
     assert len(block_events) == 1
     assert block_events[0]["structured"] is (parse_return_block(summary) is not None)
+
+
+def test_reminder_label_matches_harness_label():
+    from dev_harness.loop import _REMINDER_NOTE
+    from prompts.role_contracts import AUTOMATED_REMINDER
+    assert AUTOMATED_REMINDER == _REMINDER_NOTE

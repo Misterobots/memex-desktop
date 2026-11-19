@@ -362,7 +362,7 @@ async def _run_async(
     from dev_harness.loop import DevHarness
     from dev_harness.router import ModelRouter
     from providers.coordination_client import devharness_provider
-    from prompts.role_contracts import RETURN_BLOCK_REMINDER, parse_return_block
+    from prompts.role_contracts import AUTOMATED_REMINDER, RETURN_BLOCK_REMINDER, parse_return_block
 
     system_prompt = compose_worker_system(role, system_prompt, pioneer)
     history = History(system=system_prompt, turns=[UserMessage(prompt)])
@@ -466,8 +466,7 @@ async def _run_async(
         text = "".join(parts)
         if attempt or not text.strip() or parse_return_block(text) is not None:
             break
-        from dev_harness.loop import _REMINDER_NOTE
-        history.add_user(_REMINDER_NOTE + RETURN_BLOCK_REMINDER)
+        history.turns.append(UserMessage(AUTOMATED_REMINDER + RETURN_BLOCK_REMINDER))
         _publish({"type": "agent_event", "content": "Asked for the missing return block."}, event_type="status")
 
     summary = "".join(parts).strip()

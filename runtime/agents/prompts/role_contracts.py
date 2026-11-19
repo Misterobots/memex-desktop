@@ -111,6 +111,10 @@ RETURN_BLOCK_SPEC = (
     "A verifier writes this block before its final VERDICT line."
 )
 
+# Must equal dev_harness.loop._REMINDER_NOTE (asserted in tests); kept here so prompt
+# assembly does not import the harness loop.
+AUTOMATED_REMINDER = "[Automated reminder from Memex, not from the user.]\n"
+
 RETURN_BLOCK_REMINDER = (
     "Your report is missing its closing block. Reply with only the block: "
     "CHANGED, EVIDENCE, NOT CHECKED, UNCERTAINTY and NEXT, one per line, \"none\" where empty."

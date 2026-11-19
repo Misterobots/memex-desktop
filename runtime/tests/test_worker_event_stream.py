@@ -77,6 +77,9 @@ def _fake_modules(chunks, boom):
             pass
 
         async def run(self, history, tool_defs, exec_fn, router):
+            # A worker that ignores the return-block reminder: the retry pass yields nothing.
+            if any(getattr(t, "content", "").startswith("[Automated reminder") for t in history.turns):
+                return
             for ch in chunks:
                 observed.append(q.qsize())
                 yield ch
