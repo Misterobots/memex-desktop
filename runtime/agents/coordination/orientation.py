@@ -30,6 +30,11 @@ def _attempt_lines(chain: list[dict]) -> list[str]:
         for t in item.get("transitions", []):
             if t.get("reason") in _QUIET or t.get("to_state") == "claimed":
                 continue
+            if str(t.get("reason", "")).startswith("handover:"):
+                frm, _, to = t["reason"][len("handover:"):].partition("->")
+                recap = "\n".join("    " + l for l in str(t.get("note") or "").splitlines())
+                lines.append(f"- Handed over from {frm} to {to}. Recap from {frm}:\n{recap}")
+                continue
             lines.append(f"- {item['title'][:80]}: {t.get('from_state') or 'new'} → {t['to_state']} "
                          f"by {t['actor']} ({t['reason']})")
         rb = item.get("result_block") or {}

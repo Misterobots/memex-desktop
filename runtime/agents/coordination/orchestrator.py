@@ -2396,6 +2396,9 @@ def coordinate_task(
                         "content": f"⚠️ Re-running project setup failed: {_rse}",
                     }
                 repair_id = session.register_worker(role, task_text, "implementation")
+                # Plan E3: the repair worker continues the failed worker's work item, with its recap.
+                from coordination.handover import handover as _handover
+                _handover(session, worker_id, repair_id)
                 repair_pioneer = session.workers[repair_id].pioneer
                 yield {
                     "type": "swarm_worker_created",
@@ -2491,6 +2494,10 @@ def coordinate_task(
                         ),
                     }
                     _ladder_id = session.register_worker(role, task_text, "implementation")
+                    # Plan E3: the retry worker continues the failed step's work item, with a recap.
+                    if _step_worker is not None:
+                        from coordination.handover import handover as _handover
+                        _handover(session, _step_worker.worker_id, _ladder_id)
                     _ladder_pioneer = session.workers[_ladder_id].pioneer
                     yield {
                         "type": "swarm_worker_created",

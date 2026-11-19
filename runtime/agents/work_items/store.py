@@ -300,6 +300,28 @@ def close(item_id: str, actor: str, state: str, reason: str, *, result_block: di
     sweep_unblock()
 
 
+def record_handover(item_id: str, from_worker: str, to_worker: str, recap: str) -> None:
+    """Plan E3: log a handover on a non-terminal item. No state change: a history row with the recap as note.
+
+    The outgoing worker has already released the item (or lost it); the incoming worker claims it next.
+    """
+    if not (from_worker and to_worker and (recap or "").strip()):
+        raise WorkItemError("a handover needs both workers and a recap")
+    actor_kind(from_worker)
+    actor_kind(to_worker)
+
+    def go(cur, ev):
+        item = _fetch(cur, item_id)
+        if item["state"] in TERMINAL:
+            raise WorkItemError(f"item is terminal ({item['state']}); work continues in a new item")
+        now = _now()
+        reason = f"handover:{from_worker}->{to_worker}"
+        seq = _record(cur, item_id, item["state"], item["state"], "coordinator", reason, recap[:4000], now)
+        cur.execute("UPDATE work_items SET updated_at=%s WHERE item_id=%s", (now, item_id))
+        ev.append(_event(item, item["state"], item["state"], "coordinator", reason, seq))
+    _run(go)
+
+
 def promote_todo(coordination_id: str, owner_id: str, todo: dict, destination: str,
                  actor: str = "coordinator") -> str:
     todo = todo or {}
