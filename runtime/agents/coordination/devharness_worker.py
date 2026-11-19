@@ -144,10 +144,10 @@ _WORKER_CLAUSE = (
 )
 
 
-def compose_worker_system(role: str, tool_guidance: str, pioneer: dict | None) -> str:
+def compose_worker_system(role: str, tool_guidance: str, pioneer: dict | None, contract=None) -> str:
     """Contract first, then how to work, then the shared worker rules, then persona as style."""
     from prompts.role_contracts import RETURN_BLOCK_SPEC, contract_text, persona_style
-    parts = [contract_text(role), tool_guidance, _WORKER_CLAUSE, RETURN_BLOCK_SPEC, persona_style(pioneer)]
+    parts = [contract_text(role, contract), tool_guidance, _WORKER_CLAUSE, RETURN_BLOCK_SPEC, persona_style(pioneer)]
     return "\n\n".join(p for p in parts if p)
 
 
@@ -350,6 +350,7 @@ async def _run_async(
     task_mode: str = "project",
     worker_id: str = "",
     action_recorder=None,
+    contract=None,
 ):
     """Async core: runs the DevHarness loop, publishing this worker's activity live.
 
@@ -367,7 +368,7 @@ async def _run_async(
     from providers.coordination_client import devharness_provider
     from prompts.role_contracts import AUTOMATED_REMINDER, RETURN_BLOCK_REMINDER, is_blocked, parse_return_block
 
-    system_prompt = compose_worker_system(role, system_prompt, pioneer)
+    system_prompt = compose_worker_system(role, system_prompt, pioneer, contract)
     history = History(system=system_prompt, turns=[UserMessage(prompt)])
     primary = devharness_provider(
         model, host_url, context_profile=context_profile, task_mode=task_mode,
@@ -534,8 +535,11 @@ def run_devharness_worker(
 
     role_lower = role.lower()
     model = model_name or _ROLE_MODELS.get(role_lower, SWARM_ARCHITECT_MODEL)
-    system_prompt = _ROLE_SYSTEM.get(role_lower, _ROLE_SYSTEM["coder"])
-    allowed = _ROLE_ALLOWED_TOOLS.get(role_lower, _ROLE_ALLOWED_TOOLS["coder"])
+    from specs.runtime import worker_config
+    spec_cfg = worker_config(role_lower)
+    system_prompt = spec_cfg.notes or _ROLE_SYSTEM.get(role_lower, _ROLE_SYSTEM["coder"])
+    allowed = spec_cfg.tools if spec_cfg.tools is not None else _ROLE_ALLOWED_TOOLS.get(role_lower, _ROLE_ALLOWED_TOOLS["coder"])
+    allowed = allowed - {"Task"}  # workers never spawn agents, whatever a spec says
     tool_defs = [t for t in all_tool_defs if t["function"]["name"] in allowed]
 
     try:
@@ -563,6 +567,7 @@ def run_devharness_worker(
             task_mode=task_mode,
             worker_id=worker_id,
             action_recorder=session.record_action,
+            contract=spec_cfg.contract,
         ))
 
         worker.result = summary

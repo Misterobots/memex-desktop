@@ -72,9 +72,13 @@ CONTRACTS: dict[str, RoleContract] = {
 }
 
 
-def contract_text(role: str) -> str:
-    """The contract block for a role; unknown roles get the coder contract."""
-    c = CONTRACTS.get(role.lower(), CONTRACTS["coder"])
+def contract_text(role: str, contract=None) -> str:
+    """The contract block for a role; unknown roles get the coder contract.
+
+    ``contract`` (anything with owns/done_means/returns/never, e.g. a spec's
+    guidance.contract) overrides the built-in one when given.
+    """
+    c = contract if contract is not None else CONTRACTS.get(role.lower(), CONTRACTS["coder"])
     never = "\n".join(f"  - {item}" for item in c.never)
     return (
         "## Your working contract\n"
