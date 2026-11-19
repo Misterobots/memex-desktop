@@ -18,7 +18,8 @@ import { PrintWorkflowPanel } from "../dev/PrintWorkflowPanel";
 import { WorktreePanel } from "../dev/WorktreePanel";
 import { hasWorkerActivity } from "../../lib/workspace-outputs";
 
-import { eventsForLatestAssistantRun, pioneerRunSummary, PioneersView } from "../swarm/PioneersView";
+import { eventsForLatestAssistantRun, PioneersView } from "../swarm/PioneersView";
+import { PioneersBadge } from "../swarm/PioneersBadge";
 import { ReviewPanel } from "../dev/ReviewPanel";
 
 import { readWorkspaceView, saveWorkspaceView, type PrimaryPane } from "./dev-workspace-state";
@@ -548,17 +549,13 @@ function ProjectDevView() {
         </aside>
       )}
       {/* Keep agent status visible during Code runs, even before the first worker event. */}
-      {!sidePanelOpen && session && Boolean(streamingSessions[session.id]) && (
-        <button
-          onClick={() => {
-            setSidePanelOpen(true);
-            openSideTab("pioneers", "Pioneers");
-          }}
-          className="fixed bottom-[calc(var(--memex-composer-clearance,112px)+0.75rem)] right-3 z-30 flex items-center gap-2 rounded-full border border-accent/40 bg-surface/95 px-3 py-1.5 text-[10px] font-bold uppercase tracking-widest text-accent shadow-xl backdrop-blur hover:bg-accent/10 transition-colors"
-        >
-          <span className="h-2 w-2 rounded-full bg-accent animate-pulse" />
-          {pioneerRunSummary(eventsForLatestAssistantRun(session.messages), true)}
-        </button>
+      {!sidePanelOpen && session && (
+        <PioneersBadge
+          events={eventsForLatestAssistantRun(session.messages)}
+          active={Boolean(streamingSessions[session.id])}
+          workspaceKey={cwd || "unselected"}
+          onOpen={() => { setSidePanelOpen(true); openSideTab("pioneers", "Pioneers"); }}
+        />
       )}
     </div>
   );

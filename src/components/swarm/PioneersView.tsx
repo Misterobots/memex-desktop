@@ -2,6 +2,7 @@ import { Jargon } from "../shared/Jargon";
 import { ModelThinking, thinkingText } from "../chat/ModelThinking";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ChatMessage, MessageEvent } from "../../types/memex";
+import { PioneersBadge } from "./PioneersBadge";
 import { composerClearanceForViewport, dockHeightForPointer, dockWidthForPointer } from "./pioneers-layout";
 import { activityPresentation, isPrivateThought } from "../../lib/workspace-outputs";
 import { ToolPayload } from "../chat/LiveActivity";
@@ -696,12 +697,7 @@ export function PioneersView({
 
   if (!visible && !embedded) {
     return (
-      <button
-        onClick={() => setPanelOpen(true)}
-        className="fixed bottom-[calc(var(--memex-composer-clearance,112px)+0.75rem)] right-3 z-30 rounded-full border border-accent/40 bg-surface px-3 py-1.5 text-[10px] font-bold uppercase tracking-widest text-accent shadow-lg"
-      >
-        Show Pioneers · {workers.length}
-      </button>
+      <PioneersBadge events={events} active={active} workspaceKey={workspaceKey} onOpen={() => setPanelOpen(true)} />
     );
   }
 
