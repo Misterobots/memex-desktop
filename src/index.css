@@ -140,3 +140,10 @@ p + p { margin-top: 0.75rem; }
 @keyframes pioneer-orbit { to { transform: rotate(360deg); } }
 .pioneer-orbit { animation: pioneer-orbit 2.4s linear infinite; }
 @media (prefers-reduced-motion: reduce) { .pioneer-orbit { animation: none; } }
+
+/* Hover-gated actions: touch and other no-hover devices have no hover, so always show them.
+   Keyboard users get the same reveal from `group-focus-within:` utilities on each control. */
+@media (hover: none), (pointer: coarse) {
+  .touch-reveal { opacity: 1 !important; }
+  .touch-reveal-flex { display: flex !important; }
+}

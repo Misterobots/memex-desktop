@@ -1,8 +1,10 @@
+import { Dialog } from "./Dialog";
 import { useShallow } from "zustand/react/shallow";
 import { useState, useEffect, useRef } from "react";
 import { tabAllowed, useStore } from "../../lib/store";
 import type { AppTab } from "../../types/memex";
 import { toggleSidebarForLayout } from "../../lib/sidebar";
+import { openSession, searchSessions } from "../../lib/session-search";
 
 interface Command {
   id: string;
@@ -15,15 +17,12 @@ export function CommandPalette() {
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
-  const returnFocusRef = useRef<HTMLElement | null>(null);
+  const sessions = useStore((s) => s.sessions);
   const { setCommandPalette, setActiveTab, createSession, codeEnabled, featureFlags } = useStore(useShallow((s) => ({ setCommandPalette: s.setCommandPalette, setActiveTab: s.setActiveTab, createSession: s.createSession, codeEnabled: s.codeEnabled, featureFlags: s.featureFlags })));
 
   useEffect(() => {
-    returnFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    // Dialog moves focus in and restores it on close; this just makes sure the search box has it.
     inputRef.current?.focus();
-    return () => {
-      if (returnFocusRef.current && document.contains(returnFocusRef.current)) returnFocusRef.current.focus();
-    };
   }, []);
 
   const close = () => setCommandPalette(false);
@@ -40,6 +39,7 @@ export function CommandPalette() {
     { id: "open-review", label: "Open Review", action: () => { setActiveTab("review"); close(); } },
     { id: "open-settings", label: "Open Settings", action: () => { setActiveTab("settings"); close(); } },
     { id: "new-session", label: "New Chat thread", action: () => { createSession("chat"); setActiveTab("chat"); close(); } },
+    { id: "open-arena", label: "Open Model Arena", action: () => { setActiveTab("eval"); close(); } },
     { id: "toggle-sidebar", label: "Toggle sidebar",  action: () => { toggleSidebarForLayout(); close(); } },
   ];
 
@@ -50,9 +50,19 @@ export function CommandPalette() {
     "open-schedules": "schedules", "open-skills": "skills", "open-review": "review",
   };
   const available = COMMANDS.filter((c) => !COMMAND_TAB[c.id] || tabAllowed({ codeEnabled, featureFlags }, COMMAND_TAB[c.id]));
-  const filtered = query
+  const commandMatches = query
     ? available.filter((c) => c.label.toLowerCase().includes(query.toLowerCase()))
     : available;
+  // Conversations: titles and message text. Code sessions are hidden while Code is off.
+  const sessionCommands: Command[] = query.trim()
+    ? searchSessions(sessions.filter((x) => x.experience !== "code" || codeEnabled), query).map((hit) => ({
+        id: `session-${hit.session.id}`,
+        label: hit.session.title || "Untitled conversation",
+        description: hit.matchedIn === "message" ? hit.snippet : "Conversation",
+        action: () => { openSession(hit.session); close(); },
+      }))
+    : [];
+  const filtered = [...sessionCommands, ...commandMatches];
 
   useEffect(() => {
     setActiveIndex(0);
@@ -67,21 +77,16 @@ export function CommandPalette() {
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-start justify-center pt-20"
-      onClick={close}
-      role="presentation"
+    <Dialog
+      label="Command palette"
+      onClose={close}
+      overlayClassName="fixed inset-0 z-50 flex items-start justify-center pt-20"
+      className="bg-surface border border-border rounded-xl shadow-2xl w-full max-w-lg overflow-hidden"
     >
-      <div
-        className="bg-surface border border-border rounded-xl shadow-2xl w-full max-w-lg overflow-hidden"
-        onClick={(e) => e.stopPropagation()}
-        role="dialog"
-        aria-modal="true"
-        aria-label="Command palette"
-      >
+      <div>
         <input
           ref={inputRef}
-          aria-label="Search commands"
+          aria-label="Search conversations and commands"
           aria-controls="command-palette-options"
           aria-activedescendant={filtered[activeIndex] ? `command-option-${filtered[activeIndex].id}` : undefined}
           value={query}
@@ -106,7 +111,7 @@ export function CommandPalette() {
             }
             if (e.key === "Enter") runActive();
           }}
-          placeholder="Type a command…"
+          placeholder="Search conversations or type a command…"
           className="w-full px-4 py-3 bg-transparent text-text text-sm border-b border-border focus:outline-none placeholder-muted"
         />
         <div id="command-palette-options" className="max-h-80 overflow-y-auto py-1" role="listbox" aria-label="Commands">
@@ -119,15 +124,15 @@ export function CommandPalette() {
               aria-selected={index === activeIndex}
               className={`w-full text-left px-4 py-2 text-sm transition-colors flex items-center justify-between focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent ${index === activeIndex ? "bg-canvas" : "hover:bg-canvas"}`}
             >
-              <span className="text-text">{cmd.label}</span>
-              {cmd.description && <span className="text-muted text-xs">{cmd.description}</span>}
+              <span className="text-text truncate">{cmd.label}</span>
+              {cmd.description && <span className="text-muted text-xs truncate ml-3 max-w-[60%]">{cmd.description}</span>}
             </button>
           ))}
           {filtered.length === 0 && (
-            <p className="px-4 py-3 text-sm text-muted">No commands found</p>
+            <p className="px-4 py-3 text-sm text-muted">No conversations or commands found</p>
           )}
         </div>
       </div>
-    </div>
+    </Dialog>
   );
 }

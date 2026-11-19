@@ -469,7 +469,11 @@ function AssignRow({
 // ---------------------------------------------------------------------------
 // SetupWizard
 // ---------------------------------------------------------------------------
-interface Props { onComplete: () => void }
+interface Props {
+  onComplete: () => void;
+  /** Leave setup unfinished-but-dismissed: the app opens with defaults and Settings → Local LLMs offers the guided setup later. */
+  onSkip?: () => void;
+}
 
 type WizardStep = 0 | 1 | 2 | 3 | 4 | 5 | 6;
 const TOTAL = 7;
@@ -517,7 +521,7 @@ function RunStyleCard({
   );
 }
 
-export function SetupWizard({ onComplete }: Props) {
+export function SetupWizard({ onComplete, onSkip }: Props) {
   const bridge = desktop();
   const [step,     setStep]     = useState<WizardStep>(0);
   const [enableCode, setEnableCode] = useState(false);
@@ -860,6 +864,19 @@ export function SetupWizard({ onComplete }: Props) {
     onComplete();
   }, [bridge, root, mode, uid, activeId, onComplete, enableCode]);
 
+  /** Sensible defaults, nothing else asked: workspace-scoped permissions, Code off, current profile. */
+  const handleQuickStart = useCallback(async () => {
+    useStore.getState().setCodeEnabled(false);
+    if (bridge) {
+      try {
+        await bridge.workspace.setPolicy({ mode: "workspace" });
+        if (activeId) await bridge.config.setActive(activeId);
+      } catch { /* defaults still apply; Settings can change them */ }
+    }
+    onComplete();
+  }, [bridge, activeId, onComplete]);
+  const handleSkip = useCallback(() => (onSkip ?? onComplete)(), [onSkip, onComplete]);
+
   const modelOptions = [...new Set([
     ...(localInspection?.ollama.models ?? []),
     ...(localInspection?.recommendations.map((item) => item.model) ?? []),
@@ -898,14 +915,30 @@ export function SetupWizard({ onComplete }: Props) {
             readable line length; the one outer scroll owner still protects tall steps. */}
         <div className="no-drag flex w-full max-w-3xl flex-col rounded-2xl border border-border/60 bg-surface p-6 shadow-2xl sm:p-8 xl:max-w-4xl">
 
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border/40 bg-surface2/30 px-3 py-2" data-testid="wizard-escape-bar">
+          <span className="text-xs text-muted">Just want to look around? Setup is optional and can be finished any time in Settings → Local LLMs.</span>
+          <span className="flex gap-2">
+            <button type="button" onClick={() => void handleQuickStart()} className="px-3 py-1 rounded-lg bg-accent text-white text-xs font-medium hover:bg-accent/80">Quick start</button>
+            <button type="button" onClick={handleSkip} className="px-3 py-1 rounded-lg border border-border/60 text-xs text-muted hover:text-text">Skip for now</button>
+          </span>
+        </div>
+
         {/* Step 0: local engines, run style, routing table */}
         {step === 0 && (
           <Step index={0} total={TOTAL} title="Choose how Memex runs" onNext={() => {
             if (connectionChoice === "local") void activateLocal().then((ok) => { if (ok) next(); });
-            else next();
+            // The advanced path writes no engines, so the assignment step has nothing to
+            // assign and would only send the user back here: go straight to the test.
+            else setStep(2);
           }} nextLabel={connectionChoice === "local" ? (runStyle ? `Confirm ${runStyle} setup` : "Confirm your run style") : "Continue"}
             nextDisabled={connectionChoice === "local" && (!runStyle || !localModel.trim() || localBusy)}>
             <p className="text-sm text-muted">Connect this desktop to the engines and services you run on this computer.</p>
+            {harnessStatus && !["ready", "starting", "restarting", "stopping"].includes(harnessStatus.state) && (
+              <div role="alert" className="flex items-center justify-between gap-3 rounded-xl border border-red-400/40 bg-red-400/10 p-3" data-testid="harness-down">
+                <p className="text-xs text-red-300">The local Memex harness is not running{harnessStatus.error ? ` (${harnessStatus.error})` : ""}. Chat and tools need it; you can continue and start it later.</p>
+                <button type="button" onClick={() => void bridge?.harness.status().then(setHarnessStatus).catch(() => {})} className="text-xs text-accent hover:text-accent/80 whitespace-nowrap">Re-check</button>
+              </div>
+            )}
             {connectionChoice === "local" && (
               <div className="space-y-3 rounded-xl border border-border/50 bg-surface2/30 p-3">
                 <div className="flex items-center justify-between gap-3">
@@ -1164,7 +1197,8 @@ export function SetupWizard({ onComplete }: Props) {
 
         {/* Step 2: Connection test */}
         {step === 2 && (
-          <Step index={2} total={TOTAL} title="Test connection" onNext={next} onBack={back}>
+          <Step index={2} total={TOTAL} title="Test connection" onNext={next}
+            onBack={() => setStep(connectionChoice === "advanced" ? 0 : 1)}>
             <p className="text-sm text-muted">
               Verify the desktop app can reach your Memex backend. <span className="text-text/80">agent_runtime</span> is
               required; MemPalace (long-term memory) and Ollama are optional and can be set up later.
@@ -1275,8 +1309,8 @@ export function SetupWizard({ onComplete }: Props) {
           <Step index={6} total={TOTAL} title="Your identity" onNext={handleFinish}
             onBack={back} nextLabel="Finish setup">
             <p className="text-sm text-muted">
-              This UID is sent as <code className="font-mono">X-authentik-uid</code> on every request,
-              so the agent knows who is talking. Auto-generated if left empty.
+              Optional. Memex sends this name or email with your requests so the agent knows who is talking
+              (technically the <code className="font-mono">X-authentik-uid</code> header). Leave it blank to have one generated.
             </p>
             <input
               value={uid}

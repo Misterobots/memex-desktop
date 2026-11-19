@@ -1,3 +1,4 @@
+import { Menu, MenuItem } from "../shared/Menu";
 import { useEffect, useState } from "react";
 import { useStore, sessionMatches, isCodeTab, codeAvailable, tabAllowed } from "../../lib/store";
 import { desktop } from "../../lib/desktop";
@@ -5,9 +6,10 @@ import { requestSandbox } from "../shared/SandboxSetup";
 import { SessionList } from "../sidebar/SessionList";
 import { CreateProjectModal } from "./CreateProjectModal";
 import { ProjectCard } from "./ProjectCard";
-import type { AppTab, ExperienceId } from "../../types/memex";
-import { NARROW_PX, SIDEBAR_OVERLAY_EVENT } from "../../lib/sidebar";
+import type { AppTab } from "../../types/memex";
+import { NARROW_PX, SIDEBAR_OVERLAY_EVENT, SIDEBAR_OVERLAY_STATE_EVENT } from "../../lib/sidebar";
 import { studioKind, studioKindForExperience } from "../../lib/studio";
+import { TAB_FOR_EXPERIENCE } from "../../lib/session-search";
 
 function basename(path: string) {
   return path.split(/[\\/]/).filter(Boolean).pop() || path;
@@ -33,11 +35,6 @@ const WORKSPACE_NAV: NavItem[] = [
   { tab: "memory", modes: ["chat", "code"], label: "Memory", icon: svg(<><ellipse cx="8" cy="4" rx="5.5" ry="2" /><path d="M2.5 4v8c0 1.1 2.46 2 5.5 2s5.5-.9 5.5-2V4" /><path d="M2.5 8c0 1.1 2.46 2 5.5 2s5.5-.9 5.5-2" /></>) },
 ];
 
-/** Where a session lives, so a pinned entry opens the thing it names. */
-const TAB_FOR_EXPERIENCE: Record<ExperienceId, AppTab> = {
-  chat: "chat", code: "dev", research: "chat", goals: "goals",
-  product_design: "studio", sites: "studio", design: "studio",
-};
 
 export interface UserProject {
   id: string;
@@ -92,6 +89,13 @@ export function UnifiedSidebar() {
   // preference, which only governs the wide layout (see lib/sidebar.ts).
   const [narrow, setNarrow] = useState(() => typeof window !== "undefined" && window.innerWidth < NARROW_PX);
   const [overlayOpen, setOverlayOpen] = useState(false);
+  useEffect(() => {
+    window.dispatchEvent(new CustomEvent(SIDEBAR_OVERLAY_STATE_EVENT, { detail: overlayOpen }));
+    if (!overlayOpen) return;
+    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") setOverlayOpen(false); };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [overlayOpen]);
   useEffect(() => {
     const onResize = () => {
       const next = window.innerWidth < NARROW_PX;
@@ -399,10 +403,11 @@ export function UnifiedSidebar() {
                       </span>
                       <span className="truncate">{p.name}</span>
                     </div>
-                    <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100">
+                    <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 touch-reveal">
                       <button
                         className="p-1 text-faint hover:text-text hover:bg-surface3 rounded-md transition-colors"
                         title="New chat"
+                        aria-label={`New chat in ${p.name}`}
                         onClick={(e) => {
                           e.stopPropagation();
                           createSession("code", p.path);
@@ -418,6 +423,10 @@ export function UnifiedSidebar() {
                       <div className="relative" data-sidebar-menu>
                         <button
                           className="p-1 text-faint hover:text-text hover:bg-surface3 rounded-md transition-colors"
+                          aria-label={`Actions for ${p.name}`}
+                          title="Project actions"
+                          aria-haspopup="menu"
+                          aria-expanded={projectMenuOpen === (p.id || p.path)}
                           onClick={(e) => {
                             e.stopPropagation();
                             setProjectMenuOpen(projectMenuOpen === (p.id || p.path) ? null : (p.id || p.path));
@@ -428,11 +437,13 @@ export function UnifiedSidebar() {
                           </svg>
                         </button>
                         {projectMenuOpen === (p.id || p.path) && (
-                          <div
+                          <Menu
+                            label={`${p.name} actions`}
+                            onClose={() => setProjectMenuOpen(null)}
                             className="absolute right-0 top-full mt-1 w-48 rounded-lg border border-border/60 bg-surface/95 shadow-xl z-50 py-1 text-xs text-text backdrop-blur-md"
                             onClick={(e) => e.stopPropagation()}
                           >
-                            <button
+                            <MenuItem
                               onClick={() => {
                                 createSession("code", p.path);
                                 setCwd(p.path);
@@ -443,8 +454,8 @@ export function UnifiedSidebar() {
                               className="w-full text-left px-3 py-1.5 hover:bg-surface2"
                             >
                               New chat
-                            </button>
-                            <button
+                            </MenuItem>
+                            <MenuItem
                               onClick={() => {
                                 desktop()?.shell?.openExternal('file:///' + p.path.replace(/\\/g, '/'));
                                 setProjectMenuOpen(null);
@@ -452,8 +463,8 @@ export function UnifiedSidebar() {
                               className="w-full text-left px-3 py-1.5 hover:bg-surface2"
                             >
                               Open in File Explorer
-                            </button>
-                            <button
+                            </MenuItem>
+                            <MenuItem
                               onClick={() => {
                                 archiveProject(p.id);
                                 archiveProject(p.path);
@@ -466,8 +477,8 @@ export function UnifiedSidebar() {
                               className="w-full text-left px-3 py-1.5 hover:bg-red-500/10 text-red-400"
                             >
                               Archive
-                            </button>
-                            <button
+                            </MenuItem>
+                            <MenuItem
                               onClick={() => {
                                 removeProject(p);
                                 setProjectMenuOpen(null);
@@ -475,8 +486,8 @@ export function UnifiedSidebar() {
                               className="w-full text-left px-3 py-1.5 hover:bg-red-500/10 text-red-400"
                             >
                               Remove from Projects
-                            </button>
-                          </div>
+                            </MenuItem>
+                          </Menu>
                         )}
                       </div>
                       {projectSessions.length > 0 && (
@@ -519,12 +530,14 @@ export function UnifiedSidebar() {
                           >
                             {s.title}
                           </button>
-                          <div data-sidebar-menu className={`absolute right-1 items-center gap-0.5 bg-surface2 px-1 rounded-md shadow-sm group-hover:flex focus-within:flex ${sessionMenuOpen === s.id ? "flex" : "hidden"}`}>
+                          <div data-sidebar-menu className={`absolute right-1 items-center gap-0.5 bg-surface2 px-1 rounded-md shadow-sm group-hover:flex group-focus-within:flex focus-within:flex touch-reveal-flex ${sessionMenuOpen === s.id ? "flex" : "hidden"}`}>
                             <div className="relative">
                               <button
                                 className="p-1 text-faint hover:text-text rounded-sm"
                                 title="Conversation actions"
                                 aria-label={`Actions for ${s.title}`}
+                                aria-haspopup="menu"
+                                aria-expanded={sessionMenuOpen === s.id}
                                 onClick={(e) => {
                                   e.stopPropagation();
                                   setSessionMenuOpen(sessionMenuOpen === s.id ? null : s.id);
@@ -535,13 +548,15 @@ export function UnifiedSidebar() {
                                 </svg>
                               </button>
                               {sessionMenuOpen === s.id && (
-                                <div
+                                <Menu
+                                  label={`${s.title} actions`}
+                                  onClose={() => setSessionMenuOpen(null)}
                                   className="absolute right-0 top-full mt-1 w-36 rounded-lg border border-border/60 bg-surface shadow-xl z-50 py-1 text-xs text-text"
                                   onClick={(e) => e.stopPropagation()}
                                 >
-                                  <button onClick={() => { togglePin(s.id); setSessionMenuOpen(null); }} className="w-full text-left px-3 py-1.5 hover:bg-surface2">{s.pinned ? "Unpin" : "Pin"}</button>
-                                  <button onClick={() => { setSessionMenuOpen(null); archiveSession(s.id, s.title); }} className="w-full text-left px-3 py-1.5 hover:bg-red-500/10 text-red-400">Archive</button>
-                                </div>
+                                  <MenuItem onClick={() => { togglePin(s.id); setSessionMenuOpen(null); }} className="w-full text-left px-3 py-1.5 hover:bg-surface2">{s.pinned ? "Unpin" : "Pin"}</MenuItem>
+                                  <MenuItem onClick={() => { setSessionMenuOpen(null); archiveSession(s.id, s.title); }} className="w-full text-left px-3 py-1.5 hover:bg-red-500/10 text-red-400">Archive</MenuItem>
+                                </Menu>
                               )}
                             </div>
                           </div>

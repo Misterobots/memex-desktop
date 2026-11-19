@@ -1,3 +1,4 @@
+import { Dialog } from "./Dialog";
 import { useCallback, useState } from "react";
 import { useStore } from "../../lib/store";
 import { desktop } from "../../lib/desktop";
@@ -55,23 +56,19 @@ export function ExportPanel({ onClose }: Props) {
 
   if (!session) {
     return (
-      <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-6" onClick={onClose}>
-        <div className="bg-canvas border border-border/60 rounded-2xl p-6 w-80 shadow-2xl" onClick={(e) => e.stopPropagation()}>
-          <p className="text-sm text-muted text-center">No active session to export.</p>
-        </div>
-      </div>
+      <Dialog label="Export session" onClose={onClose} overlayClassName="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-6" className="bg-canvas border border-border/60 rounded-2xl p-6 w-80 shadow-2xl">
+        <p className="text-sm text-muted text-center">No active session to export.</p>
+        <button type="button" onClick={onClose} className="mt-3 w-full py-1.5 rounded-xl border border-border/60 text-xs text-muted hover:text-text">Close</button>
+      </Dialog>
     );
   }
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-6" onClick={onClose}>
-      <div
-        className="bg-canvas border border-border/60 rounded-2xl w-96 shadow-2xl"
-        onClick={(e) => e.stopPropagation()}
-      >
+    <Dialog labelledBy="export-session-title" onClose={onClose} overlayClassName="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-6" className="bg-canvas border border-border/60 rounded-2xl w-96 shadow-2xl">
+      <div>
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-border/40">
-          <span className="text-sm font-semibold text-text">Export session</span>
-          <button onClick={onClose} className="text-muted hover:text-text">
+          <span id="export-session-title" className="text-sm font-semibold text-text">Export session</span>
+          <button onClick={onClose} aria-label="Close" className="text-muted hover:text-text">
             <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.8">
               <path d="M2 2l10 10M12 2L2 12" />
             </svg>
@@ -121,6 +118,6 @@ export function ExportPanel({ onClose }: Props) {
           </div>
         </div>
       </div>
-    </div>
+    </Dialog>
   );
 }

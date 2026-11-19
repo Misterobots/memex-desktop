@@ -336,16 +336,21 @@ function ProjectDevView() {
           />
           <div className="flex items-center px-2 h-9 border-b border-border/60 bg-surface flex-shrink-0 overflow-x-auto no-scrollbar">
             {sidePanelTabs.map(tab => (
-              <button
+              <div
                 key={tab.id}
-                onClick={() => setActiveSideTabId(tab.id)}
                 className={`group flex items-center gap-1.5 px-3 h-full text-xs font-medium border-b-2 transition-colors ${activeSideTabId === tab.id ? "border-accent text-accent bg-accent/5" : "border-transparent text-faint hover:text-text hover:bg-surface2"}`}
               >
-                <span>{tab.title}</span>
-                <div onClick={(e) => closeSideTab(tab.id, e)} className="p-0.5 rounded-sm opacity-0 group-hover:opacity-100 hover:bg-surface3 hover:text-text">
-                  <svg width="10" height="10" viewBox="0 0 16 16" fill="currentColor"><path d="M4.28 3.22a.75.75 0 00-1.06 1.06L6.94 8l-3.72 3.72a.75.75 0 101.06 1.06L8 9.06l3.72 3.72a.75.75 0 101.06-1.06L9.06 8l3.72-3.72a.75.75 0 00-1.06-1.06L8 6.94 4.28 3.22z"/></svg>
-                </div>
-              </button>
+                <button type="button" onClick={() => setActiveSideTabId(tab.id)} className="h-full">{tab.title}</button>
+                <button
+                  type="button"
+                  aria-label={`Close ${tab.title}`}
+                  title="Close tab"
+                  onClick={(e) => closeSideTab(tab.id, e)}
+                  className="p-0.5 rounded-sm opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus:opacity-100 touch-reveal hover:bg-surface3 hover:text-text"
+                >
+                  <svg width="10" height="10" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M4.28 3.22a.75.75 0 00-1.06 1.06L6.94 8l-3.72 3.72a.75.75 0 101.06 1.06L8 9.06l3.72 3.72a.75.75 0 101.06-1.06L9.06 8l3.72-3.72a.75.75 0 00-1.06-1.06L8 6.94 4.28 3.22z"/></svg>
+                </button>
+              </div>
             ))}
             
             <div className="relative ml-1" ref={sideMenuRef}>

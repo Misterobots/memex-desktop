@@ -129,7 +129,7 @@ export function SessionList({ experience = "chat", workspaceKey, newLabel = "New
                     {session.pinned ? "Pinned · " : ""}{recencyLabel(session)}
                   </span>
                 </button>
-                <div className="absolute right-1 flex items-center gap-0.5 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity">
+                <div className="absolute right-1 flex items-center gap-0.5 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 touch-reveal transition-opacity">
                   <button
                     onClick={() => setSessionPinned(session.id, !session.pinned)}
                     title={session.pinned ? "Unpin conversation" : "Pin conversation"}

@@ -1,3 +1,4 @@
+import { Dialog } from "../shared/Dialog";
 import { CoordinatorRecovery } from "./CoordinatorRecovery";
 import type { ChatDisplayMode, ChatMessage, ExperienceId } from "../../types/memex";
 import { memo, useEffect, useRef, useState } from "react";
@@ -12,6 +13,7 @@ import { GauntletHandoffCard } from "./GauntletHandoffCard";
 import { AgentWorkTrace } from "./AgentWorkTrace";
 import { UnrealEngineSetup } from "../setup/UnrealEngineSetup";
 import { needsUnrealSetup } from "../../lib/capability-recovery";
+import { friendlyError } from "../../lib/friendly-errors";
 import { activityEvents, errorEvents, isActivityEvent, outputsFromEvents } from "../../lib/workspace-outputs";
 import { currentActivity, formatElapsed, isNarration, isPipelineStep, isPlan, isWaitNotice, withLiveText, workSummary } from "../../lib/chat-narrative";
 import { PlanChecklist } from "./PlanChecklist";
@@ -84,9 +86,9 @@ function RunButton({ runId }: { runId: string }) {
       </svg>
       Run
     </button>
-    {localOpen && <div role="dialog" aria-modal="true" aria-label="Run inspector" className="fixed inset-x-0 bottom-0 top-8 z-50 flex justify-end bg-canvas/95">
+    {localOpen && <Dialog label="Run inspector" onClose={() => setLocalOpen(false)} closeOnBackdrop={false} overlayClassName="fixed inset-x-0 bottom-0 top-8 z-50 flex justify-end bg-canvas/95" className="flex justify-end h-full">
       <RunInspectorPanel runId={runId} onClose={() => setLocalOpen(false)} />
-    </div>}
+    </Dialog>}
   </>);
 }
 
@@ -421,6 +423,23 @@ export function conversationBlocks(entries: TimelineEntry[]): ConversationBlock[
   return blocks;
 }
 
+/** A run error in plain words, with the raw text one click away. */
+export function ErrorNotice({ raw }: { raw: string }) {
+  const f = friendlyError(raw);
+  const showDetails = f.detail && f.detail !== f.message;
+  return (
+    <div role="alert" className="text-sm text-red-400">
+      <p>{f.message}{f.action ? <span className="text-red-300/80"> {f.action}</span> : null}</p>
+      {showDetails && (
+        <details className="mt-0.5 text-xs text-faint">
+          <summary className="cursor-pointer">Details</summary>
+          <p className="mt-1 whitespace-pre-wrap break-words font-mono">{f.detail}</p>
+        </details>
+      )}
+    </div>
+  );
+}
+
 export const MessageBubble = memo(function MessageBubble({ message, isActive = false, displayMode = "normal", sessionId, experience, workspaceKey, retryPrompt }: Props) {
   const isUser = message.role === "user";
   // Waiting for the first token on the message that's actively streaming.
@@ -445,7 +464,7 @@ export const MessageBubble = memo(function MessageBubble({ message, isActive = f
   if (isUser) {
     return (
       <div className="flex justify-end fade-up group">
-        <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity pr-2">
+        <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 touch-reveal transition-opacity pr-2">
           <button aria-label="Copy message" className="p-1.5 text-faint hover:text-text rounded-md hover:bg-surface2 transition-colors" onClick={() => navigator.clipboard.writeText(message.content)} title="Copy">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z"></path></svg>
           </button>
@@ -477,8 +496,8 @@ export const MessageBubble = memo(function MessageBubble({ message, isActive = f
       </div>
 
       <div className="flex-1 min-w-0 space-y-2.5">
-        {errors.map((event, index) => <p key={index} role="alert" className="text-sm text-red-400">{event.content}</p>)}
-        {disconnected && <p role="status" className="text-sm text-amber-300">No completed response was received in this view. The connection may have been interrupted; the runtime may still be working. Any received output is preserved below.</p>}
+        {errors.map((event, index) => <ErrorNotice key={index} raw={event.content} />)}
+        {disconnected && <p role="status" className="text-sm text-amber-300">The connection dropped before this reply finished. Memex may still be working on it. What arrived is kept below; use Retry response to ask again.</p>}
         {earlySynthesis && <p role="status" className="text-sm text-amber-300">Synthesized early because recent tool calls added no new evidence. Continue this request to gather more evidence.</p>}
         {!isActive && sessionId && (disconnected || stopped || errors.length > 0) && (() => {
           const run = [...events].reverse().find(event => event.data?.type === "collective_run");

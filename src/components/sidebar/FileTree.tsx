@@ -216,6 +216,17 @@ function FileNode({
           if (entry.isDir) toggleExpand(entry.path);
           else onFileClick?.(entry.path);
         }}
+        role="treeitem"
+        aria-expanded={entry.isDir ? isExpanded : undefined}
+        tabIndex={0}
+        onKeyDown={(e) => {
+          if (e.target !== e.currentTarget || isRenaming) return;
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            if (entry.isDir) toggleExpand(entry.path);
+            else onFileClick?.(entry.path);
+          }
+        }}
         className={`group relative flex items-center gap-1.5 px-2 py-0.5 text-xs text-text transition-colors cursor-pointer select-none ${
           isDragTarget
             ? "bg-accent/20 border-l-2 border-accent text-accent"
@@ -268,12 +279,13 @@ function FileNode({
 
         {/* Hover Micro-actions */}
         {!isRenaming && (
-          <div className="hidden group-hover:flex items-center gap-1 text-muted ml-auto pl-1 bg-gradient-to-l from-canvas via-canvas to-transparent">
+          <div className="hidden group-hover:flex group-focus-within:flex touch-reveal-flex items-center gap-1 text-muted ml-auto pl-1 bg-gradient-to-l from-canvas via-canvas to-transparent">
             {entry.isDir && (
               <>
                 <button
                   type="button"
                   title="New File Inside"
+                  aria-label={`New file in ${entry.name}`}
                   onClick={(e) => {
                     e.stopPropagation();
                     if (!isExpanded) toggleExpand(entry.path);
@@ -289,6 +301,7 @@ function FileNode({
                 <button
                   type="button"
                   title="New Folder Inside"
+                  aria-label={`New folder in ${entry.name}`}
                   onClick={(e) => {
                     e.stopPropagation();
                     if (!isExpanded) toggleExpand(entry.path);
@@ -324,6 +337,7 @@ function FileNode({
             <button
               type="button"
               title="Rename"
+              aria-label={`Rename ${entry.name}`}
               onClick={(e) => {
                 e.stopPropagation();
                 startRename(entry.path, entry.name);
@@ -338,6 +352,7 @@ function FileNode({
             <button
               type="button"
               title={copied ? "Path Copied!" : "Copy Path"}
+              aria-label={`Copy path of ${entry.name}`}
               onClick={handleCopyPath}
               className={`p-0.5 rounded transition-colors ${copied ? "text-emerald-400" : "hover:text-text"}`}
             >

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { SandboxGate } from "./components/shared/SandboxSetup";
 import { AppShell } from "./components/layout/AppShell";
 import { CommandPalette } from "./components/shared/CommandPalette";
+import { SplashScreen } from "./components/shared/SplashScreen";
 import { SetupWizard } from "./components/onboarding/SetupWizard";
 import { hydrateSavedSessions, useStore } from "./lib/store";
 import { checkHealth } from "./lib/memex-client";
@@ -124,7 +125,7 @@ export default function App() {
   // Ctrl+K command palette
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key === "k") {
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setCommandPalette(!commandPaletteOpen);
       }
@@ -138,8 +139,17 @@ export default function App() {
     setWizardDone(true);
   };
 
-  // Show nothing while wizard completion state is loading
-  if (wizardDone === null || (wizardDone && !runtimeReady)) return null;
+  // Skipping setup still records completion so it is not forced again; the guided
+  // setup stays available from Settings → Local LLMs.
+  const handleWizardSkip = () => {
+    desktop()?.config.setWizardDone();
+    setWizardDone(true);
+  };
+
+  // Show a lightweight splash (never a blank window) while startup state loads.
+  if (wizardDone === null || (wizardDone && !runtimeReady)) {
+    return <SplashScreen onContinue={() => { setWizardDone((d) => d ?? true); setRuntimeReady(true); }} />;
+  }
 
   return (
     <>
@@ -147,7 +157,7 @@ export default function App() {
         <AppShell />
         {commandPaletteOpen && <CommandPalette />}
         <SandboxGate />
-      </> : <SetupWizard onComplete={handleWizardComplete} />}
+      </> : <SetupWizard onComplete={handleWizardComplete} onSkip={handleWizardSkip} />}
     </>
   );
 }

@@ -1,3 +1,4 @@
+import { Dialog } from "./Dialog";
 import { useEffect, useRef, useState } from "react";
 import { desktop, type SandboxSetupResult, type SandboxStatus } from "../../lib/desktop";
 
@@ -123,8 +124,8 @@ export function SandboxGate() {
 
   if (!open) return null;
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" role="dialog" aria-modal="true" aria-label="Sandbox setup">
-      <div className="w-full max-w-lg space-y-4 rounded-2xl border border-border/60 bg-canvas p-5 shadow-2xl">
+    <Dialog label="Sandbox setup" onClose={() => setOpen(false)} closeOnBackdrop={false} className="w-full max-w-lg">
+      <div className="w-full space-y-4 rounded-2xl border border-border/60 bg-canvas p-5 shadow-2xl">
         <SandboxExplainer />
         <SandboxSetup onReady={() => setOpen(false)} />
         <div className="flex justify-end">
@@ -133,6 +134,6 @@ export function SandboxGate() {
           </button>
         </div>
       </div>
-    </div>
+    </Dialog>
   );
 }

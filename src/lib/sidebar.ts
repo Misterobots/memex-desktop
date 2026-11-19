@@ -3,6 +3,8 @@ import { useStore } from "./store";
 /** Below this width the sidebar is a dismissible overlay rather than a rail. */
 export const NARROW_PX = 768;
 export const SIDEBAR_OVERLAY_EVENT = "memex:toggle-sidebar-overlay";
+/** Fired by the sidebar whenever its overlay opens or closes; `detail` is the new open state. */
+export const SIDEBAR_OVERLAY_STATE_EVENT = "memex:sidebar-overlay-state";
 
 export const isNarrowViewport = () => typeof window !== "undefined" && window.innerWidth < NARROW_PX;
 

@@ -65,6 +65,11 @@ export function RunInspectorPanel({ runId, onClose }: Props) {
   const [artifs,    setArtifs]    = useState<ArtifactRecord[]>([]);
   const [tab,       setTab]       = useState<"timeline" | "graph" | "payload" | "artifacts">("timeline");
   const [viewing,   setViewing]   = useState<ArtifactRecord | null>(null);
+  // "loading" until the first read settles; "missing" when it answered without this run
+  // (the list only reaches the 200 most recent runs); "failed" when the read itself threw.
+  const [loadState, setLoadState] = useState<"loading" | "ready" | "missing" | "failed">("loading");
+  const [loadError, setLoadError] = useState("");
+  const [attempt,   setAttempt]   = useState(0);
 
   const bridge = desktop();
   // Windows/Linux use a native title-bar overlay on the right edge. Keep the
@@ -76,36 +81,50 @@ export function RunInspectorPanel({ runId, onClose }: Props) {
     if (!bridge) return;
 
     let cancelled = false;
+    setLoadState("loading");
+    setLoadError("");
 
     const load = async () => {
-      const [recent, evts, arts] = await Promise.all([
-        bridge.runs.getRecent(200),
-        bridge.runs.getEvents(runId),
-        bridge.artifacts?.forRun(runId) ?? Promise.resolve([]),
-      ]);
-      if (cancelled) return;
-      const found = recent.find((r) => r.id === runId) ?? null;
-      setRun(found);
-      setEvents(evts);
-      setArtifs(arts);
+      try {
+        const [recent, evts, arts] = await Promise.all([
+          bridge.runs.getRecent(200),
+          bridge.runs.getEvents(runId),
+          bridge.artifacts?.forRun(runId) ?? Promise.resolve([]),
+        ]);
+        if (cancelled) return;
+        const found = recent.find((r) => r.id === runId) ?? null;
+        setRun(found);
+        setEvents(evts);
+        setArtifs(arts);
+        setLoadState(found ? "ready" : "missing");
+      } catch (err) {
+        if (cancelled) return;
+        setLoadError(err instanceof Error ? err.message : String(err));
+        setLoadState("failed");
+      }
     };
 
-    load();
+    void load();
 
     // Poll while run is still in progress
     const interval = setInterval(async () => {
-      const evts = await bridge.runs.getEvents(runId);
-      if (cancelled) return;
-      setEvents(evts);
-      const recent = await bridge.runs.getRecent(200);
-      if (cancelled) return;
-      const found = recent.find((r) => r.id === runId) ?? null;
-      setRun(found);
-      if (found?.status !== "running") clearInterval(interval);
+      try {
+        const evts = await bridge.runs.getEvents(runId);
+        if (cancelled) return;
+        setEvents(evts);
+        const recent = await bridge.runs.getRecent(200);
+        if (cancelled) return;
+        const found = recent.find((r) => r.id === runId) ?? null;
+        setRun(found);
+        setLoadState(found ? "ready" : "missing");
+        if (found?.status !== "running") clearInterval(interval);
+      } catch {
+        // A missed poll keeps what is already on screen; the next tick tries again.
+      }
     }, 2000);
 
     return () => { cancelled = true; clearInterval(interval); };
-  }, [runId]);
+  }, [runId, attempt]);
 
   // Count events by type
   const counts: Partial<Record<RunEventType, number>> = {};
@@ -141,8 +160,21 @@ export function RunInspectorPanel({ runId, onClose }: Props) {
       </div>
 
       {!run ? (
-        <div className="flex-1 flex items-center justify-center text-muted text-sm">
-          {bridge ? "Loading…" : "Runs only available in Memex Desktop"}
+        <div className="flex-1 flex flex-col items-center justify-center gap-2 px-6 text-center text-muted text-sm">
+          {!bridge ? "Run details are only available in the Memex desktop app."
+            : loadState === "loading" ? "Loading run details…"
+            : loadState === "failed" ? (
+              <>
+                <p>Couldn't load this run's details.</p>
+                <button type="button" onClick={() => setAttempt((n) => n + 1)} className="rounded-md border border-border/60 px-2.5 py-1 text-xs text-text hover:border-accent/60">Try again</button>
+                {loadError && <details className="text-[10px] text-faint"><summary className="cursor-pointer">Details</summary><p className="mt-1 font-mono break-all">{loadError}</p></details>}
+              </>
+            ) : (
+              <>
+                <p>This run isn't in the recent history anymore.</p>
+                <p className="text-xs text-faint">Only the most recent runs are kept in the inspector, so older ones can't be opened.</p>
+              </>
+            )}
         </div>
       ) : (
         <>

@@ -208,9 +208,9 @@ describe("workspace output delivery", () => {
   });
   it("warns about a disconnected partial response but not a completed stream", () => {
     const partial = { ...message, content: "Partial answer", events: [{ type: "status" as const, content: "Started", data: { type: "stream_started" } }] };
-    expect(renderToStaticMarkup(<MessageBubble message={partial} displayMode="summary" />)).toContain("connection may have been interrupted");
+    expect(renderToStaticMarkup(<MessageBubble message={partial} displayMode="summary" />)).toContain("connection dropped before this reply finished");
     partial.events.push({ type: "status", content: "Ended", data: { type: "stream_complete" } });
-    expect(renderToStaticMarkup(<MessageBubble message={partial} />)).not.toContain("connection may have been interrupted");
+    expect(renderToStaticMarkup(<MessageBubble message={partial} />)).not.toContain("connection dropped before this reply finished");
   });
   it("keeps user-message actions named and keyboard-revealed", () => {
     const markup = renderToStaticMarkup(<MessageBubble message={{

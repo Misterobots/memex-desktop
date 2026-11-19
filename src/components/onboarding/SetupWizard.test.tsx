@@ -520,10 +520,8 @@ describe("SetupWizard step 1 — assignments", () => {
     expect(screen.getByLabelText("Pinned model")).toBeTruthy();
   });
 
-  it("shows nothing at all when no run style was chosen, and says why that is", async () => {
+  it("does not send the Advanced branch into an assignment step it never populated", async () => {
     const user = userEvent.setup();
-    // A table that *could* fill nine rows: one lane and a default, so the only thing
-    // keeping this step empty is the placement gate itself.
     const stored: RoutingConfig = {
       runStyle: "multi",
       engines: { ollama: { kind: "ollama", baseUrl: "http://[::1]:11434", label: "Ollama" } },
@@ -532,17 +530,12 @@ describe("SetupWizard step 1 — assignments", () => {
     mount({ scanned: TWO_LANES(), stored, catalogue: { ollama: ["qwen3:14b"] } });
     render(<SetupWizard onComplete={vi.fn()} />);
 
-    // The Advanced branch reaches step 2 having measured nothing.
+    // The Advanced branch measures and writes nothing, so the assignment step (which
+    // could only tell the user to go back and confirm a setup they skipped) is bypassed.
     await user.click(await screen.findByRole("button", { name: /Advanced routing profiles/ }));
     await user.click(screen.getByRole("button", { name: "Continue" }));
-    await waitFor(() => expect(screen.getByRole("heading", { name: "Assign models to roles" })).toBeTruthy());
-
-    expect(screen.getByText("Choose a run style first.")).toBeTruthy();
-    expect(screen.getByText(/reads as/)).toBeTruthy();   // "an empty list would read as no models"
-    expect(screen.queryByText("Everything else")).toBeNull();
-    expect(screen.queryByText("Coder")).toBeNull();
-    expect(screen.queryByText("Pinned model")).toBeNull();
-    expect(screen.queryAllByRole("combobox")).toHaveLength(0);   // no dead inputs
+    expect(await screen.findByRole("heading", { name: "Test connection" })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Assign models to roles" })).toBeNull();
   });
 
   it("warns that a slot names an unreported model, and keeps the value it saved", async () => {
@@ -1183,5 +1176,59 @@ describe("SetupWizard Code step", () => {
     await user.click(screen.getByRole("button", { name: "Continue" }));
     await user.click(await screen.findByRole("button", { name: "Finish setup" }));
     await waitFor(() => expect(useStore.getState().codeEnabled).toBe(true));
+  });
+});
+
+describe("SetupWizard skip and quick start", () => {
+  beforeEach(() => { localStorage.clear(); useStore.setState({ codeEnabled: true }); });
+  afterEach(() => { cleanup(); useStore.setState({ codeEnabled: false }); });
+
+  it("Skip for now completes setup without writing routing or any other config", async () => {
+    const { written, activated } = mount();
+    const onComplete = vi.fn();
+    const onSkip = vi.fn();
+    render(<SetupWizard onComplete={onComplete} onSkip={onSkip} />);
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Skip for now" }));
+    expect(onSkip).toHaveBeenCalledTimes(1);
+    expect(onComplete).not.toHaveBeenCalled();
+    expect(written).toHaveLength(0);
+    expect(activated).toHaveLength(0);
+  });
+
+  it("falls back to onComplete when no separate skip handler is given", async () => {
+    mount();
+    const onComplete = vi.fn();
+    render(<SetupWizard onComplete={onComplete} />);
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Skip for now" }));
+    expect(onComplete).toHaveBeenCalledTimes(1);
+  });
+
+  it("Quick start applies sensible defaults (workspace permissions, Code off) and finishes", async () => {
+    mount();
+    const onComplete = vi.fn();
+    render(<SetupWizard onComplete={onComplete} />);
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Quick start" }));
+    await waitFor(() => expect(onComplete).toHaveBeenCalledTimes(1));
+    expect((window.memex as any).workspace.setPolicy).toHaveBeenCalledWith({ mode: "workspace" });
+    expect(useStore.getState().codeEnabled).toBe(false);
+  });
+
+  it("surfaces a dead required harness outside the advanced disclosure", async () => {
+    mount({ harnessState: "failed" });
+    render(<SetupWizard onComplete={vi.fn()} />);
+    const alert = await screen.findByTestId("harness-down");
+    expect(alert.textContent).toMatch(/harness is not running/);
+    expect(screen.getByRole("button", { name: "Re-check" })).toBeTruthy();
+  });
+
+  it("the advanced profile path skips the assignment step and Back returns to step 1", async () => {
+    mount();
+    const user = userEvent.setup();
+    render(<SetupWizard onComplete={vi.fn()} />);
+    await user.click(await screen.findByRole("button", { name: "Advanced routing profiles" }));
+    await user.click(screen.getByRole("button", { name: "Continue" }));
+    expect(await screen.findByRole("heading", { name: "Test connection" })).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Back" }));
+    expect(await screen.findByRole("heading", { name: "Choose how Memex runs" })).toBeTruthy();
   });
 });

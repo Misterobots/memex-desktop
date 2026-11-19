@@ -327,7 +327,7 @@ describe("desktop parity interaction contracts (mocked runtime)", () => {
     useStore.setState({ codeEnabled: true });
     const user = userEvent.setup();
     render(<CommandPalette />);
-    const input = screen.getByRole("textbox", { name: "Search commands" });
+    const input = screen.getByRole("textbox", { name: "Search conversations and commands" });
     const options = screen.getAllByRole("option");
     expect(options[0].getAttribute("aria-selected")).toBe("true");
     await user.keyboard("{ArrowDown}{End}");

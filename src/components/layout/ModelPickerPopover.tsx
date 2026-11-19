@@ -684,9 +684,15 @@ export const ModelPickerPopover = memo(function ModelPickerPopover() {
   const gatewayOwner = selectedRow?.gateway ?? vaultProvider
     ?? (pickSource === "gateway" ? "provider" : null);
   const chipPlace = modelChipPlace(selectedRow, gatewayOwner && !selectedRow ? gatewayOwner : null, hostnames);
-  const routingNote = gatewayOwner
+  // The config-vocabulary form stays available as a tooltip; the visible line is plain.
+  const routingDetail = gatewayOwner
     ? `served by your ${gatewayOwner} key · routing.${routed?.route.slot ?? DEFAULT_SLOT} still names ${routed?.route.target?.model ?? "(nothing)"}`
     : routed?.route.slot ? `routed from routing.${routed.route.slot} on ${routed.engineLabel}` : "";
+  const routingNote = gatewayOwner
+    ? `Runs through your ${gatewayOwner} account. Other features still use ${routed?.route.target?.model ?? "no default model"}.`
+    : routed?.route.slot
+      ? (routed.route.slot === DEFAULT_SLOT ? `Your default model, from ${routed.engineLabel}.` : `Set for "${routed.route.slot}" in your settings, from ${routed.engineLabel}.`)
+      : "";
 
   // D4's assertion, read off the entry that answered. It is a claim about one
   // (engine, model) pair, so it can only be applied to the row that pair names:
@@ -708,7 +714,7 @@ export const ModelPickerPopover = memo(function ModelPickerPopover() {
   // there would be the app contradicting a choice it recorded itself.
   const gatewayUnchecked = pickSource === "gateway" && gatewayState !== "loaded";
   const notOffered = catalogueState === "loaded" && !inCatalogue && !gatewayUnchecked;
-  const notOfferedNote = !notOffered ? "" :
+  const notOfferedDetail = !notOffered ? "" :
     // Phrased about what was actually asked. `engines.list()` answers from the registry,
     // which is not the routing table — a box with lanes but no table would otherwise be
     // told its table is missing a model it never appears in at all.
@@ -718,6 +724,11 @@ export const ModelPickerPopover = memo(function ModelPickerPopover() {
       // the unresolved model is not merely missing, it is what this desktop will send.
       ? ` — routing.${routed.route.slot ?? DEFAULT_SLOT} resolves to ${routed.route.target.model} on ${routed.engineLabel}`
       : ", and config.json names no route to resolve instead");
+  const notOfferedNote = !notOffered ? "" :
+    `${selectedModel} isn't available ${catalogueFrom === "provider" ? "in this profile's model list" : "on any connected engine"}.`
+    + (routed?.route.target
+      ? ` Memex will use ${routed.route.target.model} on ${routed.engineLabel} instead.`
+      : " No fallback model is set up, so pick one from the list.");
 
   return (
     <div ref={ref} className="relative flex items-center gap-1">
@@ -731,7 +742,7 @@ export const ModelPickerPopover = memo(function ModelPickerPopover() {
             ? `${shortName(selectedModel)} is resident in VRAM`
             : hasLoadedModels
             ? `${shortName(selectedModel)} (idle) — ${loadedModels.map((m) => shortName(m.name)).join(", ")} in VRAM`
-            : `${shortName(selectedModel)} (idle)`}${routingNote ? ` — ${routingNote}` : ""}${notOfferedNote ? ` — ${notOfferedNote}` : ""}`
+            : `${shortName(selectedModel)} (idle)`}${routingNote ? ` — ${routingNote}` : ""}${notOfferedNote ? ` — ${notOfferedNote}` : ""}${routingDetail || notOfferedDetail ? ` (${[routingDetail, notOfferedDetail].filter(Boolean).join("; ")})` : ""}`
         }
       >
         {isSelectedLoaded && (
@@ -758,7 +769,7 @@ export const ModelPickerPopover = memo(function ModelPickerPopover() {
             title={notOfferedNote}
             className="px-1 py-0.5 text-[9px] font-mono rounded bg-amber-500/15 text-amber-400 border border-amber-500/25 flex-shrink-0"
           >
-            not offered
+            not available
           </span>
         )}
         <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.5">
@@ -834,6 +845,7 @@ export const ModelPickerPopover = memo(function ModelPickerPopover() {
                     <button
                       onClick={(e) => {
                         e.stopPropagation();
+                        if (!window.confirm(`Unload all ${loadedModels.length} models from GPU memory? Any run using them may stall or reload them.`)) return;
                         void handleUnload("all");
                       }}
                       disabled={unloading || loadingModel}
@@ -961,7 +973,7 @@ export const ModelPickerPopover = memo(function ModelPickerPopover() {
             <div className="px-3 py-1.5 border-b border-border/40 bg-surface/40">
               {/* One text node, so the engine name in this line cannot be read as a
                   row's own engine chip. */}
-              <span className="block text-[10px] font-mono text-muted truncate" title={routingNote}>
+              <span className="block text-[11px] text-muted" title={routingDetail}>
                 {routingNote}
               </span>
             </div>
@@ -971,8 +983,8 @@ export const ModelPickerPopover = memo(function ModelPickerPopover() {
             // about to pick: which slot the table will really resolve, in the vocabulary
             // they would edit it in.
             <div className="px-3 py-1.5 border-b border-border/40 bg-amber-500/5">
-              <span className="block text-[10px] font-mono text-amber-400" data-catalogue="absent-note">
-                {notOfferedNote}.
+              <span className="block text-[11px] text-amber-400" data-catalogue="absent-note" title={notOfferedDetail}>
+                {notOfferedNote}
               </span>
             </div>
           )}
@@ -981,9 +993,8 @@ export const ModelPickerPopover = memo(function ModelPickerPopover() {
             {/* Names what the marks below are marks *about*. A row reading "needs a
                 model that can complete instructions" without saying which feature was
                 checked is its own small version of the ambiguity this slice removes. */}
-            <p className="px-1 pb-1.5 text-[10px] text-muted">
-              Checked against {FEATURE_REQUIREMENTS.chat.label.toLowerCase()} — this picker writes
-              routing.{DEFAULT_SLOT}.
+            <p className="px-1 pb-1.5 text-[10px] text-muted" title={`this picker writes routing.${DEFAULT_SLOT}`}>
+              Checked for {FEATURE_REQUIREMENTS.chat.label.toLowerCase()}. Your pick becomes the default model.
             </p>
             <input
               value={query}
@@ -1019,7 +1030,7 @@ export const ModelPickerPopover = memo(function ModelPickerPopover() {
               const limitation = verdict && !verdict.ok ? verdict.reason : "";
               const unverified = verdict && isUnverifiable(verdict) ? verdict.reason : "";
               const fromFile = verdict?.origin === "asserted" && !limitation && !unverified
-                ? `chat is taken from routing.${routed?.route.slot ?? DEFAULT_SLOT}.capabilities (${[...asserted ?? []].sort().join(", ")}) — your assertion, not ${m.engineLabel ?? m.engineId}'s answer`
+                ? `Chat support (${[...asserted ?? []].sort().join(", ")}) is what you declared in your settings, not ${m.engineLabel ?? m.engineId}'s own report.`
                 : "";
               const contradicted = verdict?.disagreement ?? "";
               return (

@@ -318,8 +318,11 @@ describe("ModelPickerPopover", () => {
     await user.click(trigger);
     // The substitution has to be visible, not just correct: a model that arrived
     // through the table should say which slot sent it, and on what engine.
-    await waitFor(() => expect(screen.getByText('routed from routing.default on Ollama')).toBeTruthy());
+    await waitFor(() => expect(screen.getByText('Your default model, from Ollama.')).toBeTruthy());
+    expect(trigger.title).toContain("Your default model, from Ollama.");
+    // The config vocabulary is still there for anyone who needs it, as a tooltip.
     expect(trigger.title).toContain("routed from routing.default");
+    expect(screen.getByText('Your default model, from Ollama.').getAttribute("title")).toBe("routed from routing.default on Ollama");
   });
 
   /** A routing stub that records what the picker tried to write and answers with it,
@@ -498,9 +501,11 @@ describe("ModelPickerPopover", () => {
     // the slot the table will actually resolve, in the vocabulary config.json uses.
     await waitFor(() => expect(absentChip()).not.toBeNull());
     const note = document.querySelector("[data-catalogue='absent-note']");
-    expect(note?.textContent).toContain("No engine lane reports qwen3:14b");
-    expect(note?.textContent).toContain("routing.default resolves to qwen3:14b on Ollama");
-    expect(trigger.title).toContain("No engine lane reports qwen3:14b");
+    expect(note?.textContent).toContain("qwen3:14b isn't available on any connected engine.");
+    expect(note?.textContent).toContain("Memex will use qwen3:14b on Ollama instead.");
+    expect(note?.getAttribute("title")).toContain("No engine lane reports qwen3:14b");
+    expect(note?.getAttribute("title")).toContain("routing.default resolves to qwen3:14b on Ollama");
+    expect(trigger.title).toContain("isn't available on any connected engine");
 
     // Re-open against a lane that is now slow. The component still holds last time's
     // rows, so only the state can make the claim go quiet — which is what it is for.
@@ -581,8 +586,7 @@ describe("ModelPickerPopover", () => {
 
     await waitFor(() => expect(document.querySelectorAll("[data-capability='asserted']")).toHaveLength(1));
     const line = document.querySelector("[data-capability='asserted']");
-    expect(line?.textContent).toContain("routing.default.capabilities");
-    expect(line?.textContent).toContain("your assertion, not Ollama's answer");
+    expect(line?.textContent).toContain("what you declared in your settings, not Ollama's own report");
     // The claim sits on the row it was written about and on no other: the embedder
     // beside it is still an unknown, because nobody asserted anything about it.
     const assertedRow = screen.getByTitle("qwen3:14b — on Ollama");
@@ -716,10 +720,12 @@ describe("ModelPickerPopover — gateway models", () => {
     await user.click(trigger);
     // Both facts at once: who serves this one, and what the table still resolves for
     // everything it can express.
-    await waitFor(() => expect(screen.getByText(/served by your openrouter key/)).toBeTruthy());
-    expect(screen.getByText(/served by your openrouter key/).textContent)
+    await waitFor(() => expect(screen.getByText(/Runs through your openrouter account/)).toBeTruthy());
+    expect(screen.getByText(/Runs through your openrouter account/).textContent)
+      .toContain("Other features still use qwen3:14b");
+    expect(screen.getByText(/served by your openrouter key|Runs through your openrouter account/i).getAttribute("title"))
       .toContain("routing.default still names qwen3:14b");
-    expect(screen.queryByText(/^routed from routing\.default on Ollama$/)).toBeNull();
+    expect(screen.queryByText("Your default model, from Ollama.")).toBeNull();
   });
 
   it("marks a gateway id an engine lane already answers, and keeps the row", async () => {
@@ -862,5 +868,30 @@ describe("ModelPickerPopover — gateway models", () => {
 
     await waitFor(() => expect(screen.getByText(/llama-guard3/i)).toBeTruthy());
     await waitFor(() => expect(screen.queryByRole("button", { name: /pre-load/i })).toBeNull());
+  });
+});
+
+describe("ModelPickerPopover Unload all", () => {
+  baseSetup();
+  afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+
+  it("asks before evicting every resident model", async () => {
+    (window.memex as any).ollama.getLoadedModels = vi.fn().mockResolvedValue([
+      { name: "qwen3:8b", model: "qwen3:8b", sizeGb: 5.2, vramGb: 5.2, host: "http://127.0.0.1:11434" },
+      { name: "llama3:8b", model: "llama3:8b", sizeGb: 4.7, vramGb: 4.7, host: "http://127.0.0.1:11434" },
+    ]);
+    const user = userEvent.setup();
+    render(<ModelPickerPopover />);
+    await user.click(await screen.findByRole("button", { name: /qwen3 8b/i }));
+    const all = await screen.findByRole("button", { name: /Unload all/i });
+
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    await user.click(all);
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(window.memex?.ollama.unloadModel).not.toHaveBeenCalled();
+
+    confirm.mockReturnValue(true);
+    await user.click(all);
+    await waitFor(() => expect(window.memex?.ollama.unloadModel).toHaveBeenCalled());
   });
 });
