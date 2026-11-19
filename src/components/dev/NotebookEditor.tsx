@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { ipc } from "../../lib/ipc";
 import { parseNotebook, serializeNotebook, type NotebookCell, type NotebookDocument } from "../../lib/notebook";
-import { clearEditorBuffer, getEditorBuffer, setEditorBuffer } from "../../lib/editorBufferStore";
+import { clearEditorBuffer, getEditorBuffer, setEditorBuffer, getEditorRecoveryError, subscribeEditorRecovery } from "../../lib/editorBufferStore";
 
 interface Props {
   path: string;
@@ -24,7 +24,12 @@ function outputText(output: unknown): string {
   return "";
 }
 
-export function NotebookEditor({ path, onClose, onDirtyChange }: Props) {
+export function NotebookEditor(props: Props) {
+  return <NotebookEditorSession key={props.path} {...props} />;
+}
+
+function NotebookEditorSession({ path, onClose, onDirtyChange }: Props) {
+  const recoveryError = useSyncExternalStore(subscribeEditorRecovery, () => getEditorRecoveryError(path));
   const [notebook, setNotebook] = useState<NotebookDocument | null>(null);
   const [original, setOriginal] = useState("");
   const [saving, setSaving] = useState(false);
@@ -42,6 +47,7 @@ export function NotebookEditor({ path, onClose, onDirtyChange }: Props) {
     setError("");
     setExternalChange(false);
     fileStatRef.current = null;
+    let alive = true;
     const cached = getEditorBuffer(path);
     if (cached) {
       const parsed = parseNotebook(cached.content);
@@ -49,13 +55,14 @@ export function NotebookEditor({ path, onClose, onDirtyChange }: Props) {
       originalRef.current = cached.original;
       setNotebook(parsed);
       setOriginal(cached.original);
-      void ipc.stat(path).then((stat) => { fileStatRef.current = stat; }).catch(() => undefined);
+      void ipc.stat(path).then((stat) => { if (alive) fileStatRef.current = stat; }).catch(() => undefined);
     } else {
       setNotebook(null);
       setOriginal("");
       notebookRef.current = null;
       ipc.readFile(path)
         .then((raw) => {
+          if (!alive) return;
           const parsed = parseNotebook(raw);
           const serialized = serializeNotebook(parsed);
           notebookRef.current = parsed;
@@ -63,11 +70,12 @@ export function NotebookEditor({ path, onClose, onDirtyChange }: Props) {
           setNotebook(parsed);
           setOriginal(serialized);
           setEditorBuffer(path, { content: serialized, original: serialized });
-          void ipc.stat(path).then((stat) => { fileStatRef.current = stat; }).catch(() => undefined);
+          void ipc.stat(path).then((stat) => { if (alive) fileStatRef.current = stat; }).catch(() => undefined);
         })
-        .catch((cause) => setError(cause instanceof Error ? cause.message : String(cause)));
+        .catch((cause) => { if (alive) setError(cause instanceof Error ? cause.message : String(cause)); });
     }
     return () => {
+      alive = false;
       if (notebookRef.current) setEditorBuffer(path, { content: serializeNotebook(notebookRef.current), original: originalRef.current });
     };
   }, [path]);
@@ -87,22 +95,26 @@ export function NotebookEditor({ path, onClose, onDirtyChange }: Props) {
   }, [path, notebook !== null]);
 
   const updateCell = (index: number, patch: Partial<NotebookCell>) => {
-    setNotebook((current) => {
-      if (!current) return current;
-      const next = {
-      ...current,
-      cells: current.cells.map((cell, cellIndex) => cellIndex === index ? { ...cell, ...patch } : cell),
-      };
-      notebookRef.current = next;
-      setEditorBuffer(path, { content: serializeNotebook(next), original: originalRef.current });
-      return next;
-    });
+    if (!notebook) return;
+    const next = {
+      ...notebook,
+      cells: notebook.cells.map((cell, cellIndex) => cellIndex === index ? { ...cell, ...patch } : cell),
+    };
+    notebookRef.current = next;
+    setNotebook(next);
+    setEditorBuffer(path, { content: serializeNotebook(next), original: originalRef.current });
   };
 
   const save = async () => {
     if (!notebook) return;
     setSaving(true);
+    setError("");
     try {
+      const currentDisk = serializeNotebook(parseNotebook(await ipc.readFile(path)));
+      if (currentDisk !== originalRef.current) {
+        setExternalChange(true);
+        if (!window.confirm("This notebook changed outside Memex. Save and replace the external changes?")) return;
+      }
       const serialized = serializeNotebook(notebook);
       await ipc.writeFile(path, serialized);
       originalRef.current = serialized;
@@ -122,14 +134,13 @@ export function NotebookEditor({ path, onClose, onDirtyChange }: Props) {
       if (!window.confirm("Discard unsaved changes to this notebook?")) return;
       // Prevent the unmount cleanup below from writing the just-discarded
       // buffer back into the cache, which would silently resurrect it.
+      if (!clearEditorBuffer(path)) return;
       notebookRef.current = null;
-      clearEditorBuffer(path);
     }
     onClose();
   };
 
   const saveWithConflictGuard = async () => {
-    if (externalChange && !window.confirm("This notebook changed outside Memex. Save and replace the external changes?")) return;
     await save();
   };
 
@@ -164,6 +175,7 @@ export function NotebookEditor({ path, onClose, onDirtyChange }: Props) {
 
   return (
     <div className="flex flex-col h-full bg-surface text-sm">
+      {recoveryError && <div role="alert" className="shrink-0 px-4 py-2 text-yellow-200 text-xs">{recoveryError}</div>}
       <div className="flex items-center justify-between px-4 py-2 border-b border-border/60 bg-surface flex-shrink-0">
         <div className="flex items-center gap-2">
           <span className="text-text font-mono text-xs">{filename}</span>
@@ -176,7 +188,8 @@ export function NotebookEditor({ path, onClose, onDirtyChange }: Props) {
         </div>
       </div>
 
-      {error ? (
+      {error && notebook && <div role="alert" className="shrink-0 px-4 py-2 text-red text-xs">{error}</div>}
+      {error && !notebook ? (
         <div className="flex-1 flex items-center justify-center text-red text-xs px-4 text-center">{error}</div>
       ) : !notebook ? (
         <div className="flex-1 flex items-center justify-center text-faint text-xs">Loading notebook…</div>

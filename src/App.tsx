@@ -1,18 +1,20 @@
 import { useEffect, useState } from "react";
+import { SandboxGate } from "./components/shared/SandboxSetup";
 import { AppShell } from "./components/layout/AppShell";
 import { CommandPalette } from "./components/shared/CommandPalette";
+import { SplashScreen } from "./components/shared/SplashScreen";
 import { SetupWizard } from "./components/onboarding/SetupWizard";
-import { useStore } from "./lib/store";
+import { hydrateSavedSessions, useStore } from "./lib/store";
 import { checkHealth } from "./lib/memex-client";
 import { desktop, isDesktop } from "./lib/desktop";
 import { initRuntimeUrls } from "./lib/runtime-urls";
 import { fetchRemoteSessions } from "./lib/conv-sync";
+import { recoverTerminalRuns } from "./lib/run-recovery";
 
 export default function App() {
-  const {
-    setConnections,
-    setCommandPalette, commandPaletteOpen,
-  } = useStore();
+  const setConnections = useStore((s) => s.setConnections);
+  const setCommandPalette = useStore((s) => s.setCommandPalette);
+  const commandPaletteOpen = useStore((s) => s.commandPaletteOpen);
   const [wizardDone, setWizardDone] = useState<boolean | null>(null); // null = loading
   const [runtimeReady, setRuntimeReady] = useState(false);
 
@@ -27,14 +29,25 @@ export default function App() {
     // Setup is a hard gate: don't restore sessions, initialize runtime URLs,
     // or mount the working app until this installation is configured.
     if (wizardDone !== true) return;
-    // Load active profile URLs before any requests fire, then resume sessions
-    // from the backend (cross-device / fresh-install continuity).
-    initRuntimeUrls().then(() => {
+    // Load active profile URLs before any requests fire, then unblock UI
+    // immediately while remote sessions and terminal run recovery finish in background.
+    initRuntimeUrls().then(async () => {
+      setRuntimeReady(true);
+      await hydrateSavedSessions();
       if (!isDesktop()) return;
-      fetchRemoteSessions().then((remote) => {
+      try {
+        const remote = await fetchRemoteSessions();
         if (remote.length) useStore.getState().mergeRemoteSessions(remote);
-      });
-    }).finally(() => setRuntimeReady(true));
+      } catch {}
+      const bridge = desktop();
+      if (bridge?.runs) {
+        try {
+          const runs = await bridge.runs.getRecent(150);
+          const sessions = await recoverTerminalRuns(useStore.getState().sessions, runs, (id) => bridge.runs.getEvents(id));
+          useStore.setState({ sessions });
+        } catch {}
+      }
+    }).catch(() => {}).finally(() => setRuntimeReady(true));
 
     // Health status — prefer native push events in Electron, fall back to JS polling
     let id: ReturnType<typeof setInterval> | undefined;
@@ -48,6 +61,7 @@ export default function App() {
           agentRuntime: s.agentRuntime,
           mempalace:    s.mempalace,
           ollama:       s.ollama,
+          ollamaDetail: { ollamaEngines: s.ollamaEngines, ollamaVia: s.ollamaVia, ollamaFix: s.ollamaFix, ollamaSuggestStart: s.ollamaSuggestStart },
         });
       });
       // Seed with last known status if available
@@ -56,6 +70,7 @@ export default function App() {
           agentRuntime: s.agentRuntime,
           mempalace:    s.mempalace,
           ollama:       s.ollama,
+          ollamaDetail: { ollamaEngines: s.ollamaEngines, ollamaVia: s.ollamaVia, ollamaFix: s.ollamaFix, ollamaSuggestStart: s.ollamaSuggestStart },
         });
       });
     } else {
@@ -112,29 +127,39 @@ export default function App() {
   // Ctrl+K command palette
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key === "k") {
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setCommandPalette(!commandPaletteOpen);
       }
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [commandPaletteOpen]);
+  }, [commandPaletteOpen, setCommandPalette]);
 
   const handleWizardComplete = () => {
     desktop()?.config.setWizardDone();
     setWizardDone(true);
   };
 
-  // Show nothing while wizard completion state is loading
-  if (wizardDone === null || (wizardDone && !runtimeReady)) return null;
+  // Skipping setup still records completion so it is not forced again; the guided
+  // setup stays available from Settings → Local LLMs.
+  const handleWizardSkip = () => {
+    desktop()?.config.setWizardDone();
+    setWizardDone(true);
+  };
+
+  // Show a lightweight splash (never a blank window) while startup state loads.
+  if (wizardDone === null || (wizardDone && !runtimeReady)) {
+    return <SplashScreen onContinue={() => { setWizardDone((d) => d ?? true); setRuntimeReady(true); }} />;
+  }
 
   return (
     <>
       {wizardDone ? <>
         <AppShell />
         {commandPaletteOpen && <CommandPalette />}
-      </> : <SetupWizard onComplete={handleWizardComplete} />}
+        <SandboxGate />
+      </> : <SetupWizard onComplete={handleWizardComplete} onSkip={handleWizardSkip} />}
     </>
   );
 }

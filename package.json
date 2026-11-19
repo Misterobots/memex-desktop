@@ -1,17 +1,20 @@
 {
   "name": "memex-desktop",
-  "version": "0.1.88",
+  "version": "0.1.213",
   "description": "Memex Desktop — local-first AI development harness",
   "author": "Misterobots",
   "main": "dist-electron/main.js",
   "scripts": {
     "dev": "vite",
+    "prebuild": "node scripts/bump-version.mjs",
     "build": "vite build && electron-builder",
     "build:renderer": "vite build --config vite.config.ts",
     "build:electron": "vite build",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "prepackage": "node scripts/bump-version.mjs",
     "package": "npm run typecheck && npm run build:electron && electron-builder",
+    "package:install:local": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/package-install-local.ps1",
     "start": "electron ."
   },
   "dependencies": {
@@ -44,7 +47,7 @@
     "vite": "^6.4.3",
     "vite-plugin-electron": "^0.28.7",
     "vite-plugin-electron-renderer": "^0.14.5",
-    "vitest": "^4.1.11",
+    "vitest": "^4.1.9",
     "wait-on": "^7.2.0"
   },
   "build": {
@@ -58,6 +61,28 @@
       "dist/**/*",
       "dist-electron/**/*",
       "quick.html"
+    ],
+    "extraResources": [
+      {
+        "from": "runtime/agents",
+        "to": "harness/agents",
+        "filter": [
+          "**/*",
+          "!scratchpad/**",
+          "!context_sessions/**",
+          "!**/__pycache__/**",
+          "!**/*.pyc"
+        ]
+      },
+      {
+        "from": "runtime/native",
+        "to": "harness/native",
+        "filter": [
+          "**/*",
+          "!**/__pycache__/**",
+          "!**/*.pyc"
+        ]
+      }
     ],
     "fileAssociations": [
       {
@@ -86,6 +111,15 @@
         }
       ]
     },
+    "nsis": {
+      "oneClick": false,
+      "allowElevation": true,
+      "allowToChangeInstallationDirectory": true,
+      "include": "build/installer.nsh",
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Memex Desktop"
+    },
     "mac": {
       "target": [
         {
@@ -106,11 +140,6 @@
           ]
         }
       ]
-    },
-    "nsis": {
-      "oneClick": false,
-      "allowToChangeInstallationDirectory": true,
-      "include": "build/installer.nsh"
     }
   }
 }

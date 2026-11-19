@@ -1,8 +1,10 @@
+import { useShallow } from "zustand/react/shallow";
 import { useState } from "react";
 import { useStore } from "../../lib/store";
-import { streamChat } from "../../lib/sse-stream";
+import { runRoleModels, runRoleRoutes, streamChat } from "../../lib/sse-stream";
 import { MODE_FLAGS, type ClarificationCard, type ChatMessage, type ExperienceId, type MessageEvent } from "../../types/memex";
 import { desktop, type GauntletHandoff } from "../../lib/desktop";
+import { buildCodeTurnHistory } from "../../lib/code-continuation";
 
 interface Props {
   card: ClarificationCard;
@@ -24,8 +26,8 @@ export function SteeringCard({ card, sessionId, experience = "chat", workspaceKe
   const [submitted, setSubmitted] = useState<string | null>(null);
   const {
     addMessage, appendEvent,
-    updateMessageContent, setStreaming, activeSession,
-  } = useStore();
+    updateMessageContent, setStreaming, activeSession, cwd,
+  } = useStore(useShallow((s) => ({ addMessage: s.addMessage, appendEvent: s.appendEvent, updateMessageContent: s.updateMessageContent, setStreaming: s.setStreaming, activeSession: s.activeSession, cwd: s.cwd })));
 
   const options = card.options ?? [];
 
@@ -37,7 +39,9 @@ export function SteeringCard({ card, sessionId, experience = "chat", workspaceKe
 
     const targetSessionId = session.id;
     const mode = [...session.messages].reverse().find((message) => message.role === "assistant")?.mode ?? "chat";
-    const history = session.messages.map((m) => ({ role: m.role, content: m.content }));
+    const history: Array<{ role: string; content: string }> = mode === "code"
+      ? buildCodeTurnHistory(session.messages, v)
+      : [...session.messages.map((m) => ({ role: m.role, content: m.content })), { role: "user", content: v }];
     const now = Date.now();
 
     // Show the choice as a user turn and send it — the backend picks up the
@@ -45,7 +49,6 @@ export function SteeringCard({ card, sessionId, experience = "chat", workspaceKe
     addMessage(targetSessionId, { id: `msg-${now}-u`, role: "user", content: v, events: [], timestamp: now, mode } as ChatMessage);
     const assistantId = `msg-${now}-a`;
     addMessage(targetSessionId, { id: assistantId, role: "assistant", content: "", events: [], timestamp: now, mode } as ChatMessage);
-    history.push({ role: "user", content: v });
 
     let acc = "";
     // A coordinator clarification is part of the same run, not a new generic
@@ -60,13 +63,17 @@ export function SteeringCard({ card, sessionId, experience = "chat", workspaceKe
         nextAction: "Coordinator is applying the project decision to the preserved Gauntlet contract.",
       });
     }
+    const [roleModels, roleRoutes] = await Promise.all([runRoleModels(), runRoleRoutes()]);
     const stop = streamChat({
       messages: history,
       mode,
-      // The selected model is part of the immutable Gauntlet effort policy.
-      // Without it, streamChat defaults to the compatibility alias "swarm",
-      // which the runtime correctly rejects as not user-selectable.
-      model: packet?.effort.model,
+      // The selected model is part of the immutable Gauntlet effort policy. When no
+      // packet exists yet there is still no placeholder to fall back to: the store's
+      // current selection is the answer, and if that is empty streamChat refuses the
+      // turn rather than sending `"swarm"` for the runtime to bind seven roles to.
+      model: packet?.effort.model || useStore.getState().selectedModel,
+      roleModels,
+      roleRoutes,
       gauntletBar: packet?.qualityBar,
       gauntletHandoff: packet ? {
         id: packet.id,
@@ -79,6 +86,7 @@ export function SteeringCard({ card, sessionId, experience = "chat", workspaceKe
       modeFlags: { ...MODE_FLAGS[mode], ...(packet ? { gauntlet_mode: true, swarm_mode: true, dev_mode: true } : {}) },
       sessionId: targetSessionId,
       workspaceKey,
+      currentProjectId: cwd ?? undefined,
       onEvent: (e) => {
         appendEvent(targetSessionId, assistantId, e as MessageEvent);
         if (e.type === "message" || e.type === "response") {
@@ -103,7 +111,7 @@ export function SteeringCard({ card, sessionId, experience = "chat", workspaceKe
   return (
     <div className="border border-yellow/50 rounded-xl bg-surface overflow-hidden text-sm">
       <div className="px-4 py-2.5 border-b border-border/60 bg-canvas">
-        <p className="text-yellow text-[11px] font-mono mb-0.5 uppercase tracking-wide">Collective needs input</p>
+        <p className="text-yellow text-[11px] font-mono mb-0.5 uppercase tracking-wide">Needs your input</p>
         <p className="text-text">{card.question}</p>
         {card.context && <p className="text-muted text-xs mt-1">{card.context}</p>}
       </div>

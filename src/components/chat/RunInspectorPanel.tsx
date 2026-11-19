@@ -59,12 +59,30 @@ interface Props {
   onClose: () => void;
 }
 
+const INSPECTOR_TABS = ["timeline", "graph", "artifacts", "payload"] as const;
+type InspectorTab = (typeof INSPECTOR_TABS)[number];
+
+/** The tab an arrow/Home/End key moves to, or null for any other key. Wraps at both ends. */
+export function nextInspectorTab(current: InspectorTab, key: string): InspectorTab | null {
+  const i = INSPECTOR_TABS.indexOf(current);
+  if (key === "ArrowRight") return INSPECTOR_TABS[(i + 1) % INSPECTOR_TABS.length];
+  if (key === "ArrowLeft") return INSPECTOR_TABS[(i - 1 + INSPECTOR_TABS.length) % INSPECTOR_TABS.length];
+  if (key === "Home") return INSPECTOR_TABS[0];
+  if (key === "End") return INSPECTOR_TABS[INSPECTOR_TABS.length - 1];
+  return null;
+}
+
 export function RunInspectorPanel({ runId, onClose }: Props) {
   const [run,       setRun]       = useState<RunRecord | null>(null);
   const [events,    setEvents]    = useState<RunEvent[]>([]);
   const [artifs,    setArtifs]    = useState<ArtifactRecord[]>([]);
-  const [tab,       setTab]       = useState<"timeline" | "graph" | "payload" | "artifacts">("timeline");
+  const [tab,       setTab]       = useState<InspectorTab>("timeline");
   const [viewing,   setViewing]   = useState<ArtifactRecord | null>(null);
+  // "loading" until the first read settles; "missing" when it answered without this run
+  // (the list only reaches the 200 most recent runs); "failed" when the read itself threw.
+  const [loadState, setLoadState] = useState<"loading" | "ready" | "missing" | "failed">("loading");
+  const [loadError, setLoadError] = useState("");
+  const [attempt,   setAttempt]   = useState(0);
 
   const bridge = desktop();
   // Windows/Linux use a native title-bar overlay on the right edge. Keep the
@@ -76,36 +94,50 @@ export function RunInspectorPanel({ runId, onClose }: Props) {
     if (!bridge) return;
 
     let cancelled = false;
+    setLoadState("loading");
+    setLoadError("");
 
     const load = async () => {
-      const [recent, evts, arts] = await Promise.all([
-        bridge.runs.getRecent(200),
-        bridge.runs.getEvents(runId),
-        bridge.artifacts?.forRun(runId) ?? Promise.resolve([]),
-      ]);
-      if (cancelled) return;
-      const found = recent.find((r) => r.id === runId) ?? null;
-      setRun(found);
-      setEvents(evts);
-      setArtifs(arts);
+      try {
+        const [recent, evts, arts] = await Promise.all([
+          bridge.runs.getRecent(200),
+          bridge.runs.getEvents(runId),
+          bridge.artifacts?.forRun(runId) ?? Promise.resolve([]),
+        ]);
+        if (cancelled) return;
+        const found = recent.find((r) => r.id === runId) ?? null;
+        setRun(found);
+        setEvents(evts);
+        setArtifs(arts);
+        setLoadState(found ? "ready" : "missing");
+      } catch (err) {
+        if (cancelled) return;
+        setLoadError(err instanceof Error ? err.message : String(err));
+        setLoadState("failed");
+      }
     };
 
-    load();
+    void load();
 
     // Poll while run is still in progress
     const interval = setInterval(async () => {
-      const evts = await bridge.runs.getEvents(runId);
-      if (cancelled) return;
-      setEvents(evts);
-      const recent = await bridge.runs.getRecent(200);
-      if (cancelled) return;
-      const found = recent.find((r) => r.id === runId) ?? null;
-      setRun(found);
-      if (found?.status !== "running") clearInterval(interval);
+      try {
+        const evts = await bridge.runs.getEvents(runId);
+        if (cancelled) return;
+        setEvents(evts);
+        const recent = await bridge.runs.getRecent(200);
+        if (cancelled) return;
+        const found = recent.find((r) => r.id === runId) ?? null;
+        setRun(found);
+        setLoadState(found ? "ready" : "missing");
+        if (found?.status !== "running") clearInterval(interval);
+      } catch {
+        // A missed poll keeps what is already on screen; the next tick tries again.
+      }
     }, 2000);
 
     return () => { cancelled = true; clearInterval(interval); };
-  }, [runId]);
+  }, [runId, attempt]);
 
   // Count events by type
   const counts: Partial<Record<RunEventType, number>> = {};
@@ -141,8 +173,21 @@ export function RunInspectorPanel({ runId, onClose }: Props) {
       </div>
 
       {!run ? (
-        <div className="flex-1 flex items-center justify-center text-muted text-sm">
-          {bridge ? "Loading…" : "Runs only available in Memex Desktop"}
+        <div className="flex-1 flex flex-col items-center justify-center gap-2 px-6 text-center text-muted text-sm">
+          {!bridge ? "Run details are only available in the Memex desktop app."
+            : loadState === "loading" ? "Loading run details…"
+            : loadState === "failed" ? (
+              <>
+                <p>Couldn't load this run's details.</p>
+                <button type="button" onClick={() => setAttempt((n) => n + 1)} className="rounded-md border border-border/60 px-2.5 py-1 text-xs text-text hover:border-accent/60">Try again</button>
+                {loadError && <details className="text-[10px] text-faint"><summary className="cursor-pointer">Details</summary><p className="mt-1 font-mono break-all">{loadError}</p></details>}
+              </>
+            ) : (
+              <>
+                <p>This run isn't in the recent history anymore.</p>
+                <p className="text-xs text-faint">Only the most recent runs are kept in the inspector, so older ones can't be opened.</p>
+              </>
+            )}
         </div>
       ) : (
         <>
@@ -157,7 +202,7 @@ export function RunInspectorPanel({ runId, onClose }: Props) {
                 ["Profile", run.profile],
                 ["Started", fmt(run.startedAt)],
                 ["Duration", duration(run.startedAt, run.endedAt)],
-                ["Events",  String(run.eventCount)],
+                ["Events",  String(events.length)],
               ].map(([k, v]) => (
                 <div key={k} className="flex gap-1">
                   <span className="text-[11px] text-muted min-w-[52px]">{k}</span>
@@ -179,12 +224,25 @@ export function RunInspectorPanel({ runId, onClose }: Props) {
             </div>
           )}
 
-          {/* Tab bar */}
-          <div className="flex border-b border-border/40 flex-shrink-0">
-            {(["timeline", "graph", "artifacts", "payload"] as const).map((t) => (
+          {/* Tab bar: roving tabindex, Left/Right/Home/End move and select */}
+          <div role="tablist" aria-label="Run inspector" className="flex border-b border-border/40 flex-shrink-0"
+            onKeyDown={(event) => {
+              const next = nextInspectorTab(tab, event.key);
+              if (!next) return;
+              event.preventDefault();
+              setTab(next);
+              document.getElementById(`run-inspector-tab-${next}`)?.focus();
+            }}>
+            {INSPECTOR_TABS.map((t) => (
               <button key={t}
+                id={`run-inspector-tab-${t}`}
+                role="tab"
+                type="button"
+                aria-selected={tab === t}
+                aria-controls="run-inspector-tabpanel"
+                tabIndex={tab === t ? 0 : -1}
                 onClick={() => setTab(t)}
-                className={`flex-1 py-1.5 text-[11px] capitalize transition-colors
+                className={`flex-1 py-1.5 text-[11px] capitalize transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent
                   ${tab === t ? "text-accent border-b border-accent" : "text-muted hover:text-text"}`}
               >
                 {t}{t === "artifacts" && artifs.length > 0 ? ` (${artifs.length})` : ""}
@@ -193,7 +251,7 @@ export function RunInspectorPanel({ runId, onClose }: Props) {
           </div>
 
           {/* Content */}
-          <div className="flex-1 overflow-y-auto">
+          <div id="run-inspector-tabpanel" role="tabpanel" aria-labelledby={`run-inspector-tab-${tab}`} className="flex-1 overflow-y-auto">
             {tab === "timeline" && (
               <ol className="py-2">
                 {events.map((e, i) => (

@@ -1,0 +1,1 @@
+{"type": "swarm_debate", "prompt": "Compare running qwen3:14b against qwen3:8b for daily coding work on two 5060 Ti cards. Have the researcher gather the facts and the verifier check the conclusion.", "coordination_id": "coord-0f68ee02", "question": "Which question should the agents debate?", "_saved_at": 1790381491.982706}

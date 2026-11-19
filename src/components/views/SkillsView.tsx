@@ -1,4 +1,5 @@
 import { SkillRegistry } from "../settings/SkillRegistry";
+import { ExternalMcpServers } from "../settings/ExternalMcpServers";
 import { isDesktop } from "../../lib/desktop";
 
 /** Focused management surface for local project and user-level skills/plugins. */
@@ -8,8 +9,12 @@ export function SkillsView() {
     <div className="max-w-4xl mx-auto p-6 sm:p-8">
       <div className="mb-7">
         <h1 className="text-2xl font-semibold text-text">Skills & plugins</h1>
-        <p className="mt-1 text-sm text-muted">Review the extensions Memex can use. Project skills take precedence over your user-level skills.</p>
+        <p className="mt-1 text-sm text-muted">Manage the instructions and tool integrations available to your agents. Skills guide behavior; connected MCP servers provide callable tools.</p>
       </div>
+      <section className="mb-5 rounded-xl border border-border/60 bg-surface p-4">
+        <h2 className="mb-3 text-sm font-semibold text-text">Connected tools (MCP)</h2>
+        <ExternalMcpServers />
+      </section>
       {desktop ? <SkillRegistry /> : (
         <section className="max-w-xl rounded-xl border border-border/60 bg-surface p-5">
           <h2 className="text-sm font-semibold text-text">Local skill management is available in Memex Desktop</h2>

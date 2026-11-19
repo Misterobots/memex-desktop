@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { apiFetch } from "./api-fetch";
 import { getAgentRuntime } from "./runtime-urls";
 import { handleRemoteCadRequest } from "./remote-cad-protocol";
+import { desktop } from "./desktop";
 
 const PAIRING_PATH = "/api/v1/pairing";
 
@@ -57,7 +58,9 @@ export function useRemoteCadHost() {
       tokenRef.current = created.token;
       setState({ status: "waiting", code: created.code, error: null });
 
-      const socket = new WebSocket(websocketUrl(created.token));
+      const rawWebSocketUrl = websocketUrl(created.token);
+      const authorizedWebSocketUrl = await desktop()?.harness.authorizeWebSocket(rawWebSocketUrl) ?? rawWebSocketUrl;
+      const socket = new WebSocket(authorizedWebSocketUrl);
       socketRef.current = socket;
       socket.onmessage = (event) => {
         try {

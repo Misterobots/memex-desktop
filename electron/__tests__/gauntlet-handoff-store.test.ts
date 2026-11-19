@@ -45,4 +45,17 @@ describe("GauntletHandoffStore", () => {
     const resumed = handoffs.resume(packet.id, "The project is at C:/work/project")!;
     expect(resumed).toMatchObject({ status: "accepted", goal: "Original goal", qualityBar: "Reference", effort, clarifications: ["The project is at C:/work/project"] });
   });
+
+  it("resumes a critic-paused checkpoint without discarding its contract or critic evidence", () => {
+    const handoffs = store();
+    const packet = handoffs.create({ sessionId: "session-4", role: "coordinator", goal: "Create README", qualityBar: "Markdown Guide", effort });
+    const accepted = handoffs.accept(packet.id, "coordinator")!;
+    handoffs.patch(accepted.id, { status: "needs_input", phase: "critic", nextAction: "Gauntlet repair pass did not meet the quality bar." });
+    const resumed = handoffs.resume(packet.id, "Keep the output to README.md")!;
+    expect(resumed).toMatchObject({
+      status: "accepted", phase: "critic", goal: "Create README", qualityBar: "Markdown Guide", effort,
+      clarifications: ["Keep the output to README.md"],
+      nextAction: "Coordinator is resuming from the preserved goal, quality bar, and critic evidence with the added context.",
+    });
+  });
 });

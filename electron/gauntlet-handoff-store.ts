@@ -90,15 +90,17 @@ export class GauntletHandoffStore {
     return this.patch(id, { status: "accepted", owner, acceptedAt: new Date().toISOString(), nextAction: "Coordinate a builder handoff against the preserved quality bar." });
   }
 
-  /** Reopen a user-stopped checkpoint without replacing its original contract. */
+  /** Reopen a paused checkpoint without replacing its original contract. */
   resume(id: string, clarification: string, owner = "desktop coordinator"): GauntletHandoff | null {
     const existing = this.get(id);
-    if (!existing || existing.status !== "cancelled") return null;
+    if (!existing || !["cancelled", "needs_input"].includes(existing.status)) return null;
     const note = clarification.trim();
     return this.patch(id, {
       status: "accepted", owner, acceptedAt: new Date().toISOString(),
       clarifications: note ? [...existing.clarifications, note] : existing.clarifications,
-      nextAction: "Coordinator is resuming from the preserved goal with the new context.",
+      nextAction: existing.status === "needs_input"
+        ? "Coordinator is resuming from the preserved goal, quality bar, and critic evidence with the added context."
+        : "Coordinator is resuming from the preserved goal with the new context.",
     });
   }
 
