@@ -1,6 +1,6 @@
 # Agent Platform Execution Plan
 
-*2026-11-17, rebased on the **0.1.205** working tree (version in `package.json`; the work is uncommitted on top of `f7345bff`). This is the task-level plan that turns [OPENRIG_ALIGNMENT_PLAN.md](OPENRIG_ALIGNMENT_PLAN.md) and [AGENT_BEHAVIOR_GAP_ANALYSIS.md](AGENT_BEHAVIOR_GAP_ANALYSIS.md) into concrete work. Background is in [OPENRIG_GAP_ANALYSIS.md](OPENRIG_GAP_ANALYSIS.md). It is written so many worker agents can execute it in parallel.*
+*2026-11-17, rebased on **0.1.205** (`143e7234`), then updated on 2026-11-19 for **0.1.206–0.1.213** (through `76c686f3`). This is the task-level plan that turns [OPENRIG_ALIGNMENT_PLAN.md](OPENRIG_ALIGNMENT_PLAN.md) and [AGENT_BEHAVIOR_GAP_ANALYSIS.md](AGENT_BEHAVIOR_GAP_ANALYSIS.md) into concrete work. Background is in [OPENRIG_GAP_ANALYSIS.md](OPENRIG_GAP_ANALYSIS.md). It is written so many worker agents can execute it in parallel.*
 
 ---
 
@@ -35,6 +35,20 @@ Each item below was checked in the working tree. The tasks are adjusted to **bui
 | **PocketPal mobile bridge.** A narrow bridge on port 8765 with its own encrypted pairing secret. It never forwards the harness launch secret, relays approval signals to the phone, and is gated by a new `mobile_bridge` permission feature that is off by default once permissions are configured. | `electron/mobile-bridge.ts`, `user_permissions.py`, `main.py` `mobile_mode` | **I1–I3** copy this pattern: own secret, attach to the app-managed harness, never forward the launch secret. **B4**: an approval from the paired phone counts as a **user channel**. |
 | **OpenAI-compatible providers for Collective roles.** `supports_provider()` replaces the hard-coded `{ollama, openrouter}` list. | `coordination/session.py`, `providers/coordination_client.py` | The **A0** `model` field accepts any provider `supports_provider` allows. Validate through that function, not a fixed list. |
 | **`dev_android` removed.** | `runtime/agents/dev_android/` (deleted) | Nothing to migrate. |
+
+### Added in 0.1.206–0.1.213
+
+| Change (commit) | Where | Effect on this plan |
+|---|---|---|
+| **Parallel `Task` calls with distinct personas** (`e24a1ebb`). Task calls from one turn run concurrently, capped at `_MAX_PARALLEL_TASKS = 3`, in call order. `claim_pioneer()` hands concurrent workers of the same role different personas and `release()`s them at the end. The matching plan item advances as each task starts and finishes. | `dev_harness/loop.py`, `coordination/pioneers.py`, `dev_harness/report_summary.py` | **A0/A1**: the persona pool and the concurrency cap become spec fields (`TeamSpec.max_parallel`, AgentSpec `persona` pool), defaulting to today's values. **C2**: work items attach to this task-to-todo mapping (`_match_todo`, `_advance_plan_for_task`) instead of adding another. **G2**: an expert consult never takes one of the 3 slots, because experts do no work. |
+| **Answer check reads `progress` as accept-with-evidence** (`e24a1ebb`). A final answer judged `progress` is treated as accepted with evidence; anything else is corrected. Streamed `Error:` text no longer fails a run. | `dev_harness/process_verifier.py`, `loop.py` | **F2**: this "accepted" is the verifier's internal check, not acceptance by the user. It must produce a **candidate** proof and never mark the work as judged (S3). Test for that explicitly. |
+| **Steer / Queue next / Interrupt** in the composer while a run works (`5b7fd48d`). Queue next sends the message when the run ends. | composer, `src/lib/dev-steer-api.ts` | **E2/B6**: refocus goes through the same steering path, labelled as automated. **C2**: "Queue next" is a user follow-up, not a work item, so keep them apart. **I2**: `memex runs steer` maps onto these three verbs (`--queue`, `--interrupt`). |
+| **Approvals docked in the composer; the wait is now 30 minutes** (`7b5b08e2`). `MEMEX_APPROVAL_TIMEOUT_S`, default 1800 s, minimum 30. | `main.py` (`_approval_timeout_s`), IPC | **B4**: a timed-out approval counts as **denied**. The worker returns `BLOCKED: needs <decision>`, never a guessed answer. **H0** guardrails reuse this timeout for external harness prompts. |
+| **Pioneers keep their thinking on their own worker; a live status badge you can move** (`4944dda8`, `c94c2240`). | Pioneers UI | **G4**: expert consult threads reuse the per-worker binding, so expert reasoning never shows up on a worker's card. |
+| **Local-only Ollama policy** (`0de43e8c`). A non-local Ollama is refused unless its engine sets `allowRemote: true`. Enforced on both sides. | `electron/ollama-host-policy.ts`, `runtime/agents/ollama_policy.py` | **A1** spec validation: a pinned model on a remote engine without `allowRemote` is **rejected**, through `ollama_policy.py`, not a copy of the rule. **G3**: expert knowledge models follow the same policy. |
+| **Engine discovery drives health, routing fallback and quick start** (`6793f37e`). | `electron/engine-monitor.ts`, `engine-status.ts`, `health.ts`, `routing-config.ts` | **A1/A4**: Agent Builder lists models only from discovered, healthy engines (matching the "built for any machine" rule), and a spec whose model's engine is down falls back via the existing routing fallback and says so. **J4**: worker status `unknown` covers "engine unreachable" from `engine-status.ts`. |
+| **Plain-language errors, health panel, global search, undo, confirm-before-destroy** (`4f36c8fd`, `60d866e7`, `7773d568`, `14ed8293`). | renderer | **A4/D4**: deleting a spec or retiring a lesson uses the shared undo toast and the destructive-action confirm. Spec validation errors use the plain-language error style. Specs and lessons appear in global search. |
+| **Conversations saved per session in IndexedDB** (`b9ef8a47`). | renderer persistence | No change: work items stay in the runtime store (S2). The UI reads them from there, never from IndexedDB. |
 
 ---
 
@@ -88,7 +102,7 @@ Every task brief must include these. Copy them in.
 
 | M | Name | Exit criteria |
 |---|---|---|
-| **M0** | Decisions locked | **0.1.205 working tree committed** (93 changed files plus new files on top of `f7345bff`). Worker branches start from that commit. C0 work-item design approved. A0 spec schema approved. H0 guardrail review approved (gates H only). |
+| **M0** | Decisions locked | ~~0.1.205 committed~~ done (`143e7234`). Worker branches start from the latest release commit (currently `76c686f3`, 0.1.213). C0 work-item design approved. A0 spec schema approved. H0 guardrail review approved (gates H only). |
 | **M1** | Behaving agents | B1–B4 merged. Every worker returns a validated block. Prompt snapshot tests green. Existing coordination tests green. |
 | **M2** | Specs live | Code, Collective and Gauntlet run from built-in TeamSpecs with no behavior regression (golden-run comparison). Agent Builder edits an AgentSpec that the runtime then uses. |
 | **M3** | Durable work | Workers claim and hand off work items. A restart re-claims open items. Gauntlet handoffs and checkpoints mapped. Dead trackers removed. |
