@@ -337,6 +337,20 @@ def _exec_todowrite(args: dict):
     return f"Updated todo list ({done}/{len(todos)} complete).", [chunk]
 
 
+def _record_stuck_lesson(role: str, task: str, chunk) -> None:
+    """Plan D2: the stuck lever fired; keep its reason and tweak as a lesson for this role (background)."""
+    clar = (chunk.data or {}).get("clarification") if isinstance(chunk.data, dict) else None
+    if not isinstance(clar, dict) or not str(clar.get("context", "")).startswith("Why:"):
+        return
+    reason = str(clar["context"])[4:].strip().split(". ")[0].rstrip(".")
+    options = clar.get("options") or []
+    tweak = str(options[0].get("value", "")) if options and isinstance(options[0], dict) else ""
+    import threading
+    from coordination import lessons
+    threading.Thread(target=lessons.on_stuck, args=(role, task[:400], {"reason": reason, "tweak": tweak}),
+                     daemon=True).start()
+
+
 def _exec_promote_todo(args: dict, todos: list[dict], promote, role: str) -> str:
     """Promote one todo onto the run's work-item board (WORK_ITEMS.md section 6)."""
     if promote is None:
@@ -465,6 +479,8 @@ async def _run_async(
             async for ch in DevHarness(max_iterations=_MAX_WORKER_ITERS).run(
                 history, tool_defs, _exec_recorded, router
             ):
+                if ch.type == "clarification_card":
+                    _record_stuck_lesson(role, prompt, ch)
                 if ch.type == "generation_delta":
                     # Preserve the local provider channels separately for desktop rendering.
                     delta = ch.data if isinstance(ch.data, dict) else {}

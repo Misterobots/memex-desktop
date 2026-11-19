@@ -3173,6 +3173,21 @@ def coordinate_task(
                                                objections=len(getattr(session, "objections", None) or []))
         if _outcome != "completed":
             yield {"type": "status", "content": f"Run ends {_outcome.replace('_', ' ')}: {_outcome_error}."}
+        # Plan D2: lessons at run end and on a verifier FAIL, written in the background.
+        try:
+            import threading as _threading
+            from coordination import lessons as _lessons
+            from coordination.veto import verifier_verdict as _vv
+            _impl_roles = [w.role for w in session.workers.values() if w.phase == "implementation"]
+            _cid = session.coordination_id
+
+            def _capture_lessons():
+                _lessons.on_run_end(user_input, _outcome, _outcome_error, _cid)
+                if _vv(verify_result) == "FAIL" and _impl_roles:
+                    _lessons.on_verifier_fail(_impl_roles, user_input, verify_result, _cid)
+            _threading.Thread(target=_capture_lessons, daemon=True).start()
+        except Exception as _le:
+            logger.warning(f"[Coordinator] lesson capture not started: {_le}")
         _finish_run(
             session.coordination_id, status=_outcome, error=_outcome_error,
             workers_total=total_workers, workers_completed=completed,

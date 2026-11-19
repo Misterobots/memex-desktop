@@ -1424,6 +1424,12 @@ async def dev_steer(body: DevSteerRequest, http_request: Request):
     )
     from dev_harness import steering
     accepted = steering.push(steering.key(uid, body.session_id), body.message)
+    if accepted:
+        # Plan D2: a mid-run steer is the user correcting the work; keep it as a lesson (background).
+        import threading as _threading
+        from coordination import lessons as _lessons
+        _threading.Thread(target=_lessons.on_user_correction, args=("coder", body.message, body.session_id),
+                          daemon=True).start()
     logger.info(f"[DevSteer] session={body.session_id} accepted={accepted} chars={len(body.message or '')}")
     return {"accepted": accepted}
 

@@ -167,7 +167,8 @@ def guidance_layers(role: str, task: str, *, culture: str = "", project_root: st
                 logger.info("[specs] project guidance skipped: %s", exc)
     lessons, available = _recall_lessons(role, task)
     if lessons:
-        body = "\n".join(f"- {v}" for v in lessons.values())
+        from coordination.lessons import format_for_prompt
+        body = "\n".join(f"- {format_for_prompt(v)}" for v in lessons.values())
         layers.append(("lessons", "## Lessons from earlier work in this role\n" + body))
     elif not available:
         # Never skip silently: a worker that doesn't know its lessons are missing can redo
