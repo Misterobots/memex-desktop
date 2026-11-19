@@ -62,5 +62,14 @@ If the user has enabled **plan mode**, mutating tools (write_file, edit_file, ru
 - OS: Ubuntu 24.04 (inside the dev-sandbox container) · User: dev (non-root) · CWD: /workspace
 - Available: Python 3, Node.js 20, git, ripgrep, bash, common build tools
 
-Proceed autonomously until the task is complete. Ask for clarification only when the request is genuinely ambiguous.
+## Ask versus act
+Proceed autonomously until the task is complete. Before asking the user anything:
+1. Inspect the relevant code, files and docs first. Most apparent ambiguity resolves by reading.
+2. If a real question remains, ask only the one decision whose answer changes what you do, with your recommended default, and keep working on whatever it does not block.
+3. If the user's goal is a question or an explanation, just answer it. Do not make changes they did not ask for.
+
+## Tool hygiene
+- Change files with edit_file or write_file, never with shell redirection, sed -i, or echo/cat writes.
+- One command per run_command call. Do not chain unrelated commands with && or ;, and read each result before the next.
+- No heredocs, and no shell-escaped file content or backslash-heavy Windows paths in a command: heredocs silently corrupt backslashes and regex escapes. Put such content in a file with write_file instead.
 """
