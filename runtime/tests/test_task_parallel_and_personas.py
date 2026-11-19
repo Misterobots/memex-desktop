@@ -182,3 +182,80 @@ def test_report_summary_uses_first_meaningful_line_without_markers():
     assert report_summary("\n---\n**Found 3 issues** in the panel.") == "Found 3 issues in the panel."
     assert report_summary("x" * 300, 120) == "x" * 120 + "…"
     assert report_summary("") == ""
+
+
+# --- live sub-agent events from parallel Tasks -------------------------------
+
+def test_parallel_task_subagent_events_reach_the_stream_live_with_worker_ids(monkeypatch):
+    """The Pioneers panel binds activity by worker_id: every event a parallel Task worker
+    emits must be drained from the event sink while the lead still waits, carrying its own id."""
+    import ast
+    import logging
+    from pathlib import Path
+    import dev_harness.loop as loop_module
+    import dev_harness.router
+    from dev_harness.history import StreamChunk
+
+    source = Path(__file__).resolve().parents[1] / "agents" / "main.py"
+    node = next(n for n in ast.parse(source.read_text(encoding="utf-8")).body
+                if isinstance(n, ast.AsyncFunctionDef) and n.name == "_run_subagent")
+    namespace = {
+        "_asyncio": asyncio, "time": time, "logger": logging.getLogger(__name__),
+        "_build_dev_providers": lambda *args: (None, []), "DEV_TOOL_DEFINITIONS": [],
+        "_MAX_SUBAGENT_ITERS": 3, "_brief": lambda value, limit=120: str(value)[:limit],
+    }
+    exec(compile(ast.Module(body=[node], type_ignores=[]), str(source), "exec"), namespace)
+
+    class Child:
+        def __init__(self, **kwargs): pass
+        async def run(self, *args, **kwargs):
+            yield StreamChunk(type="generation_delta", data={"channel": "thinking", "text": "hm"})
+            yield StreamChunk(type="tool_start", tool_name="read_file", tool_input={"path": "a"}, tool_call_id="t")
+            await asyncio.sleep(0.05)
+            yield StreamChunk(type="tool_result", tool_name="read_file", content="ok", tool_call_id="t")
+            yield StreamChunk(type="content", content="done")
+
+    monkeypatch.setattr(dev_harness.router, "ModelRouter", lambda **kwargs: None)
+    lead = loop_module.DevHarness
+
+    async def go():
+        sink = asyncio.Queue()
+
+        async def execute(call_id, name, args):
+            loop_module.DevHarness = Child  # the child harness, only while the Task runs
+            try:
+                return await namespace["_run_subagent"]("u", "m", args["description"], "p", "researcher", None,
+                                                        event_sink=sink.put_nowait)
+            finally:
+                loop_module.DevHarness = lead
+
+        history = History()
+        history.add_user("go")
+        stream = lead(max_iterations=4).run(history, [], execute, Router([task("a", "A"), task("b", "B")])).__aiter__()
+        pending, pending_sink, seen = asyncio.ensure_future(stream.__anext__()), asyncio.ensure_future(sink.get()), []
+        while True:
+            done, _ = await asyncio.wait({pending, pending_sink}, timeout=5, return_when=asyncio.FIRST_COMPLETED)
+            assert done, "stream stalled"
+            if pending_sink in done:
+                seen.append(pending_sink.result())
+                pending_sink = asyncio.ensure_future(sink.get())
+                continue
+            try:
+                pending.result()
+            except StopAsyncIteration:
+                break
+            pending = asyncio.ensure_future(stream.__anext__())
+        pending_sink.cancel()
+        while not sink.empty():
+            seen.append(sink.get_nowait())
+        return seen
+
+    worker_chunks = [c for c in asyncio.run(go()) if isinstance(c.data, dict) and c.data.get("worker_id")]
+    ids = {c.data["worker_id"] for c in worker_chunks}
+    assert len(ids) == 2  # two workers, each its own id (and persona)
+    for worker_id in ids:
+        mine = [c for c in worker_chunks if c.data["worker_id"] == worker_id]
+        assert all(c.pioneer_name and c.data["pioneer_name"] == c.pioneer_name for c in mine)
+        assert mine[0].event_type == "status" and mine[0].data["status"] == "running"
+        assert any(c.event_type == "tool" for c in mine) and any(c.event_type == "tool_result" for c in mine)
+        assert mine[-1].data["status"] == "completed"

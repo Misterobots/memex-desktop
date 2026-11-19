@@ -184,7 +184,18 @@ export function coalesceStreamEvents(existing: MessageEvent[], incoming: Message
   if (!incoming.length) return existing;
   const out = existing.slice();
   for (const event of incoming) {
-    const prev = out[out.length - 1];
+    let prevIndex = out.length - 1;
+    // Parallel Task workers stream at once, so their tokens interleave. A sub-agent's
+    // delta belongs to that worker's latest event, not to whichever worker spoke last
+    // (folding them together put every worker's thinking under the first one).
+    const incomingData = event.data as Record<string, any> | undefined;
+    const incomingWorker = incomingData?.type === "generation_delta" ? incomingData.worker_id : undefined;
+    if (typeof incomingWorker === "string" && incomingWorker) {
+      for (let i = out.length - 1; i >= 0 && i > out.length - 61; i--) {
+        if ((out[i].data as Record<string, any> | undefined)?.worker_id === incomingWorker) { prevIndex = i; break; }
+      }
+    }
+    const prev = out[prevIndex];
     if (prev) {
       const prevData = prev.data as Record<string, any> | undefined;
       const nextData = event.data as Record<string, any> | undefined;
@@ -194,11 +205,12 @@ export function coalesceStreamEvents(existing: MessageEvent[], incoming: Message
         typeof prevData.channel === "string" &&
         prevData.channel === nextData.channel &&
         prevData.attempt_id === nextData.attempt_id &&
+        prevData.worker_id === nextData.worker_id &&
         typeof prevData.text === "string" &&
         typeof nextData.text === "string"
       ) {
         const mergedText = prevData.text + nextData.text;
-        out[out.length - 1] = {
+        out[prevIndex] = {
           ...prev,
           content: prev.content && event.content ? prev.content + event.content : prev.content,
           data: {
@@ -222,7 +234,7 @@ export function coalesceStreamEvents(existing: MessageEvent[], incoming: Message
         prev.agent_name === event.agent_name
       ) {
         const merged = (prev.content ?? "") + (event.content ?? "");
-        out[out.length - 1] = {
+        out[prevIndex] = {
           ...prev,
           content: merged,
           data: { ...prevData, content: merged },
@@ -237,7 +249,7 @@ export function coalesceStreamEvents(existing: MessageEvent[], incoming: Message
         prev.agent_name === event.agent_name &&
         prev.pioneer_name === event.pioneer_name
       ) {
-        out[out.length - 1] = {
+        out[prevIndex] = {
           ...prev,
           content: (prev.content ?? "") + (event.content ?? ""),
         };

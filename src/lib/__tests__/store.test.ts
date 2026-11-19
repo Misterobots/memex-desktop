@@ -128,6 +128,23 @@ describe("experience-owned sessions", () => {
     expect((events[3].data as any).text).toBe("After tool.");
   });
 
+  it("keeps parallel sub-agents' thinking apart instead of folding it into the first worker", () => {
+    const think = (worker_id: string, text: string) => ({
+      type: "log" as const, content: "", agent_name: `${worker_id} (researcher)`, pioneer_name: worker_id,
+      data: { type: "generation_delta", channel: "thinking", text, worker_id, pioneer_name: worker_id, status: "running" },
+    });
+    // Three Task workers stream at once, so their tokens interleave on the wire.
+    const out = coalesceStreamEvents([], [
+      think("ada", "A1 "), think("bob", "B1 "), think("cy", "C1 "), think("ada", "A2"), think("bob", "B2"), think("cy", "C2"),
+    ]);
+    const byWorker = (id: string) => out.filter((e) => (e.data as any).worker_id === id).map((e) => (e.data as any).text).join("");
+    expect(byWorker("ada")).toBe("A1 A2");
+    expect(byWorker("bob")).toBe("B1 B2");
+    expect(byWorker("cy")).toBe("C1 C2");
+    // Same worker, adjacent: still one event.
+    expect(coalesceStreamEvents([], [think("ada", "x"), think("ada", "y")])).toHaveLength(1);
+  });
+
   it("keeps the active response out of repeated localStorage snapshots until the stream finishes", () => {
     const session = {
       id: "streaming-session", title: "", experience: "chat", messages: [
