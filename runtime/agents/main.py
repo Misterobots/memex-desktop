@@ -1055,6 +1055,18 @@ import asyncio as _asyncio
 
 # Per-call approval state: call_id -> asyncio.Event (set when decision arrives)
 _approval_events: dict[str, _asyncio.Event] = {}
+
+
+def _approval_timeout_s() -> int:
+    """How long a run waits for the user to answer an approval prompt.
+
+    It was 120 s, which expired while the prompt was still on screen, so a late
+    Approve hit a dead request and the run stopped. Override with
+    MEMEX_APPROVAL_TIMEOUT_S (seconds, minimum 30)."""
+    try:
+        return max(30, int(os.environ.get("MEMEX_APPROVAL_TIMEOUT_S", "1800")))
+    except ValueError:
+        return 1800
 # Per-call decision: call_id -> True (approved) | False (denied)
 _approval_decisions: dict[str, bool] = {}
 # Per-call owner binding.  Approval IDs are opaque, but they are still
@@ -2518,7 +2530,7 @@ async def _dev_harness_stream(
                 approval_service.request(
                     owner_id=uid, session_id=checkpoint_session_id, task_id=None,
                     call_id=call_id, tool_name=tool_name, arguments=arguments,
-                    permission_mode=perm_mode, expires_at=int(time.time()) + 120,
+                    permission_mode=perm_mode, expires_at=int(time.time()) + _approval_timeout_s(),
                 )
             except Exception as e:
                 logger.warning(f"[dev_harness] approval audit request failed (non-fatal): {e}")
@@ -2534,7 +2546,7 @@ async def _dev_harness_stream(
                 self.prepare(call_id, tool_name, arguments)
             event = self.prepared.pop(call_id)
             try:
-                await _asyncio.wait_for(event.wait(), timeout=120.0)
+                await _asyncio.wait_for(event.wait(), timeout=float(_approval_timeout_s()))
             except _asyncio.TimeoutError:
                 _approval_decisions.pop(call_id, None)
                 try:

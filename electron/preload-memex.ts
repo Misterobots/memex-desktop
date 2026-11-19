@@ -308,6 +308,10 @@ contextBridge.exposeInMainWorld("memex", {
       ipcRenderer.invoke("permission:request", opts) as Promise<{
         approved: boolean; scope: "once" | "session" | "workspace";
       }>,
+    check: (opts: { toolName: string }) =>
+      ipcRenderer.invoke("permission:check", opts) as Promise<"session" | "workspace" | null>,
+    grant: (opts: { toolName: string; scope: "session" | "workspace" }) =>
+      ipcRenderer.invoke("permission:grant", opts) as Promise<boolean>,
   },
 
   // Run and audit data model — start/end stay hand-written (see config.setActive

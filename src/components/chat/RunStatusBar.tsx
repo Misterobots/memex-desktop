@@ -9,7 +9,7 @@ import { PlanChecklist } from "./PlanChecklist";
  * work, elapsed time, and how long since the last update. Replaces the scattered
  * "Still waiting…" rows and the separate task-list dock. The plan opens from here.
  */
-export function RunStatusBar({ events }: { events: MessageEvent[] }) {
+export function RunStatusBar({ events, waitingSince }: { events: MessageEvent[]; waitingSince?: number }) {
   const [now, setNow] = useState(() => Date.now());
   const [planOpen, setPlanOpen] = useState(false);
   useEffect(() => { const timer = window.setInterval(() => setNow(Date.now()), 1000); return () => window.clearInterval(timer); }, []);
@@ -22,7 +22,7 @@ export function RunStatusBar({ events }: { events: MessageEvent[] }) {
   const currentItem = plan?.items.find((i) => i.state === "working") ?? plan?.items.find((i) => i.state === "pending");
   const working = agentWorkFromEvents(events).filter((a) => a.state === "working");
   const own = currentActivity(events) || "Working";
-  const headline = working.length && (own === "Thinking" || own === "Working" || /Pioneer/.test(own))
+  const headline = waitingSince ? "Waiting for your approval" : working.length && (own === "Thinking" || own === "Working" || /Pioneer/.test(own))
     ? `${working[0].name}: ${agentNow(working[0].events)}` : own;
 
   // Docked to the top edge of the composer: the plan list opens upward from the strip.
@@ -31,6 +31,7 @@ export function RunStatusBar({ events }: { events: MessageEvent[] }) {
     <div className="flex min-w-0 items-center gap-2.5 px-3 py-2 text-[0.857rem]">
       <span aria-hidden className="h-2 w-2 shrink-0 rounded-full bg-accent status-dot-active" />
       <span className="min-w-0 truncate text-text">{headline}</span>
+      {waitingSince && <span data-testid="run-status-waiting" className="shrink-0 text-[0.786rem] tabular-nums text-amber-300">{formatElapsed(Math.max(0, now - waitingSince))}</span>}
       {plan && plan.items.length > 0 && <button type="button" onClick={() => setPlanOpen((open) => !open)} aria-expanded={planOpen}
         className="flex min-w-0 shrink items-center gap-1.5 rounded-md border border-border/60 px-2 py-0.5 text-[0.786rem] text-muted hover:bg-surface2 hover:text-text">
         <span className="tabular-nums">{done}/{plan.items.length}</span>

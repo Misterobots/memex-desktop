@@ -684,6 +684,20 @@ export function registerAllIpc(ctx: IpcContext): void {
     return { approved: true, scope: chosen };
   });
 
+  // The docked approval panel asks first (a remembered grant answers without a prompt),
+  // then asks to remember an "always allow" choice. Installs are never remembered.
+  ipcMain.handle("permission:check", (_e, opts: { toolName: string }) => {
+    if (!opts || typeof opts.toolName !== "string" || opts.toolName === "install_tool") return null;
+    const workspaceKey = JSON.stringify(firewall.getPolicy().roots.slice().sort());
+    return permissions.isApproved(getCurrentUid(), workspaceKey, opts.toolName) || null;
+  });
+  ipcMain.handle("permission:grant", (_e, opts: { toolName: string; scope: "session" | "workspace" }) => {
+    if (!opts || typeof opts.toolName !== "string" || opts.toolName === "install_tool") return false;
+    if (opts.scope !== "session" && opts.scope !== "workspace") return false;
+    const workspaceKey = JSON.stringify(firewall.getPolicy().roots.slice().sort());
+    return !!permissions.grant(getCurrentUid(), workspaceKey, opts.toolName, opts.scope);
+  });
+
   // ── Workspace firewall (pure passthrough) ─────────────────────────────────
   autoWireStore("workspace", firewall, ["getPolicy", "setPolicy", "addRoot"]);
   // Aliased on its own — "workspace:clearSession" (preload/desktop.ts's name)

@@ -1,5 +1,6 @@
 import { getAgentRuntime } from "./runtime-urls";
 import { desktop }         from "./desktop";
+import { dropApprovals, pushApproval } from "./approvals";
 import type { EventType, MemexMode, TokenUsage, ClarificationCard, RunEventType } from "../types/memex";
 import type { AttachmentPayload } from "./composer-attachments";
 import type { RoleEngineRoute } from "../../electron/routing-config";
@@ -190,6 +191,8 @@ export function streamChat(opts: StreamOptions): () => void {
     return () => {};
   }
   let runId: string | undefined;
+  /** Approvals this stream raised; they die with it (the runtime stops waiting). */
+  const approvalCallIds = new Set<string>();
   let runtimeStreamError: Error | null = null;
   let generationSampleAt = 0;
   const streamStartedAt = Date.now();
@@ -347,27 +350,21 @@ For your own tool calls (read_file, edit_file, write_file, run_command), always 
           const callId = typeof delta.tool_call_id === "string" ? delta.tool_call_id : "";
           const toolName = typeof delta.tool_name === "string" ? delta.tool_name : "unknown_tool";
           if (!callId) continue;
-          const { approved, scope } = await bridge.permissions.request({
+          // Hand the request to the composer's approval panel and keep reading: the
+          // stream must not stall behind a popup, and the answer goes out from there.
+          approvalCallIds.add(callId);
+          pushApproval({
+            callId,
             toolName,
             toolInput: (delta.tool_input && typeof delta.tool_input === "object")
               ? delta.tool_input as Record<string, unknown> : {},
-            callId,
+            sessionId: opts.sessionId ?? "",
+            workspaceKey: opts.workspaceKey ?? opts.sessionId ?? "default-workspace",
+            onExpired: ({ toolName: name, callId: id }) => {
+              // The runtime stopped waiting (it skipped the tool and moved on). Say so.
+              opts.onEvent({ type: "status", content: `The approval for ${name} expired before you answered, so that step was skipped. The run continues.`, data: { type: "approval_expired", tool_name: name, tool_call_id: id } } as Parameters<typeof opts.onEvent>[0]);
+            },
           });
-          const action = approved ? "approve" : "deny";
-          const auto = approved && scope !== "once" ? scope : "none";
-          const response = await bridge.api.request({
-            url: `${getAgentRuntime()}/api/v1/dev/${action}/${encodeURIComponent(callId)}`,
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              auto,
-              tool_name: toolName,
-              workspace_key: opts.workspaceKey ?? opts.sessionId ?? "default-workspace",
-            }),
-          });
-          if (response.status < 200 || response.status >= 300) {
-            throw new Error(`Approval ${action} failed (${response.status})`);
-          }
         }
         const normalized = normalizeSSEDelta(delta as Record<string, unknown>);
         if (normalized) {
@@ -425,6 +422,7 @@ For your own tool calls (read_file, edit_file, write_file, run_command), always 
     const finishWithError = (error: Error) => {
       if (streamEnded) return;
       streamEnded = true;
+      dropApprovals(approvalCallIds);
       recordRunEvent("status", { type: "stream_summary", chunks: generationChunks, characters: generationChars, longestGapMs: longestGenerationGapMs, outcome: "error" });
       recordRunEvent("error", { message: error.message });
       if (runId) bridge.runs?.end(runId, "error");
@@ -438,6 +436,7 @@ For your own tool calls (read_file, edit_file, write_file, run_command), always 
         return;
       }
       streamEnded = true;
+      dropApprovals(approvalCallIds);
       recordRunEvent("done", { status: "done" });
       if (runId) bridge.runs?.end(runId, "done");
       opts.onDone();
@@ -473,6 +472,7 @@ For your own tool calls (read_file, edit_file, write_file, run_command), always 
     });
     return () => {
       streamEnded = true;
+      dropApprovals(approvalCallIds);
       cancel();
       if (runId) bridge.runs?.end(runId, "cancelled");
       // Stopping a coordinated mode must stop its durable coordinator too.

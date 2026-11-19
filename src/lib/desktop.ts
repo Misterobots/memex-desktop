@@ -406,6 +406,10 @@ export interface MemexBridge {
   permissions: {
     request: (opts: { toolName: string; toolInput: Record<string, unknown>; callId: string }) =>
       Promise<{ approved: boolean; scope: "once" | "session" | "workspace" }>;
+    /** A remembered grant for this tool in this workspace, if any. */
+    check?: (opts: { toolName: string }) => Promise<"session" | "workspace" | null>;
+    /** Remember an "always allow" choice. False when it could not be saved. */
+    grant?: (opts: { toolName: string; scope: "session" | "workspace" }) => Promise<boolean>;
   };
 
   health: {
