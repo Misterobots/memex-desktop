@@ -1,6 +1,7 @@
 """C2: the executor claims, closes, hands off and re-claims work items (docs/specs/WORK_ITEMS.md sections 7, 10)."""
 from __future__ import annotations
 
+import queue
 import sys
 import threading
 import time
@@ -31,6 +32,7 @@ class Session:
         self.coordination_id, self.owner_id = RUN, OWNER
         self.workers = {w.worker_id: w for w in workers}
         self.cancel_flag = threading.Event()
+        self.file_change_queue = queue.Queue()
 
     def is_cancelled(self):
         return self.cancel_flag.is_set()
@@ -41,6 +43,7 @@ def tmp_db(tmp_path, monkeypatch):
     monkeypatch.setenv("MEMEX_DATA_DIR", str(tmp_path))
     store.init_table()
     swarm_run_event_store.init_table()
+    monkeypatch.setattr(bridge, "RETRY_BASE_DELAY", 0)
     yield
 
 
@@ -118,12 +121,82 @@ def test_finished_item_is_never_redone_a_rerun_gets_a_child_item():
     assert store.get_item(item, OWNER)["state"] == "done"
 
 
-def test_tracking_failure_is_logged_and_does_not_raise(monkeypatch, caplog):
+def _flaky(monkeypatch, name, failures, exc=None):
+    """Make store.<name> raise ``failures`` times, then behave. Returns the call counter."""
+    real, calls = getattr(store, name), {"n": 0}
+
+    def wrapped(*a, **k):
+        calls["n"] += 1
+        if calls["n"] <= failures:
+            if exc is not None:
+                raise exc
+            raise store.WorkItemError("work item write failed: database is locked") from RuntimeError("locked")
+        return real(*a, **k)
+    monkeypatch.setattr(store, name, wrapped)
+    return calls
+
+
+def events(session):
+    out = []
+    while not session.file_change_queue.empty():
+        out.append(session.file_change_queue.get_nowait())
+    return out
+
+
+def test_transient_claim_failure_is_retried_and_succeeds_without_escalation(monkeypatch):
+    s = Session(Worker("w1"))
+    calls = _flaky(monkeypatch, "claim", 2)
+    item, st = run(s, "w1", BLOCK.format(next="none"))
+    assert st == "done" and calls["n"] == 3
+    assert len(store.list_items(RUN, OWNER)) == 1, "a retry re-claims the created item, never a second one"
+    assert not events(s) and not getattr(s, "work_item_errors", None)
+
+
+def test_transient_close_failure_is_retried(monkeypatch):
+    s = Session(Worker("w1"))
+    item = bridge.claim_for_worker(s, "w1")
+    calls = _flaky(monkeypatch, "close", 1)
+    assert bridge.close_for_worker(s, "w1", BLOCK.format(next="none")) == "done"
+    assert calls["n"] == 2 and store.get_item(item, OWNER)["state"] == "done"
+
+
+def test_exhausted_close_retries_escalate_into_the_run_and_the_board(monkeypatch):
+    s = Session(Worker("w1"))
+    item = bridge.claim_for_worker(s, "w1")
+    real_close = store.close
+    attempts = {"n": 0}
+
+    def close(item_id, actor, state, reason, **kw):
+        if actor == "coordinator":
+            return real_close(item_id, actor, state, reason, **kw)  # the escalation itself gets through
+        attempts["n"] += 1
+        raise store.WorkItemError("work item write failed: disk I/O error") from OSError("io")
+    monkeypatch.setattr(store, "close", close)
+    assert bridge.close_for_worker(s, "w1", BLOCK.format(next="none")) is None
+    assert attempts["n"] == bridge.RETRY_ATTEMPTS
+    ev = events(s)
+    assert len(ev) == 1 and ev[0]["type"] == "work_item_error" and ev[0]["event_type"] == "error"
+    assert ev[0]["worker_id"] == "w1" and "fix the bug" in ev[0]["content"] and "disk I/O" in ev[0]["content"]
+    assert s.work_item_errors[0]["what"] == "close" and s.workers["w1"].work_item_error
+    it = store.get_item(item, OWNER)
+    assert it["state"] == "escalated" and it["closure_reason"].startswith("escalated: tracking failed: close")
+
+
+def test_rule_violation_is_not_retried_and_escalates(monkeypatch):
+    s = Session(Worker("w1"))
+    calls = _flaky(monkeypatch, "create", 99, exc=store.WorkItemError("unknown origin 'x'"))
+    assert bridge.claim_for_worker(s, "w1") is None
+    assert calls["n"] == 1
+    assert [e["type"] for e in events(s)] == ["work_item_error"]
+
+
+def test_store_down_escalates_through_the_run_even_when_the_board_cannot_be_written(monkeypatch, caplog):
     s = Session(Worker("w1"))
     monkeypatch.setattr(store, "create", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("db down")))
     assert bridge.claim_for_worker(s, "w1") is None
     assert bridge.close_for_worker(s, "w1", BLOCK.format(next="none")) is None
     assert "db down" in caplog.text
+    assert len(events(s)) == 1 and s.work_item_errors[0]["attempts"] == bridge.RETRY_ATTEMPTS
 
 
 def test_reconcile_marks_runs_with_open_items_resumable_and_leaves_others_failed():
