@@ -143,8 +143,8 @@ _WORKER_CLAUSE = (
 
 def compose_worker_system(role: str, tool_guidance: str, pioneer: dict | None) -> str:
     """Contract first, then how to work, then the shared worker rules, then persona as style."""
-    from prompts.role_contracts import contract_text, persona_style
-    parts = [contract_text(role), tool_guidance, _WORKER_CLAUSE, persona_style(pioneer)]
+    from prompts.role_contracts import RETURN_BLOCK_SPEC, contract_text, persona_style
+    parts = [contract_text(role), tool_guidance, _WORKER_CLAUSE, RETURN_BLOCK_SPEC, persona_style(pioneer)]
     return "\n\n".join(p for p in parts if p)
 
 
@@ -362,6 +362,7 @@ async def _run_async(
     from dev_harness.loop import DevHarness
     from dev_harness.router import ModelRouter
     from providers.coordination_client import devharness_provider
+    from prompts.role_contracts import RETURN_BLOCK_REMINDER, parse_return_block
 
     system_prompt = compose_worker_system(role, system_prompt, pioneer)
     history = History(system=system_prompt, turns=[UserMessage(prompt)])
@@ -425,42 +426,49 @@ async def _run_async(
             action_recorder(worker_id, cid, tname, targs, "completed", str(output))
         return result
 
-    try:
-        async for ch in DevHarness(max_iterations=_MAX_WORKER_ITERS).run(
-            history, tool_defs, _exec_recorded, router
-        ):
-            if ch.type == "generation_delta":
-                # Preserve the local provider channels separately for desktop rendering.
-                delta = ch.data if isinstance(ch.data, dict) else {}
-                channel = str(delta.get("channel") or "")
-                text = delta.get("text")
-                if channel == "text" and isinstance(text, str) and text:
-                    streamed_text_chars += len(text)
-                    _publish_progress(text)
-                elif channel == "thinking" and isinstance(text, str) and text:
-                    _publish({"type": "generation_delta", "channel": "thinking", "text": text})
-                continue
-            if ch.type == "content":
-                parts.append(ch.content)
-                duplicate = min(streamed_text_chars, len(ch.content))
-                streamed_text_chars -= duplicate
-                _publish_progress(ch.content[duplicate:])
-                continue
-            if ch.type in ("tool_start", "tool_result"):
-                streamed_text_chars = 0
-            d = _chunk_to_dict(ch)
-            if d is None:
-                continue
-            if d.get("type") == "tool_start" and not d.get("content"):
-                d["content"] = f"{d.get('tool_name') or 'tool'} {_brief(_tool_subject(d.get('tool_input')), 90)}".strip()
-            _publish(d)
-    except Exception as e:
-        logger.error(f"[devharness_worker] {role} worker failed: {e}", exc_info=True)
-        _publish({"type": "agent_event", "content": f"Worker error: {e}"},
-                 event_type="error")
-        raise WorkerExecutionError(
-            f"Worker ({role}) failed: {e}", classify_worker_failure(e),
-        ) from e
+    for attempt in range(2):
+        try:
+            async for ch in DevHarness(max_iterations=_MAX_WORKER_ITERS).run(
+                history, tool_defs, _exec_recorded, router
+            ):
+                if ch.type == "generation_delta":
+                    # Preserve the local provider channels separately for desktop rendering.
+                    delta = ch.data if isinstance(ch.data, dict) else {}
+                    channel = str(delta.get("channel") or "")
+                    text = delta.get("text")
+                    if channel == "text" and isinstance(text, str) and text:
+                        streamed_text_chars += len(text)
+                        _publish_progress(text)
+                    elif channel == "thinking" and isinstance(text, str) and text:
+                        _publish({"type": "generation_delta", "channel": "thinking", "text": text})
+                    continue
+                if ch.type == "content":
+                    parts.append(ch.content)
+                    duplicate = min(streamed_text_chars, len(ch.content))
+                    streamed_text_chars -= duplicate
+                    _publish_progress(ch.content[duplicate:])
+                    continue
+                if ch.type in ("tool_start", "tool_result"):
+                    streamed_text_chars = 0
+                d = _chunk_to_dict(ch)
+                if d is None:
+                    continue
+                if d.get("type") == "tool_start" and not d.get("content"):
+                    d["content"] = f"{d.get('tool_name') or 'tool'} {_brief(_tool_subject(d.get('tool_input')), 90)}".strip()
+                _publish(d)
+        except Exception as e:
+            logger.error(f"[devharness_worker] {role} worker failed: {e}", exc_info=True)
+            _publish({"type": "agent_event", "content": f"Worker error: {e}"},
+                     event_type="error")
+            raise WorkerExecutionError(
+                f"Worker ({role}) failed: {e}", classify_worker_failure(e),
+            ) from e
+        text = "".join(parts)
+        if attempt or not text.strip() or parse_return_block(text) is not None:
+            break
+        from dev_harness.loop import _REMINDER_NOTE
+        history.add_user(_REMINDER_NOTE + RETURN_BLOCK_REMINDER)
+        _publish({"type": "agent_event", "content": "Asked for the missing return block."}, event_type="status")
 
     summary = "".join(parts).strip()
     if not summary:
@@ -474,6 +482,8 @@ async def _run_async(
             f"Worker ({role}) produced no output — the model call returned no text",
             "empty_result",
         )
+    block = parse_return_block(summary)
+    _publish({"type": "return_block", "block": block, "structured": block is not None})
     _publish({"type": "agent_event", "content": "Finished."}, event_type="status")
     return summary
 

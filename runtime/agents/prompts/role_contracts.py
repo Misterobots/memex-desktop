@@ -94,3 +94,56 @@ def persona_style(pioneer: dict | None) -> str:
         f"Work in the spirit of {pioneer['full_name']} — {pioneer['motto']}. "
         "This shapes how you work, never what your contract requires."
     )
+
+
+# ── Return block (task B2) ────────────────────────────────────────────────────
+
+RETURN_FIELDS = ("CHANGED", "EVIDENCE", "NOT CHECKED", "UNCERTAINTY", "NEXT")
+
+RETURN_BLOCK_SPEC = (
+    "## How to end your report\n"
+    "End with this block, one field per line, in this order. Write \"none\" when a field is empty.\n"
+    "CHANGED: files or artifacts you changed, each with one line on why\n"
+    "EVIDENCE: the tool-call IDs, commands with their results, or file:line that back your claims\n"
+    "NOT CHECKED: what you did not verify\n"
+    "UNCERTAINTY: open questions and risks\n"
+    "NEXT: follow-ups, or \"BLOCKED: needs <the exact decision>\" when you cannot continue without the user\n"
+    "A verifier writes this block before its final VERDICT line."
+)
+
+RETURN_BLOCK_REMINDER = (
+    "Your report is missing its closing block. Reply with only the block: "
+    "CHANGED, EVIDENCE, NOT CHECKED, UNCERTAINTY and NEXT, one per line, \"none\" where empty."
+)
+
+
+def parse_return_block(text: str) -> dict[str, str] | None:
+    """The last complete return block in ``text``, or None when any field is missing.
+
+    Field labels may be bold (``**CHANGED:**``) or bulleted. A later occurrence of a
+    field wins, so a corrected block after the reminder replaces an earlier partial one.
+    """
+    import re
+    found: dict[str, str] = {}
+    current: str | None = None
+    label = re.compile(r"^[\s>*\-]*\**\s*(CHANGED|EVIDENCE|NOT CHECKED|UNCERTAINTY|NEXT)\s*\**\s*:\s*\**\s*(.*)$", re.I)
+    for line in text.splitlines():
+        m = label.match(line)
+        if m:
+            current = m.group(1).upper()
+            found[current] = m.group(2).strip()
+        elif current and line.strip() and not line.lstrip().upper().startswith("VERDICT"):
+            found[current] = (found[current] + "\n" + line.strip()).strip()
+        elif not line.strip():
+            current = None
+    if not all(f in found for f in RETURN_FIELDS):
+        return None
+    return {f: found[f] for f in RETURN_FIELDS}
+
+
+def is_blocked(block: dict[str, str] | None) -> str | None:
+    """The exact decision a worker is blocked on, if its NEXT field says so."""
+    if not block:
+        return None
+    nxt = block.get("NEXT", "")
+    return nxt.split(":", 1)[1].strip() if nxt.upper().startswith("BLOCKED") and ":" in nxt else None

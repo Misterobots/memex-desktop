@@ -20,6 +20,27 @@ from providers.coordination_client import coordinator_chat_client
 logger = setup_logger("Lamport")
 
 
+UNVERIFIED_CAP = 0.85
+
+
+def cap_for_unverified(findings: str, confidence: float) -> tuple[float, list[str]]:
+    """Workers' NOT CHECKED / UNCERTAINTY fields limit how sure the synthesis may be (B2).
+
+    A synthesis built on findings whose authors said they did not verify something cannot
+    report near-certainty; the gaps are surfaced as ambiguous points instead of vanishing.
+    """
+    import re
+    gaps = []
+    for label in ("NOT CHECKED", "UNCERTAINTY"):
+        for m in re.finditer(rf"^[\s*\-]*\**{label}\**\s*:\s*\**\s*(.+)$", findings or "", re.I | re.M):
+            value = m.group(1).strip()
+            if value.lower().rstrip(".") not in ("none", "n/a", "-", ""):
+                gaps.append(f"{label.title()}: {value[:200]}")
+    if gaps:
+        confidence = min(confidence, UNVERIFIED_CAP)
+    return confidence, gaps
+
+
 def _synthesize_findings(findings: str, original_task: str, model_name: str | None = None,
                          host_url: str | None = None) -> dict:
     """
@@ -170,6 +191,9 @@ def _synthesize_findings(findings: str, original_task: str, model_name: str | No
                         f"forcing confidence=0.0 to trigger retry. raw_text len={len(raw_text)}, "
                         f"scores={scores}"
                     )
+            confidence, gaps = cap_for_unverified(findings, confidence)
+            if gaps:
+                ambiguous_points = list(ambiguous_points) + gaps
             return {
                 "plan": plan_text,
                 "confidence": confidence,
