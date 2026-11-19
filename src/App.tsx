@@ -61,6 +61,7 @@ export default function App() {
           agentRuntime: s.agentRuntime,
           mempalace:    s.mempalace,
           ollama:       s.ollama,
+          ollamaDetail: { ollamaEngines: s.ollamaEngines, ollamaVia: s.ollamaVia, ollamaFix: s.ollamaFix, ollamaSuggestStart: s.ollamaSuggestStart },
         });
       });
       // Seed with last known status if available
@@ -69,6 +70,7 @@ export default function App() {
           agentRuntime: s.agentRuntime,
           mempalace:    s.mempalace,
           ollama:       s.ollama,
+          ollamaDetail: { ollamaEngines: s.ollamaEngines, ollamaVia: s.ollamaVia, ollamaFix: s.ollamaFix, ollamaSuggestStart: s.ollamaSuggestStart },
         });
       });
     } else {

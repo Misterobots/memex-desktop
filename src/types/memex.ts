@@ -226,10 +226,24 @@ export interface Session {
   model?: string;
 }
 
+/** What the native health loop pushes. The `ollama*` extras name the engines behind the Ollama line. */
+export interface HealthPush {
+  agentRuntime: ConnectionStatus["agentRuntime"];
+  mempalace:    ConnectionStatus["mempalace"];
+  ollama:       ConnectionStatus["ollama"];
+  ollamaEngines?: Array<{ id: string; label: string; reachable: boolean; managedGpuLane?: boolean; source: string; baseUrl?: string }>;
+  ollamaVia?: string | null;
+  ollamaFix?: string;
+  ollamaSuggestStart?: boolean;
+  checkedAt: string;
+}
+
 export interface ConnectionStatus {
   agentRuntime: "connected" | "disconnected" | "checking";
   mempalace:    "connected" | "disconnected" | "checking";
   ollama:       "connected" | "disconnected" | "checking";
+  /** Which Ollama engines back the "ollama" line (absent until the first native health push). */
+  ollamaDetail?: Pick<HealthPush, "ollamaEngines" | "ollamaVia" | "ollamaFix" | "ollamaSuggestStart">;
 }
 
 export interface DirEntry {

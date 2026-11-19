@@ -67,9 +67,14 @@ export function describeHealth(
     {
       id: "ollama", label: "Local models (Ollama)", state: connections.ollama,
       ...pick(
-        "Available. Models on this computer can be used.",
+        // Reachable if ANY allowed Ollama engine answers; say which one.
+        connections.ollamaDetail?.ollamaVia
+          ? `Available — Ollama: ${connections.ollamaDetail.ollamaVia}. Models on this computer can be used.`
+          : "Available. Models on this computer can be used.",
         "Not reachable. Models on this computer can't be used; cloud models still work.",
-        "Start Ollama, then choose Check connection.",
+        // "Start Ollama" only when no Ollama engine exists or answers; if a configured
+        // engine (e.g. a GPU lane) is down, the main process names it and where to fix it.
+        connections.ollamaDetail?.ollamaFix || "Start Ollama, then choose Check connection.",
         connections.ollama,
       ),
     },

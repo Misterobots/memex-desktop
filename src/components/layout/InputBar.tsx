@@ -5,6 +5,7 @@ import { useShallow } from "zustand/react/shallow";
 import { useRef, useState, useCallback, useEffect } from "react";
 import { defaultRunPreferences, sessionScopeKey, useStore } from "../../lib/store";
 import { runRoleModels, runRoleRoutes, streamChat } from "../../lib/sse-stream";
+import { runRoleNotices } from "../../lib/role-plan";
 import { desktop, type GauntletHandoff } from "../../lib/desktop";
 import {
   attachmentPayloads, formatAttachmentSize, makeTextAttachment, MAX_TEXT_ATTACHMENTS,
@@ -791,9 +792,14 @@ ${current}`);
       }
       // Ordinary Code uses the composer model across coordinator and workers.
       // Saved multi-role assignments belong to explicitly selected orchestration modes.
-      roleSetup = mode === "code"
-        ? [{}, {}]
-        : await Promise.all([runRoleModels(), runRoleRoutes()]);
+      if (mode !== "code") {
+        roleSetup = await Promise.all([runRoleModels(), runRoleRoutes()]);
+        // A role routed at an engine that is gone or not answering runs on your default
+        // instead; say so in the transcript rather than substituting quietly.
+        for (const notice of await runRoleNotices()) {
+          appendEvent(sessionId, assistantId, { type: "status", content: notice, receivedAt: Date.now(), data: { type: "role_engine_fallback" } });
+        }
+      }
     } catch (err) {
       // The turn never reached the model: say so in the transcript and give the
       // composer its draft and attachments back.

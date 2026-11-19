@@ -60,7 +60,12 @@ import { createReadStream } from "fs";
 import { createHash, randomUUID } from "crypto";
 import { Readable } from "stream";
 import { enginesCapabilitiesFor, type CapabilityReport } from "./model-capabilities";
-import { resolveRoute, runRoleMap, runRoleRoutes, validateRouting } from "./routing-config";
+import { resolveRoute, validateRouting } from "./routing-config";
+import { EngineMonitor } from "./engine-monitor";
+import { planRoleRouting } from "./engine-status";
+import { setEngineStatusProvider } from "./health";
+import { discoverEngines } from "./engine-discovery";
+import { localAddresses } from "./local-addresses";
 import { readRuntimeTopology } from "./runtime-nodes";
 import { connectProvider, disconnectProvider, readProviderCatalog, setProviderSelection } from "./provider-keys";
 import { IMPORT_SOURCES, ProviderVault, detectTool, importModels, importSource, readUsage, syncVaultToRuntime } from "./provider-vault";
@@ -163,6 +168,33 @@ export function registerAllIpc(ctx: IpcContext): void {
     }),
   });
 
+  // Engine registry: re-runs discovery at launch, every minute, and on demand, so engines
+  // that appeared, moved ports or went away after setup are noticed. Probes only; no model loads.
+  const engineMonitor = new EngineMonitor({
+    getRouting: () => config.getRouting(),
+    saveRouting: (next) => { const r = config.saveRouting(next); return { ok: r.ok }; },
+    profileOllamaUrl: () => config.getUrls().ollama,
+    localAddresses: () => localAddresses(),
+    listLanes: () => gpuLaneManager.list(),
+    discover: () => discoverEngines({}, {
+      fileExists: (path) => { try { return existsSync(path); } catch { return false; } },
+      env: process.env, platform: process.platform,
+    }),
+    onChange: (snapshot, routingChanged) => {
+      getMain()?.webContents.send("engines:status", snapshot);
+      if (routingChanged) getMain()?.webContents.send("routing:changed");
+    },
+  });
+  setEngineStatusProvider(async (force) => (force ? await engineMonitor.refresh() : await engineMonitor.ensureFresh(20_000)).engines);
+  ipcMain.handle("engines:status", async (_e, arg?: { refresh?: boolean }) =>
+    arg?.refresh ? engineMonitor.refresh() : (engineMonitor.snapshot() ?? engineMonitor.refresh()));
+  // One plan per run: dangling or unreachable engines fall back to routing.default (when it
+  // answers) and say so; a disallowed host is never a fallback. The saved table is not touched.
+  const runPlan = async () => {
+    const [snapshot, local] = await Promise.all([engineMonitor.ensureFresh(15_000).catch(() => null), localAddresses().catch(() => [] as string[])]);
+    return planRoleRouting(config.getRouting(), snapshot?.engines ?? null, local);
+  };
+
   // Lanes the user started before (saved in routing config as managed lanes) whose
   // container was removed outside the app are recreated from their surviving model
   // volume. A lane that was never started has no entry here and is never created.
@@ -188,7 +220,9 @@ export function registerAllIpc(ctx: IpcContext): void {
     const saved = config.saveRouting({ ...current.routing, engines: nextEngines });
     if (saved.ok) getMain()?.webContents.send("routing:changed");
     else console.warn(`[gpu-lanes] recreated lanes but could not update saved addresses: ${saved.issues.map((i) => i.message).join("; ")}`);
-  })().catch((error) => console.warn(`[gpu-lanes] startup lane recovery failed: ${error instanceof Error ? error.message : String(error)}`));
+  })().catch((error) => console.warn(`[gpu-lanes] startup lane recovery failed: ${error instanceof Error ? error.message : String(error)}`))
+    // Only after recovery, so the registry sees each lane's final published port.
+    .finally(() => { engineMonitor.start(); startHealthLoop(); });
 
   // Local skill discovery has its own narrow approval. It never changes the
   // general filesystem firewall used by file browsing, writes, or commands.
@@ -970,10 +1004,12 @@ export function registerAllIpc(ctx: IpcContext): void {
   // The role map for one run (D1c). Reads the stored table and answers a sparse
   // role->model object; it takes no argument, so the renderer cannot ask main to
   // resolve a routing table that was never saved.
-  ipcMain.handle("routing:runMap", () => runRoleMap(config.getRouting()));
+  ipcMain.handle("routing:runMap", async () => (await runPlan()).roleModels);
   // Lane-aware assignments are read from main-process config; the renderer
   // cannot submit an endpoint to this resolver.
-  ipcMain.handle("routing:runRoutes", () => runRoleRoutes(config.getRouting()));
+  ipcMain.handle("routing:runRoutes", async () => (await runPlan()).roleRoutes);
+  // The same plan in one call, with the visible fallback notices.
+  ipcMain.handle("routing:runPlan", () => runPlan());
 
   // Managed GPU lanes are separate Ollama containers, created only after the
   // renderer's explicit Start action. Existing Ollama services are never changed.

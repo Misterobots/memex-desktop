@@ -344,6 +344,13 @@ contextBridge.exposeInMainWorld("memex", {
     pickModelFile: () => ipcRenderer.invoke("engines:pickModelFile"),
     importModel: (req: { id: string; token: string; name: string; jobId: string }) =>
       ipcRenderer.invoke("engines:importModel", { id: req.id, token: req.token, name: req.name, jobId: req.jobId }),
+    // Registry status: which engines exist and which answer. `refresh` re-probes now.
+    status: (refresh?: boolean) => ipcRenderer.invoke("engines:status", { refresh: refresh === true }),
+    onStatus: (listener: (snapshot: unknown) => void) => {
+      const handler = (_e: unknown, snapshot: unknown) => listener(snapshot);
+      ipcRenderer.on("engines:status", handler);
+      return () => { ipcRenderer.removeListener("engines:status", handler); };
+    },
     onProgress: (listener: (progress: unknown) => void) => {
       const handler = (_e: unknown, progress: unknown) => listener(progress);
       ipcRenderer.on("engines:progress", handler);
@@ -361,6 +368,7 @@ contextBridge.exposeInMainWorld("memex", {
     validate:  (next: unknown) => ipcRenderer.invoke("routing:validate", next),
     runMap:    () => ipcRenderer.invoke("routing:runMap") as Promise<Record<string, string>>,
     runRoutes: () => ipcRenderer.invoke("routing:runRoutes"),
+    runPlan:   () => ipcRenderer.invoke("routing:runPlan"),
     onChange: (cb: () => void) => {
       const handler = () => cb();
       ipcRenderer.on("routing:changed", handler);

@@ -3,7 +3,7 @@
  * The React app uses this to access native capabilities.
  * Gracefully no-ops when not running in Electron.
  */
-import type { RunRecord, RunEvent, EvalCase, EvalResult, ConnectionStatus } from "../types/memex";
+import type { RunRecord, RunEvent, EvalCase, EvalResult } from "../types/memex";
 import type { AgentBuild } from "./deck-format";
 import type { DecompAgentKind, DecompStatus, DecompCommandResult } from "../../electron/decomp";
 import type { SkillApprovalContext, SkillApprovalRecord } from "../../electron/skill-approval-store";
@@ -18,6 +18,8 @@ import type {
 // discovery verdict is one shape decided in electron/engine-discovery.ts.
 import type { EngineDiscovery } from "../../electron/engine-discovery";
 import type { GpuLane } from "../../electron/gpu-lanes";
+import type { HealthPush } from "../types/memex";
+import type { EngineSnapshot, RolePlan } from "../../electron/engine-status";
 import type { CapabilityReport } from "../../electron/model-capabilities";
 import type { RuntimeTopology } from "../../electron/runtime-nodes";
 import type {
@@ -413,9 +415,9 @@ export interface MemexBridge {
   };
 
   health: {
-    check:    () => Promise<{ agentRuntime: ConnectionStatus["agentRuntime"]; mempalace: ConnectionStatus["mempalace"]; ollama: ConnectionStatus["ollama"]; checkedAt: string }>;
-    getLast:  () => Promise<{ agentRuntime: ConnectionStatus["agentRuntime"]; mempalace: ConnectionStatus["mempalace"]; ollama: ConnectionStatus["ollama"]; checkedAt: string } | null>;
-    onStatus: (cb: (s: { agentRuntime: ConnectionStatus["agentRuntime"]; mempalace: ConnectionStatus["mempalace"]; ollama: ConnectionStatus["ollama"]; checkedAt: string }) => void) => () => void;
+    check:    () => Promise<HealthPush>;
+    getLast:  () => Promise<HealthPush | null>;
+    onStatus: (cb: (s: HealthPush) => void) => () => void;
   };
 
   workspace: {
@@ -470,6 +472,10 @@ export interface MemexBridge {
   };
 
   engines: {
+    /** Registry status: every engine (configured, GPU lane, discovered), reachable or not.
+     * `refresh` re-probes now instead of returning the last background pass. */
+    status?: (refresh?: boolean) => Promise<EngineSnapshot>;
+    onStatus?: (cb: (snapshot: EngineSnapshot) => void) => () => void;
     list:   () => Promise<EngineDescriptor[]>;
     models: (engineId: string) => Promise<EngineModel[]>;
     /** Candidates for a lane the wizard has discovered but not stored. `{ id }`
@@ -504,6 +510,8 @@ export interface MemexBridge {
     validate: (next: unknown) => Promise<RoutingIssue[]>;
     runMap:   () => Promise<Record<string, string>>;
     runRoutes?: () => Promise<Record<string, import("../../electron/routing-config").RoleEngineRoute>>;
+    /** Role models, routes and fallback notices for one run, from one consistent read. */
+    runPlan?: () => Promise<RolePlan>;
     onChange?: (cb: () => void) => () => void;
   };
 

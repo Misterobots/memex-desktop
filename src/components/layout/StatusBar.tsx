@@ -91,7 +91,8 @@ export function HealthPopover() {
     try { await desktop()?.health.check(); } catch { /* the pill keeps showing the last known state */ }
     setChecking(false);
   };
-  const details = `runtime: ${connections.agentRuntime} · memory: ${connections.mempalace} · ollama: ${connections.ollama}`;
+  const via = connections.ollamaDetail?.ollamaVia;
+  const details = `runtime: ${connections.agentRuntime} · memory: ${connections.mempalace} · ollama: ${connections.ollama}${via ? ` (${via})` : ""}`;
 
   return (
     <div ref={ref} className="relative">

@@ -891,21 +891,26 @@ export function runRoleRoutes(
     if (!row.role || !row.perRoleBindable) continue;
     const target = routing.routing?.[row.key];
     if (!target || target.engine === API_ENGINE_ID) continue;
-    const engine = routing.engines?.[target.engine];
-    const runtimeUrlDeclared = !!engine && Object.prototype.hasOwnProperty.call(engine, "runtimeBaseUrl");
-    const rawRuntimeUrl = (engine as EngineConfig & { runtimeBaseUrl?: unknown } | undefined)?.runtimeBaseUrl;
-    routes[row.role] = {
-      engine_id: target.engine,
-      engine_kind: engine?.kind ?? "unknown",
-      base_url: normaliseBaseUrl(engine?.baseUrl),
-      ...(runtimeUrlDeclared ? {
-        runtime_base_url: typeof rawRuntimeUrl === "string" ? normaliseBaseUrl(rawRuntimeUrl) : "",
-      } : {}),
-      ...(engine?.managedGpuLane === true ? { gpu_uuid: typeof engine.gpuUuid === "string" ? engine.gpuUuid : "" } : {}),
-      model: target.model.trim(),
-    };
+    routes[row.role] = buildRoleRoute(routing, target.engine, target.model);
   }
   return routes;
+}
+
+/** The lane-aware route for one (engine id, model) pair, as the runtime receives it. */
+export function buildRoleRoute(routing: RoutingConfig, engineId: string, model: string): RoleEngineRoute {
+  const engine = routing.engines?.[engineId];
+  const runtimeUrlDeclared = !!engine && Object.prototype.hasOwnProperty.call(engine, "runtimeBaseUrl");
+  const rawRuntimeUrl = (engine as EngineConfig & { runtimeBaseUrl?: unknown } | undefined)?.runtimeBaseUrl;
+  return {
+    engine_id: engineId,
+    engine_kind: engine?.kind ?? "unknown",
+    base_url: normaliseBaseUrl(engine?.baseUrl),
+    ...(runtimeUrlDeclared ? {
+      runtime_base_url: typeof rawRuntimeUrl === "string" ? normaliseBaseUrl(rawRuntimeUrl) : "",
+    } : {}),
+    ...(engine?.managedGpuLane === true ? { gpu_uuid: typeof engine.gpuUuid === "string" ? engine.gpuUuid : "" } : {}),
+    model: model.trim(),
+  };
 }
 
 // ---------------------------------------------------------------------------

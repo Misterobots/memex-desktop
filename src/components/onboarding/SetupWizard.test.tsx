@@ -75,6 +75,8 @@ function mount(options: {
    * change nothing about what a row is allowed to say or save. */
   runtime?: { nodes: () => Promise<RuntimeTopology> };
   harnessState?: string;
+  /** The engine registry's snapshot, when the preload provides one. */
+  engineStatus?: { engines: Array<Record<string, unknown>>; checkedAt: string };
 } = {}) {
   const written: RoutingConfig[] = [];
   const activated: Array<Record<string, string>> = [];
@@ -118,6 +120,7 @@ function mount(options: {
         }));
       },
       ...(options.capabilities ? { capabilities: options.capabilities } : {}),
+      ...(options.engineStatus ? { status: async () => options.engineStatus, onStatus: () => () => {} } : {}),
     },
     localLlm: {
       inspect: async () => scanned,
@@ -1211,6 +1214,91 @@ describe("SetupWizard skip and quick start", () => {
     await waitFor(() => expect(onComplete).toHaveBeenCalledTimes(1));
     expect((window.memex as any).workspace.setPolicy).toHaveBeenCalledWith({ mode: "workspace" });
     expect(useStore.getState().codeEnabled).toBe(false);
+  });
+
+  it("Quick start runs engine discovery and saves what it found, setting routing.default only because none was set", async () => {
+    const { written } = mount();
+    const onComplete = vi.fn();
+    render(<SetupWizard onComplete={onComplete} />);
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Quick start" }));
+    await waitFor(() => expect(onComplete).toHaveBeenCalledTimes(1));
+    expect(written).toHaveLength(1);
+    expect(written[0].engines.ollama).toMatchObject({ kind: "ollama", baseUrl: "http://[::1]:11434" });
+    expect(written[0].routing.default).toEqual({ engine: "ollama", model: "qwen3:14b" });
+    expect(validateRouting(written[0])).toEqual([]);
+  });
+
+  it("Quick start keeps an existing routing.default and engines, adding only a newly found engine", async () => {
+    const stored: RoutingConfig = {
+      runStyle: "multi",
+      engines: { lane: { kind: "ollama", baseUrl: "http://127.0.0.1:32768", label: "GPU lane" } },
+      routing: { default: { engine: "lane", model: "mine:1" } },
+    };
+    const { written } = mount({ stored });
+    const onComplete = vi.fn();
+    render(<SetupWizard onComplete={onComplete} />);
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Quick start" }));
+    await waitFor(() => expect(onComplete).toHaveBeenCalledTimes(1));
+    expect(written).toHaveLength(1);
+    expect(written[0].routing.default).toEqual({ engine: "lane", model: "mine:1" });
+    expect(written[0].engines.lane).toEqual(stored.engines.lane);
+    expect(written[0].engines.ollama).toMatchObject({ baseUrl: "http://[::1]:11434" });
+  });
+
+  it("Quick start writes nothing when everything it found is already saved", async () => {
+    const stored: RoutingConfig = {
+      runStyle: "multi",
+      engines: { ollama: { kind: "ollama", baseUrl: "http://localhost:11434" } },
+      routing: { default: { engine: "ollama", model: "mine:1" } },
+    };
+    const { written } = mount({ stored });
+    const onComplete = vi.fn();
+    render(<SetupWizard onComplete={onComplete} />);
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Quick start" }));
+    await waitFor(() => expect(onComplete).toHaveBeenCalledTimes(1));
+    expect(written).toHaveLength(0);
+  });
+
+  it("Quick start never adopts another machine's Ollama found by discovery", async () => {
+    const lan: EngineDiscovery = { ...OLLAMA_UP, baseUrl: "http://192.168.9.9:11434" };
+    const { written } = mount({ scanned: inspection({ engines: [lan, LLAMA_QUIET] }) });
+    const onComplete = vi.fn();
+    render(<SetupWizard onComplete={onComplete} />);
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Quick start" }));
+    await waitFor(() => expect(onComplete).toHaveBeenCalledTimes(1));
+    expect(written).toHaveLength(0);
+  });
+
+  it("flags a route whose engine does not exist or is not answering, without rewriting it", async () => {
+    const stored: RoutingConfig = {
+      runStyle: "multi",
+      engines: {
+        ollama: { kind: "ollama", baseUrl: "http://[::1]:11434", label: "Ollama" },
+        lane: { kind: "ollama", baseUrl: "http://127.0.0.1:32768", label: "GPU lane" },
+      },
+      routing: {
+        default: { engine: "ollama", model: "qwen3:14b" },
+        architect: { engine: "ghost", model: "x:1" },
+        devops: { engine: "lane", model: "y:1" },
+      },
+    };
+    const status = (id: string, reachable: boolean) => ({
+      id, label: id, kind: "ollama", baseUrl: "http://127.0.0.1:1", source: "configured", allowed: true, reachable, checkedAt: "t",
+    });
+    const { written } = mount({ stored, engineStatus: { engines: [status("ollama", true), status("lane", false)], checkedAt: "t" } });
+    const user = userEvent.setup();
+    render(<SetupWizard onComplete={vi.fn()} />);
+    await user.click(await styleButton(/Multi-model/));
+    await user.selectOptions(screen.getByRole("combobox"), "qwen3:14b");
+    await user.click(confirm());
+    await screen.findByRole("heading", { name: "Assign models to roles" });
+    const alerts = await screen.findAllByRole("alert");
+    const text = alerts.map((a) => a.textContent).join(" ");
+    expect(text).toContain("engine 'ghost' doesn't exist");
+    expect(text).toContain("engine 'lane' isn't answering");
+    // flagged, not fixed: the saved routes are exactly what the user wrote
+    expect(written[0].routing.architect).toEqual({ engine: "ghost", model: "x:1" });
+    expect(written[0].routing.devops).toEqual({ engine: "lane", model: "y:1" });
   });
 
   it("surfaces a dead required harness outside the advanced disclosure", async () => {

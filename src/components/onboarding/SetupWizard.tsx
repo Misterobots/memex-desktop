@@ -38,6 +38,8 @@ import {
   API_ENGINE_ID, CAPABILITY_TOKENS, DEFAULT_ENGINE_IDS, DEFAULT_SLOT, ROUTING_ROWS, deriveRoutingFromSetup, pinnedTarget,
   proposeRunStyle, resolveRoute, roleTarget, type EngineConfig, type RoutingRow, type RouteTarget,
 } from "../../../electron/routing-config";
+import { isLocalOllamaUrl } from "../../../electron/ollama-host-policy";
+import { routeProblems, type EngineStatus, type RouteProblem } from "../../../electron/engine-status";
 // D4's matrix, imported rather than restated: a role row that carried its own idea of
 // what a coder needs would be a second source of truth about a model, which is the
 // thing this slice exists to remove.
@@ -49,6 +51,46 @@ import {
 // above: one rule for "which hosts say they hold this model", shared with the Settings
 // screen that shows it.
 import { hostsReportingModel, type RuntimeNode } from "../../../electron/runtime-nodes";
+
+/**
+ * Quick start's discovery: inspect this machine, merge the running engines it found into
+ * the saved table (existing engines and slots untouched, new ones under fresh ids), and set `routing.default` to a
+ * discovered engine/model ONLY when none is set. Nothing is invented: no model reported
+ * means no default is written.
+ */
+export async function discoverAndSaveEngines(bridge: NonNullable<ReturnType<typeof desktop>>): Promise<void> {
+  if (!bridge.localLlm?.inspect || !bridge.routing) return;
+  const [found, state] = await Promise.all([bridge.localLlm.inspect(), bridge.routing.get()]);
+  const existing = state.routing;
+  // Another machine's Ollama is never adopted by discovery (host policy): only loopback here.
+  const running = found.engines.filter((engine) => engine.running && engine.baseUrl && (engine.kind !== "ollama" || isLocalOllamaUrl(engine.baseUrl)));
+  const engines: Record<string, EngineConfig> = { ...existing.engines };
+  const portOf = (url: string) => { try { return new URL(url).port; } catch { return ""; } };
+  const sameEndpoint = (kind: string, url: string) => (e: EngineConfig) => e.kind === kind && (e.baseUrl === url || (isLocalOllamaUrl(e.baseUrl) && isLocalOllamaUrl(url) && portOf(e.baseUrl) === portOf(url)));
+  const idFor = new Map<EngineDiscovery, string>();
+  let added = false;
+  for (const engine of running) {
+    const url = engine.baseUrl!;
+    const have = Object.entries(engines).find(([, e]) => sameEndpoint(engine.kind, url)(e));
+    if (have) { idFor.set(engine, have[0]); continue; }
+    // A new id: an existing engine (a GPU lane, a hand-written entry) is never replaced.
+    let id: string = DEFAULT_ENGINE_IDS[engine.kind];
+    for (let n = 2; id in engines; n += 1) id = `${DEFAULT_ENGINE_IDS[engine.kind]}-${portOf(url) || n}`;
+    engines[id] = { kind: engine.kind, baseUrl: url, label: engine.kind === "ollama" ? "Ollama" : "llama.cpp" };
+    idFor.set(engine, id);
+    added = true;
+  }
+  // routing.default only when none is set, from a running engine's own first model.
+  const source = running.find((engine) => engine.models.length > 0);
+  const setDefault = !existing.routing?.[DEFAULT_SLOT]?.model && !!source && idFor.has(source);
+  if (!added && !setDefault) return;
+  const next: RoutingConfig = {
+    runStyle: existing.runStyle === "single" || existing.runStyle === "multi" ? existing.runStyle : proposeRunStyle(found.gpus, found.engines).runStyle ?? "multi",
+    engines,
+    routing: setDefault ? { ...existing.routing, [DEFAULT_SLOT]: { engine: idFor.get(source!)!, model: source!.models[0]! } } : { ...existing.routing },
+  };
+  await bridge.routing.set(next);
+}
 
 // ---------------------------------------------------------------------------
 // Shared step layout
@@ -227,8 +269,10 @@ function dedupe(items: string[]): string[] {
  * returned rather than from a transient error.
  */
 function AssignRow({
-  row, table, catalogue, capabilityReports, runtimeNodes, laneIds, busy, onAssign,
+  row, table, catalogue, capabilityReports, runtimeNodes, laneIds, busy, onAssign, problem,
 }: {
+  /** The row's engine is missing, blocked or not answering (never auto-fixed). */
+  problem?: RouteProblem;
   row: RoutingRow;
   table: RoutingConfig;
   catalogue: Record<string, string[]>;
@@ -384,6 +428,11 @@ function AssignRow({
               `Falling back to routing.${at.via} — nothing sets ${row.key} yet.`
             : `Set in routing.${at.via}.`}
       </p>
+      {problem && (
+        <p className="text-[11px] text-yellow" role="alert" data-route-problem={problem.problem}>
+          {problem.message} Until then, runs use your default model instead.
+        </p>
+      )}
       {unreported && (
         <p className="text-[11px] text-yellow" data-runtime-reach={runtimeNodes ? (runtimeHosts.length ? "held" : "missing") : "unknown"}>
           routing.{row.key} names {at.model}, which {at.engine} does not report — it was saved, and{" "}
@@ -547,6 +596,8 @@ export function SetupWizard({ onComplete, onSkip }: Props) {
   // says is labelled below, and merged into the draft, but never pre-selected.
   const [runStyle, setRunStyle] = useState<RunStyle | null>(null);
   const [storedRouting, setStoredRouting] = useState<RoutingConfig | null>(null);
+  // The registry's last view of every engine (null until the first read / without the bridge).
+  const [engineStatuses, setEngineStatuses] = useState<EngineStatus[] | null>(null);
   const [routingIssues, setRoutingIssues] = useState<RoutingIssue[]>([]);
   // Step 1's candidate lists, keyed by engine id: what each lane actually reports
   // (`/api/tags`, or `/health` + `/props` + `/v1/models`). Absent until asked, because
@@ -572,6 +623,15 @@ export function SetupWizard({ onComplete, onSkip }: Props) {
     openWebUiUrl: "http://127.0.0.1:3000",
     comfyUiUrl: "http://127.0.0.1:8188",
   });
+
+  useEffect(() => {
+    const engines = bridge?.engines;
+    if (!engines?.status) return;
+    let live = true;
+    void engines.status().then((snap) => { if (live && snap?.engines) setEngineStatuses(snap.engines); }).catch(() => { /* unknown is not down */ });
+    const off = engines.onStatus?.((snap) => { if (snap?.engines) setEngineStatuses(snap.engines); });
+    return () => { live = false; off?.(); };
+  }, [bridge]);
 
   useEffect(() => {
     if (!bridge) return;
@@ -873,6 +933,10 @@ export function SetupWizard({ onComplete, onSkip }: Props) {
         await bridge.workspace.setPolicy({ mode: "workspace" });
         if (activeId) await bridge.config.setActive(activeId);
       } catch { /* defaults still apply; Settings can change them */ }
+      // Quick start skips the wizard steps but not discovery: look for the engines that
+      // are actually here and save what is found, so the app does not start out believing
+      // the only Ollama is the profile's default address.
+      try { await discoverAndSaveEngines(bridge); } catch { /* still finishes; Settings → Local LLMs can redo this */ }
     }
     onComplete();
   }, [bridge, activeId, onComplete]);
@@ -888,6 +952,9 @@ export function SetupWizard({ onComplete, onSkip }: Props) {
   // `single` box actually serves. Both read `storedRouting` — the in-session view the
   // last write returned — not a fresh `routing:get`.
   const engineLaneIds = Object.keys(storedRouting?.engines ?? {});
+  // Routes whose engine no longer exists / is blocked / is not answering, flagged for the
+  // user to fix. The table itself is never rewritten here.
+  const rowProblems = routeProblems(storedRouting, engineStatuses);
   // Role rows may also pick an API-provider model; the pin (single mode) stays local.
   const laneIds = catalogue[API_ENGINE_ID]?.length ? [...engineLaneIds, API_ENGINE_ID] : engineLaneIds;
   const pinned = storedRouting ? pinnedTarget(storedRouting) : null;
@@ -1171,6 +1238,7 @@ export function SetupWizard({ onComplete, onSkip }: Props) {
                     key={row.key} row={row} table={storedRouting} catalogue={catalogue}
                     capabilityReports={capabilityReports} runtimeNodes={runtimeNodes}
                     laneIds={laneIds} busy={localBusy} onAssign={assignRow}
+                    problem={rowProblems.find((p) => p.slot === row.key)}
                   />
                 ))}
                 <p className="text-[11px] text-muted">

@@ -723,7 +723,8 @@ export const useStore = create<AppState>()(
         if (
           next.agentRuntime === s.connections.agentRuntime &&
           next.mempalace === s.connections.mempalace &&
-          next.ollama === s.connections.ollama
+          next.ollama === s.connections.ollama &&
+          JSON.stringify(next.ollamaDetail ?? null) === JSON.stringify(s.connections.ollamaDetail ?? null)
         ) {
           return s;
         }
