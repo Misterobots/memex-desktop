@@ -54,7 +54,7 @@
 | `TodoWrite` / `Task` (`dev_harness/tool_defs.py`) | Live; in-turn todos and delegation | Keep as **turn-local** scratch; not the durable record |
 | `coordination/task_queue.py` | Narrowed to a live_repo lock | Rename to what it is (a lock) |
 | `workflow_engine.py` | Effectively dead | Mine for ideas for G8, then delete |
-| `inject_task.py` (Redis) | Dead | Delete |
+| `inject_task.py` (Redis) | Live as a cross-process CLI (used by a test) | Keep; not a work tracker |
 
 **Options to evaluate:**
 - **A. Extend swarm_run_store.** Add a `work_items` child table (claim, handoff, block, closure_reason, transitions) to the existing stores. *Pros:* the Tasks board, mobile and events already work, and the store is local SQLite, so it is always available.

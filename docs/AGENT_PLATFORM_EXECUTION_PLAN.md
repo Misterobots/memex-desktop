@@ -333,9 +333,9 @@ All B tasks need **prompt snapshot tests**: `runtime/tests/test_prompt_snapshots
      - **D-4: What happens to the other trackers:**
        - Gauntlet handoff JSONL becomes `handed_off` transitions; old files are read once for migration.
        - `checkpoint_store` is kept for crash recovery, with each checkpoint linked to its work-item ids.
-       - `task_queue.py` is renamed `live_repo_lock.py`, since it is only a lock now.
+       - `task_queue.py` is renamed `live_repo_lock.py` (done).
        - `workflow_engine.py` (whose only caller just lists workflows) is mined for J1, then deleted.
-       - `inject_task.py` (no importers) is deleted.
+       - `inject_task.py` is **kept**: it has no importers because it is a cross-process CLI, run by `tests/test_redis_callers_on_local_store.py`.
   3. Specify the schema: `work_items(id, run_id, parent_id, title, body, destination_member, state: open|claimed|blocked|handed_off|done|denied|canceled|superseded|escalated, claimed_by, blocked_on, wake_after, closure_reason, created/updated)` and `work_item_transitions(id, item_id, from, to, actor, reason, at)`.
   4. Write the recovery algorithm: on runtime start, any item in `claimed` whose worker no longer exists returns to `open` with transition reason `owner_lost`, and is re-claimed by its destination member.
 - **Done when:** the doc gives the schema, the transitions and the recovery algorithm consistent with D-1…D-4 (M0).
@@ -535,7 +535,7 @@ All B tasks need **prompt snapshot tests**: `runtime/tests/test_prompt_snapshots
 
 ### WS-K — Cleanup and hygiene
 
-- **K1 — Remove dead trackers:** `inject_task.py`, and `workflow_engine.py` (after J1 has mined it). Rename `task_queue.py` → `live_repo_lock.py`. Tests: full pytest is green and the imports are updated.
+- **K1 — Rename and remove trackers:** ~~rename `task_queue.py` → `live_repo_lock.py`~~ done (`70286714`). `inject_task.py` is kept (a cross-process CLI used by a test, not dead code). Delete `workflow_engine.py` after J1 has mined it.
 - **K2 — Skill mirror test:** fail CI when `.claude/skills` drifts from `.agents/skills`.
 - **K3 — Guidance lint:** every role contract has all four fields and the return-block spec; experts have a charter. Runs in `npm test` / pytest.
 - **K4 — Docs freshness:** add a "Last validated against code: <sha/date>" header to the specs docs. A doc check warns when the files a doc references change.

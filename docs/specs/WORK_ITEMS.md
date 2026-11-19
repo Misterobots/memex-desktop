@@ -100,7 +100,7 @@ Each one is a single transaction under SQLite's write lock:
 | **Stale-run reconcile** | `swarm_run_store.py:233` `reconcile_stale_runs`, called from `main.py:266` | Extended in §7. |
 | **Composer "Queue next"** | `src/components/layout/InputBar*` (`InputBar.midrun.test.tsx:143`) | Unrelated. It is a user message delivered when the run ends, and it never creates a work item. |
 | **`task_queue.py`** | `coordination/task_queue.py` | Only a live-repo lock. Renamed `live_repo_lock.py` (plan K1). No relationship to work items. |
-| **`workflow_engine.py`**, **`inject_task.py`** | — | Unused. Workflow ideas are reused in J1, then both are deleted (K1). |
+| **`workflow_engine.py`** | — | Unused. Workflow ideas are reused in J1, then it is deleted (K1). `inject_task.py` is unrelated: it is a cross-process CLI that injects dispatcher events, not a work tracker, and stays. |
 
 ## 7. Recovery
 
