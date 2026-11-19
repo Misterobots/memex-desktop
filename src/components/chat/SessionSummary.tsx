@@ -14,7 +14,7 @@ export function SessionSummary({ session }: { session: Session }) {
   const close = useCallback(() => { setOpen(false); trigger.current?.focus(); }, []);
   useDismiss(open, close, root);
   const data = useMemo(() => {
-    if (!open) return { events: [], plan: null, changes: [], uploads: [], sources: [], outputs: [] };
+    if (!open) return { events: [], plan: null, changes: [], uploads: [], sources: [], outputs: [], unchecked: [] };
     const events = session.messages.flatMap(message => message.events ?? []);
     const plan = planFromEvents(events);
     const changes = fileChangesOf(events);
@@ -35,7 +35,14 @@ export function SessionSummary({ session }: { session: Session }) {
         if (call && !/^\s*(error|failed|denied)/i.test(output)) sources.set(call.url, call.name);
       }
     }
-    return { events, plan, changes, uploads, sources: [...sources], outputs: outputsFromEvents(events) };
+    const unchecked = new Set<string>();
+    for (const event of events) {
+      const d = event.data ?? {};
+      const block = d.type === "return_block" ? d.block as Record<string, unknown> | null | undefined : null;
+      const value = typeof block?.["NOT CHECKED"] === "string" ? (block["NOT CHECKED"] as string).trim() : "";
+      if (value && !/^(none|n\/a|-)\.?$/i.test(value)) unchecked.add(value);
+    }
+    return { events, plan, changes, uploads, sources: [...sources], outputs: outputsFromEvents(events), unchecked: [...unchecked] };
   }, [open, session.messages]);
   return <div ref={root} className="relative ml-auto shrink-0">
     <button ref={trigger} type="button" aria-label="Session details" aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(value => !value)} className="rounded-lg border border-border px-2 py-1 text-xs text-muted hover:bg-surface2">
@@ -49,6 +56,10 @@ export function SessionSummary({ session }: { session: Session }) {
       <section className="border-t border-border py-3" aria-label="Task progress"><h3>Progress</h3>
         {data.plan ? <><p className="my-1 text-xs text-muted">{data.plan.items.filter(item => item.state === "done").length} of {data.plan.items.length} tasks reported complete · not independent verification</p><ol className="space-y-1">{data.plan.items.map((item, index) => <li key={`${item.task}-${index}`} className="text-xs"><span className="text-muted">{item.state} · </span>{item.task}</li>)}</ol></> : <p className="mt-1 text-xs text-muted">No structured task plan. Commands are activity, not completed tasks.</p>}
       </section>
+      {data.unchecked.length > 0 && <section className="border-t border-border py-3" aria-label="Not checked"><h3>Not checked</h3>
+        <p className="my-1 text-xs text-muted">Agents reported these as not verified.</p>
+        <ul className="space-y-1">{data.unchecked.map(item => <li key={item} className="text-xs">{item}</li>)}</ul>
+      </section>}
       <details className="border-t border-border py-3"><summary className="cursor-pointer">Outputs · {data.outputs.length}</summary>{data.outputs.length ? <MessageOutputs events={data.events} /> : <p className="mt-2 text-xs text-muted">No recorded outputs.</p>}</details>
       <section className="border-t border-border pt-3" aria-label="Session sources"><h3>Sources and inputs</h3>
         {data.uploads.map((item, index) => <p key={`${item.name}-${index}`} className="mt-1 break-words text-xs text-muted">Attached · {item.name}</p>)}

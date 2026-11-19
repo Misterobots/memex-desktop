@@ -41,3 +41,19 @@ it("collapses finished command details while preserving explicit reader expansio
   view.rerender(<MessageBubble message={message(command)} isActive={false} />);
   expect(screen.getByRole("button", { name: "Toggle command details" }).getAttribute("aria-expanded")).toBe("true");
 });
+
+const block = (notChecked: string): MessageEvent => ({ type: "status", content: "", data: { type: "return_block", structured: true, block: { CHANGED: "a.py", EVIDENCE: "call_1", "NOT CHECKED": notChecked, UNCERTAINTY: "none", NEXT: "none" } } });
+
+it("lists what agents reported as not checked, once each, and hides 'none'", () => {
+  render(<SessionSummary session={session([block("Windows paths"), block("Windows paths"), block("none"), ...command])} />);
+  fireEvent.click(screen.getByRole("button", { name: "Session details" }));
+  const section = screen.getByRole("region", { name: "Not checked" });
+  expect(section.querySelectorAll("li")).toHaveLength(1);
+  expect(section.textContent).toContain("Windows paths");
+});
+
+it("shows no Not checked section when every agent verified everything", () => {
+  render(<SessionSummary session={session([block("none"), ...command])} />);
+  fireEvent.click(screen.getByRole("button", { name: "Session details" }));
+  expect(screen.queryByRole("region", { name: "Not checked" })).toBeNull();
+});

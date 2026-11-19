@@ -53,3 +53,13 @@ def test_no_persona_means_no_style_section():
 
 def test_verifier_may_report_no_defects():
     assert "no defects found is a valid result" in compose_worker_system("verifier", _ROLE_SYSTEM["verifier"], None)
+
+
+def test_main_agent_prompt_snapshot():
+    from prompts.hivecode import HIVECODE_SYSTEM_PROMPT
+    _check("main_hivecode", HIVECODE_SYSTEM_PROMPT)
+
+
+def test_main_agent_must_name_what_it_did_not_verify():
+    from prompts.hivecode import HIVECODE_SYSTEM_PROMPT
+    assert "name anything you did not verify" in HIVECODE_SYSTEM_PROMPT
