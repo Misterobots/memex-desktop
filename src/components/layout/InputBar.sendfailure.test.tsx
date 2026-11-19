@@ -191,3 +191,27 @@ describe("prefill does not clobber typing", () => {
     expect(box(view).value).toBe("typed\n\nfrom prop");
   });
 });
+
+describe("coordinator resume handoff", () => {
+  const resume = () => act(() => { window.dispatchEvent(new CustomEvent("chat:coordinator-resume", { detail: { sessionId: "s1", coordination_id: "c9", replay_worker_ids: ["w1"] } })); });
+
+  it("fills an empty composer with the exact recovery sentence and sends it as a resume", async () => {
+    const view = render(<InputBar />);
+    resume();
+    const textarea = box(view);
+    expect(textarea.value).toBe("Resume interrupted coordination c9");
+    send(textarea);
+    await waitFor(() => expect(h.streamChat).toHaveBeenCalledTimes(1));
+    expect((h.streamChat.mock.calls[0][0] as any).coordinatorResume).toMatchObject({ coordination_id: "c9" });
+  });
+
+  it("keeps typed text, appends the sentence, and still triggers recovery", async () => {
+    const view = render(<InputBar />);
+    const textarea = type(view, "my own notes");
+    resume();
+    expect(textarea.value).toBe("my own notes\n\nResume interrupted coordination c9");
+    send(textarea);
+    await waitFor(() => expect(h.streamChat).toHaveBeenCalledTimes(1));
+    expect((h.streamChat.mock.calls[0][0] as any).coordinatorResume).toMatchObject({ coordination_id: "c9" });
+  });
+});

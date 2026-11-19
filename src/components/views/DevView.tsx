@@ -1,3 +1,4 @@
+import { Jargon } from "../shared/Jargon";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { desktop } from "../../lib/desktop";
 import { useStore } from "../../lib/store";
@@ -376,7 +377,7 @@ function ProjectDevView() {
                     <span className="text-faint">Ctrl+T</span>
                   </button>
                   <button onClick={() => { openSideTab("decomp", "decomp.wtf"); setSideMenuOpen(false); }} className="w-full flex items-center justify-between px-3 py-1.5 hover:bg-surface2 transition-colors">
-                    <span className="flex items-center gap-2"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M5 4L2 8l3 4M11 4l3 4-3 4M9 3l-2 10"/></svg> Decomp</span>
+                    <span className="flex items-center gap-2"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M5 4L2 8l3 4M11 4l3 4-3 4M9 3l-2 10"/></svg> <Jargon term="decomp" focusable={false}>Decomp</Jargon></span>
                   </button>
                   <button onClick={() => { openSideTab("files", "Files"); setSideMenuOpen(false); }} className="w-full flex items-center justify-between px-3 py-1.5 hover:bg-surface2 transition-colors">
                     <span className="flex items-center gap-2"><svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor"><path d="M2 3h12a1 1 0 011 1v8a1 1 0 01-1 1H2a1 1 0 01-1-1V4a1 1 0 011-1zm1 1v8h3V4H3zm4 8h7V4H7v8z"/></svg> Files</span>
@@ -386,7 +387,7 @@ function ProjectDevView() {
                     <span className="flex items-center gap-2"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M4 3v10M12 3v10M4 8h8"/></svg> Worktrees</span>
                   </button>
                   <button onClick={() => { openSideTab("pioneers", "Pioneers"); setSideMenuOpen(false); }} className="w-full flex items-center justify-between px-3 py-1.5 hover:bg-surface2 transition-colors">
-                    <span className="flex items-center gap-2"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><circle cx="8" cy="5" r="2"/><path d="M4 14c0-2.2 2-4 4-4s4 1.8 4 4"/></svg> Pioneers</span>
+                    <span className="flex items-center gap-2"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><circle cx="8" cy="5" r="2"/><path d="M4 14c0-2.2 2-4 4-4s4 1.8 4 4"/></svg> <Jargon term="pioneers" focusable={false}>Pioneers</Jargon></span>
                     <span className="text-faint">Ctrl+Alt+S</span>
                   </button>
                 </div>

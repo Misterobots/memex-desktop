@@ -14,6 +14,7 @@ import { AgentWorkTrace } from "./AgentWorkTrace";
 import { UnrealEngineSetup } from "../setup/UnrealEngineSetup";
 import { needsUnrealSetup } from "../../lib/capability-recovery";
 import { friendlyError } from "../../lib/friendly-errors";
+import { CONTINUE_RESPONSE_PROMPT } from "../../lib/code-continuation";
 import { activityEvents, errorEvents, isActivityEvent, outputsFromEvents } from "../../lib/workspace-outputs";
 import { currentActivity, formatElapsed, isNarration, isPipelineStep, isPlan, isWaitNotice, withLiveText, workSummary } from "../../lib/chat-narrative";
 import { PlanChecklist } from "./PlanChecklist";
@@ -468,11 +469,8 @@ export const MessageBubble = memo(function MessageBubble({ message, isActive = f
           <button aria-label="Copy message" className="p-1.5 text-faint hover:text-text rounded-md hover:bg-surface2 transition-colors" onClick={() => navigator.clipboard.writeText(message.content)} title="Copy">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z"></path></svg>
           </button>
-          <button aria-label="Edit message" className="p-1.5 text-faint hover:text-text rounded-md hover:bg-surface2 transition-colors" onClick={() => window.dispatchEvent(new CustomEvent("chat:prefill", { detail: message.content }))} title="Edit">
+          <button aria-label="Reuse message" className="p-1.5 text-faint hover:text-text rounded-md hover:bg-surface2 transition-colors" onClick={() => window.dispatchEvent(new CustomEvent("chat:prefill", { detail: message.content }))} title="Reuse this message in the composer to edit and send again">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M11 4H4a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7"></path><path d="M18.5 2.5a2.121 2.121 0 013 3L12 15l-4 1 1-4 9.5-9.5z"></path></svg>
-          </button>
-          <button aria-label="Resubmit message" className="p-1.5 text-faint hover:text-text rounded-md hover:bg-surface2 transition-colors" onClick={() => window.dispatchEvent(new CustomEvent("chat:prefill", { detail: message.content }))} title="Resubmit">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.92-12.28l5.07 5.07"></path></svg>
           </button>
         </div>
         <div className="bg-userbubble rounded-2xl rounded-tr-md px-4 py-2.5 max-w-[85%] text-text text-[1rem] leading-relaxed whitespace-pre-wrap">
@@ -511,6 +509,16 @@ export const MessageBubble = memo(function MessageBubble({ message, isActive = f
             onClick={() => window.dispatchEvent(new CustomEvent("chat:prefill", { detail: retryPrompt }))}
           >
             Retry response
+          </button>
+        )}
+        {!isActive && (stopped || disconnected) && message.content.trim() && (
+          <button
+            type="button"
+            className="rounded-md border border-border/60 bg-surface2/50 px-2.5 py-1.5 text-xs text-muted transition-colors hover:border-accent/60 hover:text-text"
+            onClick={() => window.dispatchEvent(new CustomEvent("chat:prefill", { detail: CONTINUE_RESPONSE_PROMPT }))}
+            title="Puts a continue request in the composer. The reply so far is already part of the conversation."
+          >
+            Continue this response
           </button>
         )}
         {!isActive && events.some((event) => event.data?.type === "cancelled") && <p role="status" className="text-sm text-muted">Stopped. Any partial output is preserved below.</p>}

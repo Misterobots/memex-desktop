@@ -2,6 +2,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { UndoToastHost } from "../shared/UndoToastHost";
+import { resetUndoToasts } from "../../lib/undo-toast";
 import { ModelPickerPopover } from "./ModelPickerPopover";
 import { useStore } from "../../lib/store";
 import type { CapabilityReport, EngineDescriptor, EngineModel, RoutingConfig, RuntimeProfile } from "../../lib/desktop";
@@ -873,25 +875,32 @@ describe("ModelPickerPopover — gateway models", () => {
 
 describe("ModelPickerPopover Unload all", () => {
   baseSetup();
-  afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+  afterEach(() => { cleanup(); resetUndoToasts(); vi.restoreAllMocks(); });
 
-  it("asks before evicting every resident model", async () => {
+  it("unloads every resident model without a blocking confirm and offers to reload them", async () => {
     (window.memex as any).ollama.getLoadedModels = vi.fn().mockResolvedValue([
       { name: "qwen3:8b", model: "qwen3:8b", sizeGb: 5.2, vramGb: 5.2, host: "http://127.0.0.1:11434" },
       { name: "llama3:8b", model: "llama3:8b", sizeGb: 4.7, vramGb: 4.7, host: "http://127.0.0.1:11434" },
     ]);
+    (window.memex as any).ollama.loadModel = vi.fn().mockResolvedValue({ ok: true });
     const user = userEvent.setup();
-    render(<ModelPickerPopover />);
+    render(<><ModelPickerPopover /><UndoToastHost /></>);
     await user.click(await screen.findByRole("button", { name: /qwen3 8b/i }));
     const all = await screen.findByRole("button", { name: /Unload all/i });
 
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    const confirm = vi.spyOn(window, "confirm");
     await user.click(all);
-    expect(confirm).toHaveBeenCalledTimes(1);
-    expect(window.memex?.ollama.unloadModel).not.toHaveBeenCalled();
-
-    confirm.mockReturnValue(true);
-    await user.click(all);
+    expect(confirm).not.toHaveBeenCalled();
     await waitFor(() => expect(window.memex?.ollama.unloadModel).toHaveBeenCalled());
+
+    const reload = await screen.findByRole("button", { name: "Reload" });
+    await user.click(reload);
+    await waitFor(() => expect((window.memex as any).ollama.loadModel).toHaveBeenCalledTimes(2));
+    expect((window.memex as any).ollama.loadModel.mock.calls.map((c: unknown[]) => c[0])).toEqual(["qwen3:8b", "llama3:8b"]);
+  });
+
+  it("shows the usage tooltip on keyboard focus as well as hover", async () => {
+    const src = (await import("node:fs")).readFileSync((await import("node:path")).join(process.cwd(), "src/components/layout/ModelPickerPopover.tsx"), "utf8");
+    expect(src).toMatch(/group-hover:visible[^"]*group-focus-within:visible[^"]*group-focus-within:opacity-100/);
   });
 });

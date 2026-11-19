@@ -8,6 +8,7 @@ import { compareLocations, hostKey, hostLabel, modelChipPlace, modelLocation, mo
 import { AddModel } from "../settings/AddModel";
 import { formatRates, formatUsage, useMeterStyle, useProviderMeter, usedFraction, remainingUsd } from "../../lib/provider-meter";
 import { UsageBar, UsageMeter } from "../shared/UsageMeter";
+import { showUndoToast } from "../../lib/undo-toast";
 // Shared with the main process rather than mirrored: the picker must not hold its
 // own idea of how a slot resolves. See the header of electron/routing-config.ts.
 import { resolveRoute, DEFAULT_SLOT, type ResolvedRoute } from "../../../electron/routing-config";
@@ -501,6 +502,18 @@ export const ModelPickerPopover = memo(function ModelPickerPopover() {
     }
   };
 
+  /** Unload everything, then offer to load the same models back. Nothing is lost by unloading, so undo beats a confirm. */
+  const handleUnloadAll = async () => {
+    const names = loadedModels.map((m) => m.name);
+    if (names.length === 0) return;
+    await handleUnload("all");
+    showUndoToast({
+      message: `Unloaded ${names.length} models from GPU memory`,
+      undoLabel: "Reload",
+      onUndo: async () => { for (const name of names) await handlePreload(name); },
+    });
+  };
+
   const notify = (text: string) => window.dispatchEvent(new CustomEvent("memex:notice", { detail: text }));
 
   const handlePreload = async (modelName: string) => {
@@ -799,7 +812,7 @@ export const ModelPickerPopover = memo(function ModelPickerPopover() {
             >
               <UsageMeter fraction={fraction} remainingUsd={remainingUsd(usage)} style={meterStyle} />
             </button>
-            <div className="pointer-events-none invisible opacity-0 group-hover:visible group-hover:opacity-100 transition-opacity absolute bottom-full mb-2 left-1/2 -translate-x-1/2 w-72 p-3 rounded-xl border border-border/60 bg-canvas shadow-2xl z-50 space-y-2.5">
+            <div className="pointer-events-none invisible opacity-0 group-hover:visible group-hover:opacity-100 group-focus-within:visible group-focus-within:opacity-100 transition-opacity absolute bottom-full mb-2 left-1/2 -translate-x-1/2 w-72 p-3 rounded-xl border border-border/60 bg-canvas shadow-2xl z-50 space-y-2.5">
               <div className="text-[11px] text-muted">Usage source · {label}</div>
               <div className="space-y-1">
                 <div className="flex justify-between text-xs text-text">
@@ -845,8 +858,7 @@ export const ModelPickerPopover = memo(function ModelPickerPopover() {
                     <button
                       onClick={(e) => {
                         e.stopPropagation();
-                        if (!window.confirm(`Unload all ${loadedModels.length} models from GPU memory? Any run using them may stall or reload them.`)) return;
-                        void handleUnload("all");
+                        void handleUnloadAll();
                       }}
                       disabled={unloading || loadingModel}
                       title="Unload all models from GPU memory"

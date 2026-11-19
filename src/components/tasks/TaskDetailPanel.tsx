@@ -1,3 +1,4 @@
+import { Jargon } from "../shared/Jargon";
 import { useCallback, useEffect, useState } from "react";
 import type { MessageEvent, Task, TaskWorker } from "../../types/memex";
 import { getTask, getTaskDiff, getTaskEventsDetailed, setTaskApproval, stopTask, taskEventsToMessageEvents, type TaskDiff } from "../../lib/tasks-api";
@@ -173,7 +174,7 @@ export function TaskDetailPanel({ id, onClose, onChange }: {
           </div>
         )}
         <div>
-          <div className="text-[10px] text-muted uppercase tracking-wide mb-1.5">Pioneers</div>
+          <div className="text-[10px] text-muted uppercase tracking-wide mb-1.5"><Jargon term="pioneers">Pioneers</Jargon></div>
           <div className="space-y-1.5">
             {workers.map((w) => (
               <div key={w.worker_id} className="flex items-center gap-2 text-xs min-w-0">

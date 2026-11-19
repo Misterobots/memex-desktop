@@ -117,6 +117,29 @@ describe("streamChat terminal errors", () => {
     expect(onDone).not.toHaveBeenCalled();
   });
 
+  it("surfaces a plain-language reading on the error while keeping the raw message", async () => {
+    vi.stubGlobal("fetch", vi.fn(() => Promise.reject(new TypeError("Failed to fetch"))));
+    let resolveError!: (error: Error) => void;
+    const errorReceived = new Promise<Error>((resolve) => { resolveError = resolve; });
+    streamChat({
+      messages: [{ role: "user", content: "try" }],
+      mode: "chat",
+      modeFlags: {},
+      model: "gemma4:26b",
+      onEvent: vi.fn(), onDone: vi.fn(), onError: vi.fn(resolveError),
+    });
+    const error = await errorReceived;
+    expect(error.message).toBe("Failed to fetch");
+    expect((error as Error & { friendly: { kind: string } }).friendly.kind).toBe("unreachable");
+  });
+
+  it("gives the missing-model refusal the same friendly shape", () => {
+    const onError = vi.fn();
+    streamChat({ messages: [], mode: "chat", modeFlags: {}, model: "  ", onEvent: vi.fn(), onDone: vi.fn(), onError });
+    expect(onError.mock.calls[0][0].friendly).toBeTruthy();
+    expect(onError.mock.calls[0][0].message).toContain("No model selected");
+  });
+
   it("does not fail a completed run whose streamed text starts with 'Error: ${'", async () => {
     vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(streamedResponse({
       choices: [{ delta: { content: "Error: ${" } }],

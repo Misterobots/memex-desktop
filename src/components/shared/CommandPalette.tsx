@@ -5,6 +5,8 @@ import { tabAllowed, useStore } from "../../lib/store";
 import type { AppTab } from "../../types/memex";
 import { toggleSidebarForLayout } from "../../lib/sidebar";
 import { openSession, searchSessions } from "../../lib/session-search";
+import { requestSettingsSection, searchSettingsSections } from "../../lib/settings-sections";
+import { requestMemoryQuery, searchMemories, type MemoryHit } from "../../lib/memory-search";
 
 interface Command {
   id: string;
@@ -62,7 +64,34 @@ export function CommandPalette() {
         action: () => { openSession(hit.session); close(); },
       }))
     : [];
-  const filtered = [...sessionCommands, ...commandMatches];
+  // Settings sections: jump straight to one (Settings is always reachable).
+  const settingsCommands: Command[] = query.trim()
+    ? searchSettingsSections(query).map((hit) => ({
+        id: `setting-${hit.title}`,
+        label: `Settings: ${hit.title}`,
+        description: hit.category,
+        action: () => { requestSettingsSection(hit.title); setActiveTab("settings"); close(); },
+      }))
+    : [];
+  // Memories: only when the Memory tab is reachable, searched after a short pause.
+  const memoryAllowed = tabAllowed({ codeEnabled, featureFlags }, "memory");
+  const [memoryHits, setMemoryHits] = useState<MemoryHit[]>([]);
+  useEffect(() => {
+    const q = query.trim();
+    if (!memoryAllowed || q.length < 3) { setMemoryHits([]); return; }
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      void searchMemories(q, 4, controller.signal).then((hits) => { if (!controller.signal.aborted) setMemoryHits(hits); });
+    }, 300);
+    return () => { window.clearTimeout(timer); controller.abort(); };
+  }, [query, memoryAllowed]);
+  const memoryCommands: Command[] = memoryHits.map((hit) => ({
+    id: `memory-${hit.id || hit.content.slice(0, 24)}`,
+    label: hit.content.replace(/\s+/g, " ").slice(0, 80),
+    description: "Memory",
+    action: () => { requestMemoryQuery(query.trim()); setActiveTab("memory"); close(); },
+  }));
+  const filtered = [...sessionCommands, ...commandMatches, ...settingsCommands, ...memoryCommands];
 
   useEffect(() => {
     setActiveIndex(0);
@@ -111,7 +140,7 @@ export function CommandPalette() {
             }
             if (e.key === "Enter") runActive();
           }}
-          placeholder="Search conversations or type a command…"
+          placeholder="Search conversations, settings, memories or type a command…"
           className="w-full px-4 py-3 bg-transparent text-text text-sm border-b border-border focus:outline-none placeholder-muted"
         />
         <div id="command-palette-options" className="max-h-80 overflow-y-auto py-1" role="listbox" aria-label="Commands">
@@ -129,7 +158,7 @@ export function CommandPalette() {
             </button>
           ))}
           {filtered.length === 0 && (
-            <p className="px-4 py-3 text-sm text-muted">No conversations or commands found</p>
+            <p className="px-4 py-3 text-sm text-muted">Nothing found in conversations, commands, settings or memories</p>
           )}
         </div>
       </div>

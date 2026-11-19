@@ -74,3 +74,33 @@ describe("command palette trigger", () => {
     expect(useStore.getState().commandPaletteOpen).toBe(true);
   });
 });
+
+describe("palette also searches settings sections and memories", () => {
+  it("jumps to a settings section by title or keyword", async () => {
+    const user = userEvent.setup();
+    useStore.setState({ commandPaletteOpen: true, activeTab: "chat" });
+    render(<CommandPalette />);
+    await user.type(screen.getByRole("textbox", { name: /Search conversations/ }), "gpu lanes");
+    await user.click(screen.getByRole("option", { name: /Settings: GPU lanes/ }));
+    expect(useStore.getState().activeTab).toBe("settings");
+    expect(useStore.getState().commandPaletteOpen).toBe(false);
+    const { consumePendingSettingsSection } = await import("../../lib/settings-sections");
+    expect(consumePendingSettingsSection()).toBe("GPU lanes");
+  });
+
+  it("offers matching memories after a pause and opens the Memory tab searched", async () => {
+    const memory = await import("../../lib/memory-search");
+    const spy = vi.spyOn(memory, "searchMemories").mockResolvedValue([{ id: "m1", content: "The staging database password rotates monthly" }]);
+    const user = userEvent.setup();
+    useStore.setState({ commandPaletteOpen: true, activeTab: "chat" });
+    render(<CommandPalette />);
+    await user.type(screen.getByRole("textbox", { name: /Search conversations/ }), "rotates");
+    const option = await screen.findByRole("option", { name: /staging database password/ });
+    expect(spy).toHaveBeenCalled();
+    expect(option.textContent).toContain("Memory");
+    await user.click(option);
+    expect(useStore.getState().activeTab).toBe("memory");
+    expect(memory.consumePendingMemoryQuery()).toBe("rotates");
+    spy.mockRestore();
+  });
+});

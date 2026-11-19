@@ -1,3 +1,4 @@
+import { Jargon } from "../shared/Jargon";
 import { useCallback, useEffect, useState } from "react";
 import { API_ENGINE_ID, ROUTING_ROWS, type RoutingConfig } from "../../../electron/routing-config";
 import { readGatewayModels } from "../layout/ModelPickerPopover";
@@ -129,7 +130,7 @@ export function GpuLanesSection() {
   return (
     <section id="settings-gpu-lanes" className="border border-border/60 rounded-xl overflow-hidden">
       <div className="px-4 py-2.5 bg-surface2/60 border-b border-border/40">
-        <h3 className="text-xs font-semibold uppercase tracking-wider text-muted">GPU lanes</h3>
+        <h3 className="text-xs font-semibold uppercase tracking-wider text-muted"><Jargon term="gpuLanes">GPU lanes</Jargon></h3>
       </div>
       <div className="p-4 space-y-4">
         <p className="text-xs text-muted">

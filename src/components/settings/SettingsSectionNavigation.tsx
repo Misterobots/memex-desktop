@@ -1,16 +1,12 @@
 import { useState } from "react";
+import { settingsSectionTitles } from "../../lib/settings-sections";
 
 export function settingsSectionId(title: string) {
   return `settings-${title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")}`;
 }
 
-export const SETTINGS_SECTIONS = [
-  "Identity", "Memex Code", "Appearance & layout", "Routing", "GPU lanes", "Local LLMs",
-  "Built-in Memex runtime", "PocketPal phone access", "Embeddings", "Model hosts", "Add or import a model",
-  "Model providers", "Development Tool Setup", "Permission Mode", "Workspace Roots",
-  "Hooks", "App", "Browser Extension", "Keyboard Shortcuts", "Skill Registry",
-  "MCP Bridge", "Homelab MCP servers", "decomp.wtf agents", "GitHub — Pull Requests",
-];
+/** Derived from the category metadata, so adding a section there adds it here. */
+export const SETTINGS_SECTIONS = settingsSectionTitles();
 
 export function SettingsSectionNavigation({ onSelectSection }: { onSelectSection?: (title: string) => void } = {}) {
   const [open, setOpen] = useState(false);

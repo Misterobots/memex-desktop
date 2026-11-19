@@ -1,3 +1,4 @@
+import { jargonText } from "../../lib/jargon";
 /**
  * SetupWizard — shown on first launch when AppConfig.wizardComplete is false, and
  * again when Settings calls `config.requireWizard()`.
@@ -98,11 +99,11 @@ function Step({
 // ---------------------------------------------------------------------------
 // Connection status line
 // ---------------------------------------------------------------------------
-function StatusLine({ label, ok, required, pending, pendingText }: { label: string; ok: boolean; required?: boolean; pending?: boolean; pendingText?: string }) {
+function StatusLine({ label, hint, ok, required, pending, pendingText }: { label: string; hint?: string; ok: boolean; required?: boolean; pending?: boolean; pendingText?: string }) {
   return (
     <div className="flex items-center gap-2 text-sm">
       <span className={`w-2 h-2 rounded-full flex-shrink-0 ${ok ? "bg-green" : required ? "bg-red" : "bg-faint"}`} />
-      <span className="font-mono text-text/80">{label}</span>
+      <span className="font-mono text-text/80" title={hint}>{label}</span>
       <span className={`ml-auto text-xs ${ok ? "text-green" : required && !pending ? "text-red" : "text-muted"}`}>
         {ok ? "connected" : pending ? pendingText ?? "starting" : required ? "not reachable" : "optional · offline"}
       </span>
@@ -1211,7 +1212,7 @@ export function SetupWizard({ onComplete, onSkip }: Props) {
             {health && (
               <div className="space-y-1.5 rounded-xl border border-border/40 bg-surface2/40 p-3">
                 <StatusLine label="agent_runtime" ok={health.agentRuntime === "connected"} required />
-                <StatusLine label="MemPalace"     ok={health.mempalace    === "connected"} />
+                <StatusLine label="MemPalace" hint={jargonText("mempalace")} ok={health.mempalace    === "connected"} />
                 <StatusLine label="Ollama"        ok={health.ollama       === "connected"} />
               </div>
             )}

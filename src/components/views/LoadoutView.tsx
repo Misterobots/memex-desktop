@@ -15,6 +15,7 @@
  * all equip transitions remain pure functions in src/lib/loadout.ts;
  * import/export stays gone (the 2026-10-02 pivot).
  */
+import { Jargon } from "../shared/Jargon";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { loadCatalog, itemUrl, type Catalog, type CatalogItem } from "../../lib/catalog";
 import {
@@ -380,7 +381,7 @@ export function LoadoutView({ build, onBuildChange, onBack }: LoadoutViewProps =
             </>
           ) : (
             <>
-              <div className="text-[9px] uppercase tracking-widest text-faint">Loadout</div>
+              <div className="text-[9px] uppercase tracking-widest text-faint"><Jargon term="loadout">Loadout</Jargon></div>
               <div className="text-sm font-semibold tracking-wide text-text">{profile?.name ?? "Build"}</div>
               {profile?.purpose && <div className="truncate text-[10px] text-muted">{profile.purpose}</div>}
             </>

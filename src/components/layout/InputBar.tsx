@@ -1,3 +1,5 @@
+import { friendlyErrorWithDetail } from "../../lib/friendly-errors";
+import { coordinatorResumeText, isCoordinatorResumeRequest, mergePrefill } from "../../lib/composer-prefill";
 import { Menu, MenuItem } from "../shared/Menu";
 import { useShallow } from "zustand/react/shallow";
 import { useRef, useState, useCallback, useEffect } from "react";
@@ -401,13 +403,7 @@ export function InputBar({ extraFlags = {}, lockMode, lockModeLabel, placeholder
   // Prefill never replaces what the user is typing: an empty composer takes the
   // text as before, a non-empty one gets it appended on a new paragraph.
   const applyPrefill = useCallback((incoming: string) => {
-    setText((current) => {
-      if (!current.trim() || current === incoming) return incoming;
-      if (current.includes(incoming)) return current;
-      return `${current.replace(/\s+$/, "")}
-
-${incoming}`;
-    });
+    setText((current) => mergePrefill(current, incoming));
     textareaRef.current?.focus();
   }, []);
 
@@ -421,12 +417,11 @@ ${incoming}`;
       const detail = (event as CustomEvent).detail;
       if (detail?.sessionId !== activeSession(experience, workspaceKey)?.id) return;
       setCoordinatorResume(detail);
-      setText(`Resume interrupted coordination ${detail.coordination_id}`);
-      textareaRef.current?.focus();
+      applyPrefill(coordinatorResumeText(detail.coordination_id));
     };
     window.addEventListener("chat:coordinator-resume", receive);
     return () => window.removeEventListener("chat:coordinator-resume", receive);
-  }, [experience, workspaceKey, activeSession]);
+  }, [experience, workspaceKey, activeSession, applyPrefill]);
 
   // Native quick-entry and capability-recovery cards hand off a proposed
   // follow-up through this event. Prefill rather than auto-send so the user
@@ -595,7 +590,7 @@ ${incoming}`;
     }
     const content = (override?.text ?? text).trim();
     if (!content || streaming || disabledReason) return;
-    const recoveryRequested = coordinatorResume?.sessionId === activeSession(experience, workspaceKey)?.id && content === `Resume interrupted coordination ${coordinatorResume?.coordination_id}` ? coordinatorResume : undefined;
+    const recoveryRequested = coordinatorResume?.sessionId === activeSession(experience, workspaceKey)?.id && isCoordinatorResumeRequest(content, coordinatorResume?.coordination_id) ? coordinatorResume : undefined;
     // Browser/dev mode has no durable desktop checkpoint to resolve a resume
     // request from, so it still requires the bar up front.
     if (!recoveryRequested && mode === "gauntlet" && !gauntletBar.trim() && !desktop()?.gauntlet) {
@@ -923,7 +918,7 @@ ${current}`);
         setStreaming(sessionId, false);
         // No event ever arrived, so this was a transport failure rather than a
         // run that went wrong: put the draft back and show why, inline.
-        if (!streamEstablished) restoreComposer(`${err.message}.`);
+        if (!streamEstablished) restoreComposer(`${friendlyErrorWithDetail(err.message)}.`);
         if (handoffId && bridge?.gauntlet) {
           void bridge.gauntlet.patch(handoffId, {
             nextAction: "The connection ended unexpectedly; refreshing durable coordinator status automatically before any resume is offered.",

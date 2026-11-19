@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { RunInspectorPanel } from "./RunInspectorPanel";
+import { RunInspectorPanel, nextInspectorTab } from "./RunInspectorPanel";
 import { ErrorNotice } from "./MessageBubble";
 
 type Win = { memex?: unknown };
@@ -44,5 +44,33 @@ describe("ErrorNotice", () => {
   it("shows no Details when the message is already plain", () => {
     render(<ErrorNotice raw="Error: Disk is full" />);
     expect(screen.queryByText("Details")).toBeNull();
+  });
+});
+
+describe("RunInspectorPanel tabs", () => {
+  it("exposes tablist/tab/tabpanel semantics and moves with the arrow keys", async () => {
+    bridge({ getRecent: vi.fn().mockResolvedValue([RUN]), getEvents: vi.fn().mockResolvedValue([]) });
+    render(<RunInspectorPanel runId="run-1" onClose={() => {}} />);
+    const list = await screen.findByRole("tablist", { name: "Run inspector" });
+    const tabs = screen.getAllByRole("tab");
+    expect(tabs.map((t) => t.textContent)).toEqual(["timeline", "graph", "artifacts", "payload"]);
+    expect(tabs[0].getAttribute("aria-selected")).toBe("true");
+    expect(tabs.map((t) => t.getAttribute("tabindex"))).toEqual(["0", "-1", "-1", "-1"]);
+    expect(screen.getByRole("tabpanel").getAttribute("aria-labelledby")).toBe(tabs[0].id);
+
+    fireEvent.keyDown(list, { key: "ArrowRight" });
+    expect(screen.getAllByRole("tab")[1].getAttribute("aria-selected")).toBe("true");
+    expect(screen.getByRole("tabpanel").getAttribute("aria-labelledby")).toBe(tabs[1].id);
+    fireEvent.keyDown(list, { key: "End" });
+    expect(screen.getAllByRole("tab")[3].getAttribute("aria-selected")).toBe("true");
+    fireEvent.keyDown(list, { key: "ArrowRight" });
+    expect(screen.getAllByRole("tab")[0].getAttribute("aria-selected")).toBe("true");
+    fireEvent.keyDown(list, { key: "ArrowLeft" });
+    expect(screen.getAllByRole("tab")[3].getAttribute("aria-selected")).toBe("true");
+  });
+
+  it("nextInspectorTab ignores unrelated keys", () => {
+    expect(nextInspectorTab("graph", "a")).toBeNull();
+    expect(nextInspectorTab("graph", "Home")).toBe("timeline");
   });
 });

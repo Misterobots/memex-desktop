@@ -20,6 +20,9 @@ function evidenceContext(entries: string[], maxChars: number): string {
   return selected.length ? `${header}\n\n${selected.join("\n\n")}\n\n${footer}` : "";
 }
 
+/** Sent by "Continue this response". Matches CONTINUE_PROMPT, so Code turns get their recovered workspace evidence. */
+export const CONTINUE_RESPONSE_PROMPT = "Continue.";
+
 export function isCodeContinuationPrompt(value: string): boolean {
   return CONTINUE_PROMPT.test(value.trim());
 }

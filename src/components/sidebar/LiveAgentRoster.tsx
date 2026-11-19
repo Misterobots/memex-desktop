@@ -1,3 +1,4 @@
+import { Jargon } from "../shared/Jargon";
 import type { MessageEvent } from "../../types/memex";
 
 type AgentState = "working" | "complete" | "failed" | "waiting";
@@ -71,7 +72,7 @@ export function LiveAgentRoster({ events, active }: { events: MessageEvent[]; ac
   };
   return <section aria-label="Pioneers" aria-live="polite" className="border-b border-border/60 px-3 py-3">
     <div className="mb-2 flex items-center justify-between">
-      <span className="text-[10px] font-medium uppercase tracking-wider text-faint">Pioneers</span>
+      <span className="text-[10px] font-medium uppercase tracking-wider text-faint"><Jargon term="pioneers">Pioneers</Jargon></span>
       {active && <span className="text-[10px] text-accent">Live</span>}
     </div>
     <div className="divide-y divide-border/50">

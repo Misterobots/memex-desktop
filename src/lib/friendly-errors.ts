@@ -105,3 +105,25 @@ export function friendlyErrorText(raw: string | null | undefined): string {
   const f = friendlyError(raw);
   return f.action ? `${f.message} ${f.action}` : f.message;
 }
+
+/** Only a recognised failure; null when nothing matched, so callers can keep unfamiliar text as it was. */
+export function knownFriendlyError(raw: string | null | undefined): FriendlyError | null {
+  const f = friendlyError(raw);
+  return f.kind === "unknown" ? null : f;
+}
+
+/** Plain-language wording followed by the original text in parentheses; an unrecognised error is returned unchanged. */
+export function friendlyErrorWithDetail(raw: string | null | undefined): string {
+  const f = knownFriendlyError(raw);
+  if (!f) return String(raw ?? "").replace(/^\s*(Error:\s*)+/i, "").trim();
+  return `${f.action ? `${f.message} ${f.action}` : f.message} (Details: ${f.detail})`;
+}
+
+/** An Error that carries its plain-language reading; `message` stays the raw text. */
+export type FriendlyStreamError = Error & { friendly: FriendlyError };
+
+export function withFriendly(err: Error): FriendlyStreamError {
+  const target = err as Partial<FriendlyStreamError>;
+  target.friendly = friendlyError(err.message);
+  return target as FriendlyStreamError;
+}

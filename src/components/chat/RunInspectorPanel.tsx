@@ -59,11 +59,24 @@ interface Props {
   onClose: () => void;
 }
 
+const INSPECTOR_TABS = ["timeline", "graph", "artifacts", "payload"] as const;
+type InspectorTab = (typeof INSPECTOR_TABS)[number];
+
+/** The tab an arrow/Home/End key moves to, or null for any other key. Wraps at both ends. */
+export function nextInspectorTab(current: InspectorTab, key: string): InspectorTab | null {
+  const i = INSPECTOR_TABS.indexOf(current);
+  if (key === "ArrowRight") return INSPECTOR_TABS[(i + 1) % INSPECTOR_TABS.length];
+  if (key === "ArrowLeft") return INSPECTOR_TABS[(i - 1 + INSPECTOR_TABS.length) % INSPECTOR_TABS.length];
+  if (key === "Home") return INSPECTOR_TABS[0];
+  if (key === "End") return INSPECTOR_TABS[INSPECTOR_TABS.length - 1];
+  return null;
+}
+
 export function RunInspectorPanel({ runId, onClose }: Props) {
   const [run,       setRun]       = useState<RunRecord | null>(null);
   const [events,    setEvents]    = useState<RunEvent[]>([]);
   const [artifs,    setArtifs]    = useState<ArtifactRecord[]>([]);
-  const [tab,       setTab]       = useState<"timeline" | "graph" | "payload" | "artifacts">("timeline");
+  const [tab,       setTab]       = useState<InspectorTab>("timeline");
   const [viewing,   setViewing]   = useState<ArtifactRecord | null>(null);
   // "loading" until the first read settles; "missing" when it answered without this run
   // (the list only reaches the 200 most recent runs); "failed" when the read itself threw.
@@ -211,12 +224,25 @@ export function RunInspectorPanel({ runId, onClose }: Props) {
             </div>
           )}
 
-          {/* Tab bar */}
-          <div className="flex border-b border-border/40 flex-shrink-0">
-            {(["timeline", "graph", "artifacts", "payload"] as const).map((t) => (
+          {/* Tab bar: roving tabindex, Left/Right/Home/End move and select */}
+          <div role="tablist" aria-label="Run inspector" className="flex border-b border-border/40 flex-shrink-0"
+            onKeyDown={(event) => {
+              const next = nextInspectorTab(tab, event.key);
+              if (!next) return;
+              event.preventDefault();
+              setTab(next);
+              document.getElementById(`run-inspector-tab-${next}`)?.focus();
+            }}>
+            {INSPECTOR_TABS.map((t) => (
               <button key={t}
+                id={`run-inspector-tab-${t}`}
+                role="tab"
+                type="button"
+                aria-selected={tab === t}
+                aria-controls="run-inspector-tabpanel"
+                tabIndex={tab === t ? 0 : -1}
                 onClick={() => setTab(t)}
-                className={`flex-1 py-1.5 text-[11px] capitalize transition-colors
+                className={`flex-1 py-1.5 text-[11px] capitalize transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent
                   ${tab === t ? "text-accent border-b border-accent" : "text-muted hover:text-text"}`}
               >
                 {t}{t === "artifacts" && artifs.length > 0 ? ` (${artifs.length})` : ""}
@@ -225,7 +251,7 @@ export function RunInspectorPanel({ runId, onClose }: Props) {
           </div>
 
           {/* Content */}
-          <div className="flex-1 overflow-y-auto">
+          <div id="run-inspector-tabpanel" role="tabpanel" aria-labelledby={`run-inspector-tab-${tab}`} className="flex-1 overflow-y-auto">
             {tab === "timeline" && (
               <ol className="py-2">
                 {events.map((e, i) => (

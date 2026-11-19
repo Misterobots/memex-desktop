@@ -1,3 +1,4 @@
+import { Jargon } from "../shared/Jargon";
 import { ModelThinking, thinkingText } from "../chat/ModelThinking";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ChatMessage, MessageEvent } from "../../types/memex";
@@ -516,7 +517,7 @@ function AgentDock({
     <button type="button" aria-label="Resize Agent Dock height" title="Drag to resize Agent Dock height" onPointerDown={onHeightResizeStart} className="absolute left-3 -top-1 z-20 h-2 w-[calc(100%-1.5rem)] touch-none cursor-ns-resize rounded hover:bg-accent/20 focus:outline-none focus:bg-accent/20" />
     <div className="mb-2 flex items-center gap-2">
       <span className={`h-2 w-2 rounded-full ${active ? "status-dot-active bg-accent" : "bg-emerald-400"}`} />
-      <span className="text-[12px] font-semibold text-text">Pioneers</span>
+      <span className="text-[12px] font-semibold text-text"><Jargon term="pioneers">Pioneers</Jargon></span>
       <span className="truncate text-[10.5px] text-faint">{activeCount} working{totalCount !== activeCount ? ` of ${totalCount}` : ""}</span>
       <div className="ml-auto flex items-center gap-1.5">
         <button type="button" onClick={onFullPanel} className="rounded-md border border-border/60 px-2 py-0.5 text-[10.5px] text-muted hover:bg-surface2 hover:text-text">Full panel</button>
@@ -741,7 +742,7 @@ export function PioneersView({
     <>
       <div className="flex shrink-0 items-center gap-2 border-b border-border/60 px-3 py-2">
         <span className={`h-2 w-2 shrink-0 rounded-full ${active ? "status-dot-active bg-accent" : "bg-emerald-400"}`} />
-        <span className="text-[12px] font-semibold text-text">Pioneers</span>
+        <span className="text-[12px] font-semibold text-text"><Jargon term="pioneers">Pioneers</Jargon></span>
         <span className="min-w-0 truncate text-[11px] text-faint">{phaseLabel(phase, workers)}</span>
         <div className="ml-auto flex shrink-0 items-center gap-1.5">
           <button type="button" onClick={() => setDockMode(true)} className="rounded-md border border-border/60 px-2 py-0.5 text-[10.5px] text-muted hover:bg-surface2 hover:text-text">

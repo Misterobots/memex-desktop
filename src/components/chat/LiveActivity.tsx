@@ -1,3 +1,4 @@
+import { knownFriendlyError } from "../../lib/friendly-errors";
 import { useEffect, useState } from "react";
 import type { MessageEvent } from "../../types/memex";
 import { CopyButton } from "./CopyButton";
@@ -198,7 +199,10 @@ export function LiveActivity({ events, active, waiting, verbose = false, brief =
             <ActivityGlyph tone={item.tone} />
             <div className="min-w-0">
               <p className={`break-words ${textClass}`}>{item.title}{item.actor && <span className="ml-1.5 text-[0.714rem] text-muted">{item.actor}</span>}</p>
-              {(verbose || item.tone === "issue") && item.detail && item.detail !== item.title && <p className={`mt-0.5 break-words ${detailClass}`}>{item.detail}</p>}
+              {(verbose || item.tone === "issue") && item.detail && item.detail !== item.title && (() => {
+                const friendly = item.tone === "issue" ? knownFriendlyError(item.detail) : null;
+                return <p className={`mt-0.5 break-words ${detailClass}`} title={friendly ? friendly.detail : undefined}>{friendly ? `${friendly.message}${friendly.action ? ` ${friendly.action}` : ""}` : item.detail}</p>;
+              })()}
             </div>
           </article>;
         })}

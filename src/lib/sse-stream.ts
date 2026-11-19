@@ -1,3 +1,4 @@
+import { withFriendly } from "./friendly-errors";
 import { getAgentRuntime } from "./runtime-urls";
 import { desktop }         from "./desktop";
 import { dropApprovals, pushApproval } from "./approvals";
@@ -186,7 +187,7 @@ export function streamChat(opts: StreamOptions): () => void {
   // (plan D3c; the old `?? "swarm"` fallback was load-bearing in SteeringCard).
   const resolvedModel = (opts.model ?? "").trim();
   if (!resolvedModel) {
-    opts.onError?.(new Error("No model selected. Memex will not send a placeholder model in its place — choose one in the model picker."));
+    opts.onError?.(withFriendly(new Error("No model selected. Memex will not send a placeholder model in its place — choose one in the model picker.")));
     opts.onDone?.();
     return () => {};
   }
@@ -403,7 +404,7 @@ For your own tool calls (read_file, edit_file, write_file, run_command), always 
         // approval bridge failure must surface: the backend is waiting on the
         // decision and silently swallowing this would leave the stream hung.
         if (approvalEvent) {
-          opts.onError(error instanceof Error ? error : new Error("Approval bridge failed"));
+          opts.onError(withFriendly(error instanceof Error ? error : new Error("Approval bridge failed")));
         }
       }
     }
@@ -426,7 +427,7 @@ For your own tool calls (read_file, edit_file, write_file, run_command), always 
       recordRunEvent("status", { type: "stream_summary", chunks: generationChunks, characters: generationChars, longestGapMs: longestGenerationGapMs, outcome: "error" });
       recordRunEvent("error", { message: error.message });
       if (runId) bridge.runs?.end(runId, "error");
-      opts.onError(error);
+      opts.onError(withFriendly(error));
     };
     const finishSuccessfully = () => {
       if (streamEnded) return;
@@ -534,7 +535,7 @@ For your own tool calls (read_file, edit_file, write_file, run_command), always 
       if (err.name !== "AbortError") {
         recordRunEvent("error", { message: err instanceof Error ? err.message : String(err) });
         if (runId) bridge?.runs?.end(runId, "error");
-        opts.onError(err);
+        opts.onError(withFriendly(err instanceof Error ? err : new Error(String(err))));
       } else {
         if (runId) bridge?.runs?.end(runId, "cancelled");
       }

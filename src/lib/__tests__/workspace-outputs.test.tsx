@@ -145,6 +145,13 @@ describe("workspace output delivery", () => {
     expect(markup).toContain("Checking the project requirements");
     expect(markup).not.toContain("border-pink-400/60");
   });
+  it("shows a failure line in plain words with the raw text kept as a tooltip", () => {
+    const events = [{ type: "status", content: "Request failed: ECONNRESET while contacting the model", data: { type: "progress" } } as any];
+    const { container } = render(<LiveActivity events={events} active={false} waiting={false} />);
+    const line = Array.from(container.querySelectorAll("p")).find((p) => p.textContent?.includes("couldn't reach its runtime"));
+    expect(line).toBeTruthy();
+    expect(line!.getAttribute("title")).toBe("Request failed: ECONNRESET while contacting the model");
+  });
   it("shows actual tool input and output after expanding the framed tool record", async () => {
     const toolEvents = [
       normalizeSSEDelta({ type: "tool_start", content: "", tool_name: "run_command", tool_call_id: "call-1", tool_input: { command: "npm test", cwd: "/workspace" } })!,
@@ -217,8 +224,9 @@ describe("workspace output delivery", () => {
       id: "user-message", role: "user", content: "Keep this request", mode: "chat", timestamp: 0, events: [],
     }} />);
     expect(markup).toContain('aria-label="Copy message"');
-    expect(markup).toContain('aria-label="Edit message"');
-    expect(markup).toContain('aria-label="Resubmit message"');
+    expect(markup).toContain('aria-label="Reuse message"');
+    expect(markup).not.toContain('aria-label="Edit message"');
+    expect(markup).not.toContain('aria-label="Resubmit message"');
     expect(markup).toContain("group-focus-within:opacity-100");
   });
   it("makes file-only references explicit instead of inventing a link", () => {

@@ -7,6 +7,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getMempalace } from "../../lib/runtime-urls";
 import { apiFetch } from "../../lib/api-fetch";
+import { consumePendingMemoryQuery } from "../../lib/memory-search";
 
 // ---------------------------------------------------------------------------
 // Types (matches MemPalace API)
@@ -185,6 +186,12 @@ export function MemoryView() {
   }, []);
 
   useEffect(() => { void loadStats(); void loadHealth(); }, [loadHealth, loadStats]);
+
+  // A memory picked in the command palette opens here already searched.
+  useEffect(() => {
+    const pending = consumePendingMemoryQuery();
+    if (pending) { setQuery(pending); void search(pending); }
+  }, [search]);
 
   const deleteMemory = async (id: string) => {
     try {
