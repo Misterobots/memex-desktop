@@ -445,3 +445,23 @@ describe("ModelProviders — choosing which gateway models are offered", () => {
     expect(screen.getByText("2 offered")).toBeTruthy();
   });
 });
+
+describe("Disconnect is confirmed", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it("deletes the stored key only after the user confirms, and names the provider", async () => {
+    const disconnect = vi.fn().mockResolvedValue({ ok: true, detail: "nvidia disconnected." });
+    stubBridge({ catalog: async () => CATALOG, disconnect });
+    render(<ModelProviders />);
+    await waitFor(() => expect(screen.getByText("NVIDIA NIM")).toBeTruthy());
+
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    fireEvent.click(screen.getByRole("button", { name: /^disconnect$/i }));
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining("nvidia"));
+    expect(disconnect).not.toHaveBeenCalled();
+
+    confirm.mockReturnValue(true);
+    fireEvent.click(screen.getByRole("button", { name: /^disconnect$/i }));
+    await waitFor(() => expect(disconnect).toHaveBeenCalledWith("nvidia"));
+  });
+});

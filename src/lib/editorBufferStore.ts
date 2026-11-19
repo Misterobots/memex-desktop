@@ -78,6 +78,29 @@ export function clearEditorBuffer(path: string): boolean {
   }
 }
 
+/** Paths that currently hold unsaved edits (in memory or in a recovery record). Records exist only while a buffer differs from disk. */
+export function dirtyEditorPaths(): string[] {
+  const paths = new Set(buffers.keys());
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k?.startsWith(prefix)) paths.add(decodeURIComponent(k.slice(prefix.length)));
+    }
+  } catch { /* storage unavailable: memory map only */ }
+  return [...paths];
+}
+
+/**
+ * Gate for deliberate page reloads. Unsaved edits survive only as recovery copies,
+ * so confirm before discarding the live editor session. True means go ahead.
+ */
+export function confirmReloadWithUnsavedEdits(confirm: (message: string) => boolean = (m) => window.confirm(m)): boolean {
+  const dirty = dirtyEditorPaths();
+  if (!dirty.length) return true;
+  const names = dirty.slice(0, 3).map((p) => p.split("/").pop() || p).join(", ");
+  return confirm(`${dirty.length} file${dirty.length === 1 ? " has" : "s have"} unsaved edits (${names}${dirty.length > 3 ? ", …" : ""}). Reloading closes the editor; a recovery copy is kept, but unsaved changes are not written to the file. Reload anyway?`);
+}
+
 /** Test-only memory reset; durable records intentionally survive. */
 export function clearEditorBuffers(): void {
   buffers.clear();

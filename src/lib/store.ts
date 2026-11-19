@@ -314,6 +314,8 @@ interface AppState {
   setActiveSession: (id: string, experience?: ExperienceId) => void;
   deleteSession: (id: string) => void;
   addMessage: (sessionId: string, msg: ChatMessage) => void;
+  /** Drop messages by id (e.g. a send that failed before the run started). */
+  removeMessages: (sessionId: string, ids: string[]) => void;
   mergeRemoteSessions: (remote: Session[]) => void;
   appendEvent: (sessionId: string, msgId: string, event: MessageEvent) => void;
   appendEvents: (sessionId: string, msgId: string, events: MessageEvent[]) => void;
@@ -479,6 +481,15 @@ export const useStore = create<AppState>()(
           return { sessions, activeSessionIds };
         });
       },
+
+      removeMessages: (sessionId, ids) =>
+        set((s) => ({
+          sessions: s.sessions.map((sess) =>
+            sess.id === sessionId && sess.messages.some((m) => ids.includes(m.id))
+              ? { ...sess, messages: sess.messages.filter((m) => !ids.includes(m.id)), updatedAt: Date.now() }
+              : sess
+          ),
+        })),
 
       addMessage: (sessionId, msg) =>
         set((s) => ({

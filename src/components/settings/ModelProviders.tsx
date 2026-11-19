@@ -215,6 +215,7 @@ export function ModelProviders() {
 
   const disconnect = async (provider: string) => {
     if (!bridge?.providers?.disconnect) return;
+    if (!window.confirm(`Disconnect ${provider}? Its stored API key is deleted and cannot be shown again; you will need to paste it in again to reconnect.`)) return;
     setBusy(true);
     setResult(null);
     try {

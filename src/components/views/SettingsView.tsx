@@ -1,5 +1,5 @@
 import { useShallow } from "zustand/react/shallow";
-import { useEffect, useState, useCallback, useMemo, useRef } from "react";
+import { createContext, useContext, useId, useEffect, useState, useCallback, useMemo, useRef } from "react";
 import { requestSandbox } from "../shared/SandboxSetup";
 import { desktop, type RuntimeProfile, type ShortcutConfig } from "../../lib/desktop";
 import { useStore } from "../../lib/store";
@@ -31,6 +31,7 @@ import { EmbedderChoice } from "../settings/EmbedderChoice";
 import { PocketPalBridge } from "../settings/PocketPalBridge";
 import { ExternalMcpServers } from "../settings/ExternalMcpServers";
 import { UserPermissionsView } from "./UserPermissionsView";
+import { confirmReloadWithUnsavedEdits } from "../../lib/editorBufferStore";
 import { IDENTITY_CHANGED_EVENT, getMyPermissions } from "../../lib/user-permissions";
 
 // ---------------------------------------------------------------------------
@@ -137,6 +138,8 @@ export function categoryForSectionTitle(title: string): SettingsCategoryId {
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
+const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
+
 function Section({ title, categoryBadge, children }: {
   title: string;
   categoryBadge?: string;
@@ -157,40 +160,57 @@ function Section({ title, categoryBadge, children }: {
   );
 }
 
+/** Lets a control inside a Row take the row's visible label as its accessible name. */
+const RowLabelContext = createContext<string | undefined>(undefined);
+
 function Row({ label, children }: { label: string; children: React.ReactNode }) {
+  const labelId = useId();
   return (
-    <div className="flex items-start justify-between gap-4">
-      <span className="text-sm text-text/80 pt-0.5 min-w-[140px]">{label}</span>
-      <div className="flex-1">{children}</div>
-    </div>
+    <RowLabelContext.Provider value={labelId}>
+      <div className="flex items-start justify-between gap-4">
+        <span id={labelId} className="text-sm text-text/80 pt-0.5 min-w-[140px]">{label}</span>
+        <div className="flex-1">{children}</div>
+      </div>
+    </RowLabelContext.Provider>
   );
 }
 
-function Input({ value, onChange, placeholder, error, className = "" }: {
+function Input({ value, onChange, placeholder, error, className = "", label, type }: {
   value: string; onChange: (v: string) => void;
-  placeholder?: string; error?: string; className?: string;
+  placeholder?: string; error?: string; className?: string; label?: string; type?: string;
 }) {
+  const rowLabel = useContext(RowLabelContext);
+  const errorId = useId();
   return (
     <div>
       <input
+        type={type}
         value={value}
         onChange={(e) => onChange(e.target.value)}
         placeholder={placeholder}
+        aria-label={label ?? (rowLabel ? undefined : placeholder)}
+        aria-labelledby={label ? undefined : rowLabel}
+        aria-invalid={error ? true : undefined}
+        aria-describedby={error ? errorId : undefined}
         className={`w-full px-3 py-1.5 rounded-lg bg-surface2 border text-sm text-text
           focus:outline-none focus:ring-1 focus:ring-accent/60
           ${error ? "border-red-500/60" : "border-border/60"}
           ${className}`}
       />
-      {error && <p className="mt-1 text-xs text-red-400">{error}</p>}
+      {error && <p id={errorId} className="mt-1 text-xs text-red-400">{error}</p>}
     </div>
   );
 }
 
-function Toggle({ checked, onChange }: { checked: boolean; onChange: (v: boolean) => void }) {
+function Toggle({ checked, onChange, label }: { checked: boolean; onChange: (v: boolean) => void; label?: string }) {
+  const rowLabel = useContext(RowLabelContext);
   return (
     <button
+      type="button"
       role="switch"
       aria-checked={checked}
+      aria-label={label}
+      aria-labelledby={label ? undefined : rowLabel}
       onClick={() => onChange(!checked)}
       className={`w-10 h-5.5 rounded-full transition-colors flex-shrink-0 relative
         ${checked ? "bg-accent" : "bg-surface2 border border-border/60"}`}
@@ -523,6 +543,7 @@ function AppearanceLayoutSection({ categoryBadge }: { categoryBadge?: string } =
     const keys = Object.keys(window.localStorage);
     keys.filter((key) => key.startsWith("memex.layout.")).forEach((key) => window.localStorage.removeItem(key));
     setResetNotice("Saved panel sizes reset. Reloading…");
+    if (!confirmReloadWithUnsavedEdits()) { setResetNotice("Saved panel sizes reset. Reload the app to apply."); return; }
     window.setTimeout(() => window.location.reload(), 150);
   };
 
@@ -1043,6 +1064,8 @@ function ProfileEditor({
             value={key}
             onChange={(e) => setKey(e.target.value)}
             placeholder="API key"
+            aria-label="API key"
+            autoComplete="off"
             className="w-full px-3 py-1.5 rounded-lg bg-surface2 border border-border/60 text-sm text-text
               focus:outline-none focus:ring-1 focus:ring-accent/60"
           />
@@ -1138,6 +1161,7 @@ export function SettingsView() {
 
   // ── App ───────────────────────────────────────────────────────────────────
   const [autoStart,        setAutoStart]       = useState(false);
+  const [settingsError,    setSettingsError]   = useState("");
   const [updaterStatus,    setUpdaterStatus]   = useState<string>("—");
   const [updateState,      setUpdateState]      = useState<"checking"|"available"|"downloading"|"ready"|"current"|"error">("checking");
   const [appVersion,       setAppVersion]       = useState<string>("—");
@@ -1154,30 +1178,34 @@ export function SettingsView() {
 
   const load = useCallback(async () => {
     if (!bridge) return;
-    const [all, active] = await Promise.all([
-      bridge.config.getAll(),
-      bridge.config.getActive(),
-    ]);
-    setProfiles(all);
-    setActiveProfileId(active.id);
+    try {
+      const [all, active] = await Promise.all([
+        bridge.config.getAll(),
+        bridge.config.getActive(),
+      ]);
+      setProfiles(all);
+      setActiveProfileId(active.id);
 
-    const policy = await bridge.workspace.getPolicy();
-    setPermMode(policy.mode as "trusted"|"workspace"|"ask");
-    setWorkspaceRoots(policy.roots);
+      const policy = await bridge.workspace.getPolicy();
+      setPermMode(policy.mode as "trusted"|"workspace"|"ask");
+      setWorkspaceRoots(policy.roots);
 
-    const as = await bridge.autoStart.get();
-    setAutoStart(as);
+      const as = await bridge.autoStart.get();
+      setAutoStart(as);
 
-    const ids = await bridge.browser.getExtensionIds();
-    setExtensionIds(ids);
+      const ids = await bridge.browser.getExtensionIds();
+      setExtensionIds(ids);
 
-    setShortcuts(await bridge.shortcuts.get());
-    const [update, version] = await Promise.all([bridge.updater.getStatus(), bridge.version()]);
-    setUpdaterStatus(formatUpdaterStatus(update));
-    setUpdateState(update.state);
-    setAppVersion(version);
-    setCadBridge(await bridge.cadPrint.getBridgeConfig());
-    setHarnessStatus(await bridge.harness.status());
+      setShortcuts(await bridge.shortcuts.get());
+      const [update, version] = await Promise.all([bridge.updater.getStatus(), bridge.version()]);
+      setUpdaterStatus(formatUpdaterStatus(update));
+      setUpdateState(update.state);
+      setAppVersion(version);
+      setCadBridge(await bridge.cadPrint.getBridgeConfig());
+      setHarnessStatus(await bridge.harness.status());
+    } catch (err) {
+      setSettingsError(`Could not load all settings, so some values shown are defaults and may not reflect what is enforced: ${errorText(err)}`);
+    }
   }, [bridge]);
 
   const updateShortcut = async (key: keyof ShortcutConfig, value: string) => {
@@ -1194,8 +1222,15 @@ export function SettingsView() {
 
   // ── Profile actions ───────────────────────────────────────────────────────
   const handleActivate = async (id: string) => {
-    await bridge?.config.setActive(id);
+    const previous = activeProfileId;
     setActiveProfileId(id);
+    try {
+      await bridge?.config.setActive(id);
+      setSettingsError("");
+    } catch (err) {
+      setActiveProfileId(previous);
+      setSettingsError(`Could not switch the active profile: ${errorText(err)}`);
+    }
   };
 
   const handleSaveProfile = async (p: Partial<RuntimeProfile>) => {
@@ -1208,6 +1243,14 @@ export function SettingsView() {
   };
 
   const handleDeleteProfile = async (id: string) => {
+    const target = profiles.find((x) => x.id === id);
+    const wasActive = activeProfileId === id;
+    const fallback = profiles.find((x) => x.id !== id);
+    const label = target?.name ?? id;
+    const message = wasActive
+      ? `Remove “${label}”? It is the ACTIVE profile and its stored API key is deleted too. Memex will switch to ${fallback ? `“${fallback.name}”` : "no profile"}, so new requests go there instead. This cannot be undone.`
+      : `Remove “${label}”? Its stored API key is deleted too. This cannot be undone.`;
+    if (!window.confirm(message)) return;
     await bridge?.config.delete(id);
     const all = await bridge?.config.getAll() ?? [];
     setProfiles(all);
@@ -1216,17 +1259,29 @@ export function SettingsView() {
 
   // ── Permission mode ───────────────────────────────────────────────────────
   const handlePermMode = async (mode: "trusted"|"workspace"|"ask") => {
+    const previous = permMode;
     setPermMode(mode);
-    await bridge?.workspace.setPolicy({ mode });
+    try {
+      await bridge?.workspace.setPolicy({ mode });
+      setSettingsError("");
+    } catch (err) {
+      setPermMode(previous);
+      setSettingsError(`Permission mode was not changed (still "${previous}"): ${errorText(err)}`);
+    }
   };
 
   // ── Workspace roots ───────────────────────────────────────────────────────
   const handleAddRoot = async () => {
     if (!newRoot.trim() || !bridge) return;
-    await bridge.workspace.addRoot(newRoot.trim());
-    const policy = await bridge.workspace.getPolicy();
-    setWorkspaceRoots(policy.roots);
-    setNewRoot("");
+    try {
+      await bridge.workspace.addRoot(newRoot.trim());
+      const policy = await bridge.workspace.getPolicy();
+      setWorkspaceRoots(policy.roots);
+      setNewRoot("");
+      setSettingsError("");
+    } catch (err) {
+      setSettingsError(`Could not add the workspace root: ${errorText(err)}`);
+    }
   };
 
   const handlePickRoot = async () => {
@@ -1492,6 +1547,12 @@ export function SettingsView() {
               </div>
             )}
 
+            {settingsError && (
+              <div role="alert" data-testid="settings-error" className="rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-sm text-red-300">
+                {settingsError}
+              </div>
+            )}
+
             {/* ── Account & Access ── */}
             {sectionVisible("Identity") && <IdentitySection categoryBadge={badgeFor("Identity")} />}
             {sectionVisible("User permissions (administrator)") && <AdminSection categoryBadge={badgeFor("User permissions (administrator)")} />}
@@ -1506,8 +1567,15 @@ export function SettingsView() {
                 </Row>
                 <Row label="Launch at login">
                   <Toggle checked={autoStart} onChange={async (v) => {
+                    const previous = autoStart;
                     setAutoStart(v);
-                    await bridge.autoStart.set(v);
+                    try {
+                      await bridge.autoStart.set(v);
+                      setSettingsError("");
+                    } catch (err) {
+                      setAutoStart(previous);
+                      setSettingsError(`Launch at login was not changed: ${errorText(err)}`);
+                    }
                   }} />
                 </Row>
                 <Row label="Updates">
@@ -1630,7 +1698,7 @@ export function SettingsView() {
                       <div className="text-sm text-text/90">Start Memex's own agent runtime on this PC</div>
                       <p className="mt-0.5 text-xs text-muted">The runtime is the service that takes your chats and tool requests and sends them to models. Turning this on launches one bundled with the app, reachable only from this computer. Turning it off goes back to whichever profile you have selected — your saved profiles are never edited.</p>
                     </div>
-                    <Toggle checked={harnessStatus.state !== "disabled"} onChange={(enabled) => void setManagedHarness(enabled)} />
+                    <Toggle label="Start Memex's own agent runtime on this PC" checked={harnessStatus.state !== "disabled"} onChange={(enabled) => void setManagedHarness(enabled)} />
                   </div>
                   {harnessBusy && <p role="status" className="text-xs text-muted">Starting or stopping the local runtime…</p>}
                   {harnessStatus.state === "ready" && <p role="status" className="text-xs text-accent">Running locally at {harnessStatus.baseUrl}.</p>}
@@ -1660,6 +1728,7 @@ export function SettingsView() {
                 </p>
                 <button
                   onClick={async () => {
+                    if (!confirmReloadWithUnsavedEdits()) return;
                     await bridge.config.requireWizard();
                     window.location.reload();
                   }}
@@ -1728,6 +1797,7 @@ export function SettingsView() {
                     value={newRoot}
                     onChange={setNewRoot}
                     placeholder="/path/to/workspace"
+                    label="Workspace root path"
                     className="flex-1"
                   />
                   <button
@@ -1802,6 +1872,7 @@ export function SettingsView() {
                     value={newExtId}
                     onChange={(v) => { setNewExtId(v); setExtIdError(""); }}
                     placeholder="abcdefghijklmnopqrstuvwxyzabcdef"
+                    label="Extension ID"
                     error={extIdError}
                   />
                   <button

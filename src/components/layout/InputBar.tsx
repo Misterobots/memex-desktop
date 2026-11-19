@@ -1,3 +1,4 @@
+import { Menu, MenuItem } from "../shared/Menu";
 import { useShallow } from "zustand/react/shallow";
 import { useRef, useState, useCallback, useEffect } from "react";
 import { defaultRunPreferences, sessionScopeKey, useStore } from "../../lib/store";
@@ -20,6 +21,8 @@ import { ModelPickerPopover } from "./ModelPickerPopover";
 import { ContextMeter } from "./ContextMeter";
 import { RunControls } from "../chat/VerbosityControl";
 import { RunStatusBar } from "../chat/RunStatusBar";
+import { ApprovalPanel } from "./ApprovalPanel";
+import { approvalsForSession, useApprovals } from "../../lib/approvals";
 import { loadMidRunAction, saveMidRunAction, sendSteer, type MidRunAction } from "../../lib/dev-steer-api";
 
 /** General conversation intentionally excludes production-only Gauntlet work. */
@@ -261,6 +264,7 @@ export function InputBar({ extraFlags = {}, lockMode, lockModeLabel, placeholder
   const [attachmentNotice, setAttachmentNotice] = useState("");
   const [gauntletBar, setGauntletBar] = useState("");
   const [gauntletError, setGauntletError] = useState("");
+  const [sendError, setSendError] = useState("");
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const modeRef = useRef<HTMLDivElement>(null);
   const plusMenuRef = useRef<HTMLDivElement>(null);
@@ -329,6 +333,10 @@ export function InputBar({ extraFlags = {}, lockMode, lockModeLabel, placeholder
       }
     }
   }, [streaming, currentSessionId]);
+  // Tool approvals waiting on the user replace the text box; the draft stays in `text`.
+  const allApprovals = useApprovals((s) => s.items);
+  const pendingApprovals = approvalsForSession(allApprovals, currentSessionId);
+  const waitingApproval = pendingApprovals.find((a) => a.status !== "expired");
   const runStatusEvents = useStore((s) => {
     const last = s.activeSession?.(experience, workspaceKey)?.messages.at(-1);
     return last?.role === "assistant" ? last.events : undefined;
@@ -390,11 +398,23 @@ export function InputBar({ extraFlags = {}, lockMode, lockModeLabel, placeholder
   // synchronous layout of the whole conversation on every keystroke, so typing
   // slowed down in proportion to how long the open conversation was.
 
+  // Prefill never replaces what the user is typing: an empty composer takes the
+  // text as before, a non-empty one gets it appended on a new paragraph.
+  const applyPrefill = useCallback((incoming: string) => {
+    setText((current) => {
+      if (!current.trim() || current === incoming) return incoming;
+      if (current.includes(incoming)) return current;
+      return `${current.replace(/\s+$/, "")}
+
+${incoming}`;
+    });
+    textareaRef.current?.focus();
+  }, []);
+
   useEffect(() => {
     if (!prefillText) return;
-    setText(prefillText);
-    textareaRef.current?.focus();
-  }, [prefillText]);
+    applyPrefill(prefillText);
+  }, [prefillText, applyPrefill]);
 
   useEffect(() => {
     const receive = (event: Event) => {
@@ -415,12 +435,11 @@ export function InputBar({ extraFlags = {}, lockMode, lockModeLabel, placeholder
     const receivePrefill = (event: Event) => {
       const detail = (event as CustomEvent<unknown>).detail;
       if (typeof detail !== "string" || !detail.trim()) return;
-      setText(detail);
-      textareaRef.current?.focus();
+      applyPrefill(detail);
     };
     window.addEventListener("chat:prefill", receivePrefill);
     return () => window.removeEventListener("chat:prefill", receivePrefill);
-  }, []);
+  }, [applyPrefill]);
 
   useEffect(() => {
     if (!modeOpen) return;
@@ -602,6 +621,30 @@ export function InputBar({ extraFlags = {}, lockMode, lockModeLabel, placeholder
 
     const outgoingAttachments = override ? [] : attachmentPayloads(attachments);
     const attachmentMetadata = outgoingAttachments.map(({ name, mimeType, size }) => ({ name, mimeType, size }));
+    // Everything the clear below removes, so a send that never reaches the
+    // model can hand it all back. Anything typed since is kept and the failed
+    // draft goes ahead of it.
+    const snapshot = override ? null : { text, attachments, gauntletBar };
+    const userMessageId = `msg-${Date.now()}-u`;
+    const assistantId = `msg-${Date.now()}-a`;
+    const restoreComposer = (reason: string) => {
+      // The turn never started, so drop the optimistic user message and the
+      // error-bearing reply: the restored draft will be sent again and would
+      // otherwise duplicate the user message in the transcript.
+      useStore.getState().removeMessages(sessionId, [userMessageId, assistantId]);
+      syncSessionById(sessionId);
+      setSendError(`Message not sent: ${reason}${snapshot ? " Your draft and attachments were restored." : ""}`);
+      if (!snapshot) return;
+      setText((current) => !current.trim() ? snapshot.text : current.includes(snapshot.text) ? current : `${snapshot.text.replace(/\s+$/, "")}
+
+${current}`);
+      setAttachments((current) => {
+        const ids = new Set(current.map((item) => item.id));
+        return [...snapshot.attachments.filter((item) => !ids.has(item.id)), ...current];
+      });
+      setGauntletBar((current) => current.trim() ? current : snapshot.gauntletBar);
+    };
+    setSendError("");
     if (!override) {
       useStore.getState().clearWorkspaceDraft(draftKey);
       useStore.getState().clearWorkspaceDraft(gauntletDraftKey);
@@ -616,12 +659,11 @@ export function InputBar({ extraFlags = {}, lockMode, lockModeLabel, placeholder
     setModeNotice("");
 
     addMessage(sessionId, {
-      id: `msg-${Date.now()}-u`, role: "user", content,
+      id: userMessageId, role: "user", content,
       ...(attachmentMetadata.length ? { attachments: attachmentMetadata } : {}),
       events: [], timestamp: Date.now(), mode,
     } as ChatMessage);
 
-    const assistantId = `msg-${Date.now()}-a`;
     addMessage(sessionId, {
       id: assistantId, role: "assistant", content: "",
       events: [], timestamp: Date.now(), mode,
@@ -649,6 +691,7 @@ export function InputBar({ extraFlags = {}, lockMode, lockModeLabel, placeholder
 
     let accumulated = "";
     let streamFinished = false;
+    let streamEstablished = false;
     let needsTurnBreak = false;
     // SSE often yields many tiny token/activity deltas. Applying each delta to
     // Zustand re-copies the session/message arrays and serializes persisted
@@ -710,49 +753,63 @@ export function InputBar({ extraFlags = {}, lockMode, lockModeLabel, placeholder
     let handoffId: string | undefined;
     let handoffPacket: GauntletHandoff | null = null;
     const bridge = desktop();
-    if (!recoveryRequested && mode === "gauntlet" && bridge?.gauntlet) {
-      const mentionedId = content.match(/Resume Gauntlet checkpoint\s+([\w-]+)/i)?.[1];
-      const continuationText = content.replace(/^\s*start\s+fresh\s*[:,-]?\s*/i, "").trim() || content;
-      const sessionPackets = await bridge.gauntlet.forSession(sessionId);
-      const startFresh = /\bstart\s+fresh\b/i.test(content);
-      const stopped = sessionPackets.find((candidate) => candidate.status === "cancelled") ?? null;
-      const previous = mentionedId
-        ? await bridge.gauntlet.get(mentionedId)
-        : startFresh ? null
-        : stopped ?? (/\bresume\b/i.test(content) ? sessionPackets.find((candidate) => candidate.status === "ready" || candidate.status === "accepted") ?? null : null);
-      if (!previous && !gauntletBar.trim()) {
-        setText(content);
-        setGauntletError("Choose a named, fetchable reference for the quality bar before starting the Gauntlet.");
-        return;
+    let roleSetup: [Awaited<ReturnType<typeof runRoleModels>>, Awaited<ReturnType<typeof runRoleRoutes>>] = [{}, {}];
+    try {
+      if (!recoveryRequested && mode === "gauntlet" && bridge?.gauntlet) {
+        const mentionedId = content.match(/Resume Gauntlet checkpoint\s+([\w-]+)/i)?.[1];
+        const continuationText = content.replace(/^\s*start\s+fresh\s*[:,-]?\s*/i, "").trim() || content;
+        const sessionPackets = await bridge.gauntlet.forSession(sessionId);
+        const startFresh = /\bstart\s+fresh\b/i.test(content);
+        const stopped = sessionPackets.find((candidate) => candidate.status === "cancelled") ?? null;
+        const previous = mentionedId
+          ? await bridge.gauntlet.get(mentionedId)
+          : startFresh ? null
+          : stopped ?? (/\bresume\b/i.test(content) ? sessionPackets.find((candidate) => candidate.status === "ready" || candidate.status === "accepted") ?? null : null);
+        if (!previous && !gauntletBar.trim()) {
+          setGauntletError("Choose a named, fetchable reference for the quality bar before starting the Gauntlet.");
+          if (override) setText(content);
+          restoreComposer("the Gauntlet needs a quality bar.");
+          return;
+        }
+        const created = previous && (previous.status === "cancelled" || previous.status === "needs_input")
+          ? await bridge.gauntlet.resume(previous.id, content) ?? previous
+          : previous ?? await bridge.gauntlet.create({
+          sessionId, workspaceKey, role: "coordinator", goal: continuationText, qualityBar: gauntletBar.trim(),
+          effort: { model: selectedModel, outputDetail: runPreferences.outputDetail, reasoningSummary: runPreferences.reasoningSummary, reasoningEffort: runPreferences.reasoningEffort },
+        });
+        // Coordinator ownership is bookkeeping for durable recovery, not a
+        // decision the user should have to make before their requested work can
+        // start.  Record it as soon as a new desktop checkpoint exists.
+        const packet = !previous && created.status === "ready"
+          ? await bridge.gauntlet.accept(created.id, "desktop coordinator") ?? created
+          : created;
+        handoffId = packet.id;
+        handoffPacket = packet;
+        appendEvent(sessionId, assistantId, {
+          type: "status",
+            content: previous
+              ? `Resumed Gauntlet checkpoint ${packet.id.slice(0, 8)} — your added context is attached to the preserved original goal, quality bar, and effort policy.`
+              : `Gauntlet checkpoint ${packet.id.slice(0, 8)} saved — coordinator ownership, goal, quality bar, and effort policy are preserved locally.`,
+          receivedAt: Date.now(), data: { type: "gauntlet_checkpoint", handoffId: packet.id },
+        });
+        syncSession();
       }
-      const created = previous && (previous.status === "cancelled" || previous.status === "needs_input")
-        ? await bridge.gauntlet.resume(previous.id, content) ?? previous
-        : previous ?? await bridge.gauntlet.create({
-        sessionId, workspaceKey, role: "coordinator", goal: continuationText, qualityBar: gauntletBar.trim(),
-        effort: { model: selectedModel, outputDetail: runPreferences.outputDetail, reasoningSummary: runPreferences.reasoningSummary, reasoningEffort: runPreferences.reasoningEffort },
-      });
-      // Coordinator ownership is bookkeeping for durable recovery, not a
-      // decision the user should have to make before their requested work can
-      // start.  Record it as soon as a new desktop checkpoint exists.
-      const packet = !previous && created.status === "ready"
-        ? await bridge.gauntlet.accept(created.id, "desktop coordinator") ?? created
-        : created;
-      handoffId = packet.id;
-      handoffPacket = packet;
-      appendEvent(sessionId, assistantId, {
-        type: "status",
-          content: previous
-            ? `Resumed Gauntlet checkpoint ${packet.id.slice(0, 8)} — your added context is attached to the preserved original goal, quality bar, and effort policy.`
-            : `Gauntlet checkpoint ${packet.id.slice(0, 8)} saved — coordinator ownership, goal, quality bar, and effort policy are preserved locally.`,
-        receivedAt: Date.now(), data: { type: "gauntlet_checkpoint", handoffId: packet.id },
-      });
+      // Ordinary Code uses the composer model across coordinator and workers.
+      // Saved multi-role assignments belong to explicitly selected orchestration modes.
+      roleSetup = mode === "code"
+        ? [{}, {}]
+        : await Promise.all([runRoleModels(), runRoleRoutes()]);
+    } catch (err) {
+      // The turn never reached the model: say so in the transcript and give the
+      // composer its draft and attachments back.
+      const reason = err instanceof Error ? err.message : String(err);
+      appendEvent(sessionId, assistantId, { type: "log", content: `Error: ${reason}` });
+      setStreaming(sessionId, false);
       syncSession();
+      restoreComposer(`${reason}.`);
+      return;
     }
-    // Ordinary Code uses the composer model across coordinator and workers.
-    // Saved multi-role assignments belong to explicitly selected orchestration modes.
-    const [roleModels, roleRoutes] = mode === "code"
-      ? [{}, {}]
-      : await Promise.all([runRoleModels(), runRoleRoutes()]);
+    const [roleModels, roleRoutes] = roleSetup;
     const stopStream = streamChat({
       messages: history,
       mode,
@@ -787,6 +844,7 @@ export function InputBar({ extraFlags = {}, lockMode, lockModeLabel, placeholder
       currentProjectId: cwd ?? undefined,
       runMeta: { profile: "default" },
       onRunStarted: (runId) => {
+        streamEstablished = true;
         diagnosticRunId = runId;
         updateMessageRunId(sessionId, assistantId, runId);
         if (handoffId && bridge?.gauntlet) {
@@ -799,6 +857,7 @@ export function InputBar({ extraFlags = {}, lockMode, lockModeLabel, placeholder
         syncSession();
       },
       onEvent: (event) => {
+        streamEstablished = true;
         let contentChanged = false;
         if (event.type === "tool_call_start" || event.type === "tool_call_result") {
           needsTurnBreak = true;
@@ -862,6 +921,9 @@ export function InputBar({ extraFlags = {}, lockMode, lockModeLabel, placeholder
         flushStreamUpdates(true);
         appendEvent(sessionId, assistantId, { type: "log", content: `Error: ${err.message}` });
         setStreaming(sessionId, false);
+        // No event ever arrived, so this was a transport failure rather than a
+        // run that went wrong: put the draft back and show why, inline.
+        if (!streamEstablished) restoreComposer(`${err.message}.`);
         if (handoffId && bridge?.gauntlet) {
           void bridge.gauntlet.patch(handoffId, {
             nextAction: "The connection ended unexpectedly; refreshing durable coordinator status automatically before any resume is offered.",
@@ -1059,18 +1121,21 @@ export function InputBar({ extraFlags = {}, lockMode, lockModeLabel, placeholder
   return (
     <div className="memex-composer px-6 pb-5 pt-2 flex-shrink-0">
       <div className="max-w-conversation mx-auto">
-        {streaming && runStatusEvents && <RunStatusBar events={runStatusEvents} />}
-        <div className="bg-surface border border-border rounded-2xl px-3 pt-3 pb-2 focus-within:border-accent/50 transition-colors shadow-lg shadow-black/10 relative">
+        {streaming && runStatusEvents && <RunStatusBar events={runStatusEvents} waitingSince={waitingApproval?.receivedAt} />}
+        {pendingApprovals.length > 0 ? <ApprovalPanel items={pendingApprovals} /> : <div className="bg-surface border border-border rounded-2xl px-3 pt-3 pb-2 focus-within:border-accent/50 transition-colors shadow-lg shadow-black/10 relative">
           {isSlash && slashMatches.length > 0 && (
             <div
               className="absolute bottom-full mb-2 left-0 right-0 max-h-72 overflow-y-auto rounded-xl border border-border/80 bg-surface shadow-2xl z-50 py-1 divide-y divide-border/20 backdrop-blur-md"
+              id="slash-command-listbox"
               role="listbox"
               aria-label="Slash commands"
             >
               {slashMatches.map((cmd, idx) => (
                 <button
                   key={cmd.cmd}
+                  id={`slash-option-${idx}`}
                   type="button"
+                  tabIndex={-1}
                   role="option"
                   aria-selected={idx === slashIndex}
                   onMouseEnter={() => setSlashIndex(idx)}
@@ -1109,6 +1174,12 @@ export function InputBar({ extraFlags = {}, lockMode, lockModeLabel, placeholder
             <p role="status" className="mb-2 px-2 text-xs text-yellow">
               {modeNotice}
               <button onClick={() => setModeNotice("")} className="ml-2 text-muted underline hover:text-text">Dismiss</button>
+            </p>
+          )}
+          {sendError && (
+            <p role="alert" className="mb-2 px-2 text-xs text-red">
+              {sendError}
+              <button onClick={() => setSendError("")} className="ml-2 text-muted underline hover:text-text">Dismiss</button>
             </p>
           )}
           {mode === "gauntlet" && <label className="mb-2 block px-2 text-xs text-muted">Quality bar
@@ -1155,23 +1226,26 @@ export function InputBar({ extraFlags = {}, lockMode, lockModeLabel, placeholder
               <button 
                 className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-surface2 text-faint hover:text-text hover:bg-surface2/80 transition-colors"
                 title="Attach"
+                aria-label="Attach files or add tools"
+                aria-haspopup="menu"
+                aria-expanded={plusMenuOpen}
                 onClick={() => setPlusMenuOpen(!plusMenuOpen)}
               >
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M12 5v14M5 12h14"></path></svg>
               </button>
               {plusMenuOpen && (
-                <div className="absolute bottom-full left-0 mb-2 w-52 rounded-xl border border-border bg-surface/95 shadow-2xl z-50 p-2 text-sm text-text flex flex-col gap-0.5 backdrop-blur-md">
+                <Menu label="Attach and tools" onClose={() => setPlusMenuOpen(false)} className="absolute bottom-full left-0 mb-2 w-52 rounded-xl border border-border bg-surface/95 shadow-2xl z-50 p-2 text-sm text-text flex flex-col gap-0.5 backdrop-blur-md">
                   <div className="px-2 py-1 text-[10px] font-bold tracking-widest text-muted uppercase">Add</div>
-                  <button type="button" onClick={() => void chooseTextAttachments()} className="flex items-center gap-2.5 rounded-md px-2 py-1.5 text-left text-xs font-medium hover:bg-surface2/60 transition-colors text-text/90 hover:text-text"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="text-faint"><path d="M13.4 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8.4l-6.6-6.6z"></path><path d="M14 2v7h7"></path></svg>Attach text files</button>
+                  <MenuItem onClick={() => void chooseTextAttachments()} className="flex items-center gap-2.5 rounded-md px-2 py-1.5 text-left text-xs font-medium hover:bg-surface2/60 transition-colors text-text/90 hover:text-text"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="text-faint"><path d="M13.4 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8.4l-6.6-6.6z"></path><path d="M14 2v7h7"></path></svg>Attach text files</MenuItem>
                   <p className="px-2 pb-1 text-[10px] leading-snug text-faint">Up to 4 total attachments. Text files: 128 KB each; contents are sent with this turn and are not saved in drafts.</p>
-                  <button type="button" onClick={() => void chooseImageAttachments()} className="flex items-center gap-2.5 rounded-md px-2 py-1.5 text-left text-xs font-medium hover:bg-surface2/60 transition-colors text-text/90 hover:text-text"><span className="text-sm text-faint">▣</span>Attach images</button>
+                  <MenuItem onClick={() => void chooseImageAttachments()} className="flex items-center gap-2.5 rounded-md px-2 py-1.5 text-left text-xs font-medium hover:bg-surface2/60 transition-colors text-text/90 hover:text-text"><span className="text-sm text-faint">▣</span>Attach images</MenuItem>
                   <p className="px-2 pb-1 text-[10px] leading-snug text-faint">PNG, JPEG, WebP, or GIF. Up to 5 MB each and 10 MB total; images are not saved in drafts.</p>
                   <div className="h-px bg-border/40 my-1 mx-2" />
                   <div className="px-2 py-1 text-[10px] font-bold tracking-widest text-muted uppercase">Tools</div>
-                  <button onClick={() => { setPlusMenuOpen(false); setText("/sites "); textareaRef.current?.focus(); }} className="flex items-center gap-2.5 rounded-md px-2 py-1.5 text-left text-xs font-medium hover:bg-surface2/60 transition-colors text-text/90 hover:text-text"><span className="text-sm">🌐</span>Sites</button>
-                  <button onClick={() => { setPlusMenuOpen(false); setText("/apps "); textareaRef.current?.focus(); }} className="flex items-center gap-2.5 rounded-md px-2 py-1.5 text-left text-xs font-medium hover:bg-surface2/60 transition-colors text-text/90 hover:text-text"><span className="text-sm">📱</span>Apps</button>
-                  <button onClick={() => { setPlusMenuOpen(false); setText("/plugins "); textareaRef.current?.focus(); }} className="flex items-center gap-2.5 rounded-md px-2 py-1.5 text-left text-xs font-medium hover:bg-surface2/60 transition-colors text-text/90 hover:text-text"><span className="text-sm">🔌</span>Plugins</button>
-                </div>
+                  <MenuItem onClick={() => { setPlusMenuOpen(false); setText("/sites "); textareaRef.current?.focus(); }} className="flex items-center gap-2.5 rounded-md px-2 py-1.5 text-left text-xs font-medium hover:bg-surface2/60 transition-colors text-text/90 hover:text-text"><span className="text-sm">🌐</span>Sites</MenuItem>
+                  <MenuItem onClick={() => { setPlusMenuOpen(false); setText("/apps "); textareaRef.current?.focus(); }} className="flex items-center gap-2.5 rounded-md px-2 py-1.5 text-left text-xs font-medium hover:bg-surface2/60 transition-colors text-text/90 hover:text-text"><span className="text-sm">📱</span>Apps</MenuItem>
+                  <MenuItem onClick={() => { setPlusMenuOpen(false); setText("/plugins "); textareaRef.current?.focus(); }} className="flex items-center gap-2.5 rounded-md px-2 py-1.5 text-left text-xs font-medium hover:bg-surface2/60 transition-colors text-text/90 hover:text-text"><span className="text-sm">🔌</span>Plugins</MenuItem>
+                </Menu>
               )}
             </div>
             <textarea
@@ -1186,6 +1260,7 @@ export function InputBar({ extraFlags = {}, lockMode, lockModeLabel, placeholder
                 }
               }}
               onKeyDown={handleKeyDown}
+              {...(isSlash && slashMatches.length > 0 ? { "aria-controls": "slash-command-listbox", "aria-activedescendant": `slash-option-${slashIndex}` } : {})}
               onFocus={() => setInputFocused(true)}
               onBlur={() => setInputFocused(false)}
               placeholder={disabledReason ?? (streaming
@@ -1214,6 +1289,9 @@ export function InputBar({ extraFlags = {}, lockMode, lockModeLabel, placeholder
                     className={`flex h-7 items-center gap-1.5 px-2 rounded-md text-xs transition-colors
                       ${modeOpen ? "bg-surface2 text-text" : "text-muted hover:text-text hover:bg-surface2"}`}
                     title="Select mode"
+                    aria-label={`Mode: ${MODE_LABELS[mode]}. Change mode`}
+                    aria-haspopup="menu"
+                    aria-expanded={modeOpen}
                   >
                     <span className={`w-1.5 h-1.5 rounded-full ${MODE_DOT[mode]}`} />
                     {MODE_LABELS[mode]}
@@ -1222,9 +1300,9 @@ export function InputBar({ extraFlags = {}, lockMode, lockModeLabel, placeholder
                     </svg>
                   </button>
                   {modeOpen && (
-                    <div className="absolute bottom-full mb-2 left-0 w-60 bg-canvas border border-border/60 rounded-xl shadow-2xl z-50 overflow-hidden py-1">
+                    <Menu label="Mode" onClose={() => setModeOpen(false)} className="absolute bottom-full mb-2 left-0 w-60 bg-canvas border border-border/60 rounded-xl shadow-2xl z-50 overflow-hidden py-1">
                       {availableModes.map((m) => (
-                        <button
+                        <MenuItem
                           key={m}
                           onClick={() => { setMode(m); setModeOpen(false); setModeNotice(""); }}
                           className={`w-full text-left flex items-start gap-2 px-3 py-1.5 text-xs transition-colors
@@ -1242,9 +1320,9 @@ export function InputBar({ extraFlags = {}, lockMode, lockModeLabel, placeholder
                             </span>
                             <span className="block text-[10px] text-muted leading-snug">{MODE_DESC[m]}</span>
                           </span>
-                        </button>
+                        </MenuItem>
                       ))}
-                    </div>
+                    </Menu>
                   )}
                 </div>
               )}
@@ -1315,7 +1393,7 @@ export function InputBar({ extraFlags = {}, lockMode, lockModeLabel, placeholder
           {!text && inputFocused && !streaming && !isSlash && (
             <p data-testid="composer-hint" className="mt-1 px-1 text-[11px] text-faint">Enter to send · Shift+Enter for a new line · / for commands</p>
           )}
-        </div>
+        </div>}
       </div>
     </div>
   );
