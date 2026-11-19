@@ -81,6 +81,8 @@ class WorkerInfo:
         self.failure_class: Optional[str] = None
         self.started_at: Optional[float] = None
         self.completed_at: Optional[float] = None
+        # The work item this worker claims (plan C2); kept in the checkpoint so a resume re-claims it.
+        self.work_item_id: Optional[str] = None
         self.cancel_flag = threading.Event()
 
     def cancel(self):
@@ -184,6 +186,7 @@ class CoordinatorSession:
             worker.prompt = item.get("prompt")
             worker.started_at = item.get("started_at")
             worker.completed_at = item.get("completed_at")
+            worker.work_item_id = item.get("work_item_id")
             self.workers[worker.worker_id] = worker
             self.restored_worker_ids.add(worker.worker_id)
 
@@ -218,6 +221,7 @@ class CoordinatorSession:
                     "result": w.result, "error": w.error,
                     "prompt": getattr(w, "prompt", None),
                     "started_at": w.started_at, "completed_at": w.completed_at,
+                    "work_item_id": getattr(w, "work_item_id", None),
                     "model": w.model_binding.to_dict() if w.model_binding else None,
                 } for w in list(self.workers.values())],
                 "updated_at": time.time(),

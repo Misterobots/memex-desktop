@@ -230,6 +230,16 @@ def update_metadata(coordination_id: str, owner_id: str, *, title: str | None = 
         return False
 
 
+def _work_items_ready() -> bool:
+    try:
+        from work_items import store as _wis
+        _wis.init_table()
+        return True
+    except Exception as e:
+        logger.warning(f"[SwarmRunStore] work_items unavailable for reconcile: {e}")
+        return False
+
+
 def reconcile_stale_runs(error: str = "agent_runtime restarted mid-run") -> int:
     """Startup reconciliation: mark any run still 'running' or 'queued' from
     before this process started as 'failed'. Without this, a crash mid-task
@@ -245,18 +255,25 @@ def reconcile_stale_runs(error: str = "agent_runtime restarted mid-run") -> int:
     """
     try:
         now = _now()
+        # A run with non-terminal work items is resumable, like a Gauntlet run (WORK_ITEMS.md section 7).
+        if _work_items_ready():
+            open_items = ("(SELECT COUNT(*) FROM work_items w WHERE w.coordination_id=swarm_runs.coordination_id "
+                          "AND w.owner_id=swarm_runs.owner_id AND w.state IN ('open','claimed','blocked'))")
+        else:
+            open_items = "0"
+        resumable = f"(COALESCE(gauntlet_bar, '') <> '' OR {open_items} > 0)"
         with _db() as conn:
             with conn.cursor() as cur:
                 cur.execute(
-                    """
+                    f"""
                     UPDATE swarm_runs
-                       SET status=CASE WHEN COALESCE(gauntlet_bar, '') <> ''
-                                       THEN 'needs_input' ELSE 'failed' END,
+                       SET status=CASE WHEN {resumable} THEN 'needs_input' ELSE 'failed' END,
                            error=CASE WHEN COALESCE(gauntlet_bar, '') <> ''
                                       THEN 'Runtime restarted; resume from the preserved Gauntlet checkpoint.'
+                                      WHEN {open_items} > 0
+                                      THEN 'Runtime restarted; ' || {open_items} || ' open work items can resume.'
                                       ELSE %s END,
-                           ended_at=CASE WHEN COALESCE(gauntlet_bar, '') <> ''
-                                         THEN NULL ELSE %s END,
+                           ended_at=CASE WHEN {resumable} THEN NULL ELSE %s END,
                            updated_at=%s
                     WHERE status IN ('running', 'queued')
                     """,

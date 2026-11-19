@@ -263,6 +263,15 @@ async def lifespan(app: FastAPI):
             logger.info("Startup: reconciling task queue")
             import swarm_run_store as _swarm_run_store_reconcile
             from coordination import live_repo_lock as _task_queue_reconcile
+            # Work-item recovery runs first (WORK_ITEMS.md section 7): reopen claimed items, sweep blocks.
+            try:
+                from work_items import store as _work_item_store
+                _work_item_store.init_table()
+                _wi = _work_item_store.recover_on_startup()
+                if _wi.get("released") or _wi.get("unblocked"):
+                    logger.warning(f"Work-item recovery: {_wi}")
+            except Exception as _wi_exc:
+                logger.error(f"Work-item recovery failed: {_wi_exc}")
             _fixed = _swarm_run_store_reconcile.reconcile_stale_runs()
             _task_queue_reconcile.clear_all()
             if _fixed:

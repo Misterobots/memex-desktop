@@ -53,10 +53,16 @@ def _run_worker(session, worker_id, agent, prompt, child_token=None, role=None, 
     worker.prompt = prompt
     worker.state = WorkerState.RUNNING
     worker.started_at = time.time()
+    from coordination import work_item_bridge
+    work_item_bridge.claim_for_worker(session, worker_id)
     session.checkpoint()
+    result = None
     try:
-        return _execute_worker(session, worker_id, agent, prompt, child_token, role, scope)
+        result = _execute_worker(session, worker_id, agent, prompt, child_token, role, scope)
+        return result
     finally:
+        # An exception escaping here (result None) counts as a failed result: the item goes back to open.
+        work_item_bridge.close_for_worker(session, worker_id, result or "")
         session.checkpoint()
 
 
