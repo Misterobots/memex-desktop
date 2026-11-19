@@ -856,6 +856,17 @@ async def clear_team_memory(team_id: str):
     return {"status": "cleared", "team_id": team_id, "deleted": result.rowcount}
 
 
+@app.delete("/v1/team/{team_id}/{key:path}")
+async def delete_team_memory_key(team_id: str, key: str):
+    """Delete one key from a team/member scope."""
+    async with async_session() as session:
+        result = await session.execute(
+            delete(TeamMemory).where(TeamMemory.team_id == team_id, TeamMemory.key == key)
+        )
+        await session.commit()
+    return {"status": "deleted", "team_id": team_id, "key": key, "deleted": result.rowcount}
+
+
 # ═══════════════════════════════════════════════════════════════════════════
 # Palace Viewer — Layout & Navigation
 # ═══════════════════════════════════════════════════════════════════════════
