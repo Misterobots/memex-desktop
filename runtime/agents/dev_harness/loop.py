@@ -170,8 +170,11 @@ ToolExecutor = Callable[[str, str, dict], Awaitable[str]]
 
 
 class DevHarness:
-    def __init__(self, max_iterations: int = 12, synthesis_level: str = "balanced"):
+    def __init__(self, max_iterations: int = 12, synthesis_level: str = "balanced",
+                 compact_at_tokens: int | None = None):
+        from dev_harness.compaction import compact_at_tokens as _compact_at
         self.max_iterations = max_iterations
+        self.compact_at_tokens = _compact_at(compact_at_tokens)
         self.synthesis_level = synthesis_level.strip().lower()
         if self.synthesis_level not in _SYNTHESIS_LEVELS:
             raise ValueError(f"Unknown synthesis level: {synthesis_level}")
@@ -332,6 +335,11 @@ class DevHarness:
                                type(error).__name__, str(error)[:300])
                 return None, "Process verifier unavailable (" + type(error).__name__ + "); no acceptance judgment was recorded."
 
+        from dev_harness.compaction import (
+            KEEP_TURNS, MAX_COMPACTIONS, compact, estimate_tokens, fallback_note, map_request,
+            parse_restore_map, render_restore_map,
+        )
+        compactions = 0
         for _ in range(self.max_iterations):
             state.turn += 1
             turn_started = time.monotonic()
@@ -346,6 +354,31 @@ class DevHarness:
                 force_final_next = False
                 for msg in steer:
                     yield StreamChunk(type="status", data={"type": "steer", "content": f"Steering received: {msg}"}, content=f"Steering received: {msg}")
+
+            # --- restore-map compaction (plan E1): past the threshold, map -> compact -> re-inject ---
+            if compactions < MAX_COMPACTIONS and estimate_tokens(history) > self.compact_at_tokens:
+                compactions += 1
+                before = estimate_tokens(history)
+                fields = None
+                try:
+                    map_history = History(system=history.system, turns=list(history.turns))
+                    map_history.add_user(map_request())
+                    map_result, _ = await event_loop.run_in_executor(None, router.complete, map_history, [], state)
+                    fields = parse_restore_map(getattr(map_result, "text", "") or "")
+                except Exception as map_error:
+                    logger.warning("[dev_harness] restore map request failed: %s", map_error)
+                if fields:
+                    compacted = compact(history, render_restore_map(fields))
+                else:
+                    dropped = max(len(history.turns) - KEEP_TURNS - 1, 0)
+                    compacted = compact(history, fallback_note(dropped))
+                history.turns[:] = compacted.turns
+                after = estimate_tokens(history)
+                note = (f"Context compacted with a restore map ({before} -> {after} tokens)." if fields else
+                        f"Context compacted WITHOUT a restore map: the map was missing or invalid ({before} -> {after} tokens).")
+                yield StreamChunk(type="status", content=note, data={
+                    "type": "compaction", "restore_map": bool(fields), "flagged": not fields,
+                    "before_tokens": before, "after_tokens": after})
 
             # --- one model turn (blocking call + escalation, off the event loop) ---
             final_turn = force_final_next or state.turn == self.max_iterations
