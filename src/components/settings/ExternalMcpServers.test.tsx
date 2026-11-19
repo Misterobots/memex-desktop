@@ -49,7 +49,7 @@ describe("Skills & Plugins external MCP manager", () => {
     bridge.config.getActive.mockResolvedValue({ externalMcpServers: [
       { id: "rea", name: "REA", transport: "stdio", command: "node", args: [], enabled: true },
     ] });
-    getStatus.mockResolvedValue([{ id: "rea", name: "REA", enabled: true, connected: false, toolCount: 0, error: "Executable not found" }]);
+    getStatus.mockResolvedValue({ servers: [{ id: "rea", name: "REA", enabled: true, connected: false, toolCount: 0, error: "Executable not found" }] });
     const user = userEvent.setup();
     render(<ExternalMcpServers />);
     await screen.findByText("REA");

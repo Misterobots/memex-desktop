@@ -13,7 +13,7 @@
 import { randomBytes } from "node:crypto";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
-import path from "node:path";
+import * as path from "node:path";
 import {
   DECOMP_SETUP_SCRIPTS, DECOMP_WEB, DECOMP_WSL_DISTRO, RUN_INSTALL_SCRIPT, pickDebianImage,
   toLf, toWslPath, wslListHasDecomp, type DecompSetupResult,

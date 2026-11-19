@@ -12,9 +12,9 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
-import https from "node:https";
-import net from "node:net";
-import path from "node:path";
+import * as https from "node:https";
+import * as net from "node:net";
+import * as path from "node:path";
 import { toLf } from "./decomp-pure";
 import {
   ALPINE_ROOTFS, BASE_IMAGE, CONTAINERFILE, DISTRO_SETUP_SCRIPT, ENGINE_SCRIPT, SANDBOX_DISTRO, SANDBOX_IMAGE,
