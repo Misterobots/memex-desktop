@@ -614,6 +614,12 @@ def run_devharness_worker(
             worker.state = WorkerState.CANCELLED
             return ""
 
+        # Plan B7: orientation first (work item, goal, earlier attempts, check-state rule), then the task.
+        from coordination.orientation import preamble_for
+        orientation = preamble_for(session, worker_id)
+        if orientation:
+            prompt = f"{orientation}\n\n## Your task\n{prompt}"
+
         summary = asyncio.run(_run_async(
             session.session_id,
             session.file_change_queue,
