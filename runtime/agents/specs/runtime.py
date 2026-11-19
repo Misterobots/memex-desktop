@@ -87,3 +87,69 @@ def worker_config(role: str) -> WorkerConfig:
         except Exception as exc:
             logger.warning("[specs] %s is invalid, using built-in constants: %s", ref, exc)
     return WorkerConfig("builtin", "", None, None)
+
+
+# ── Layered guidance (task B11) ───────────────────────────────────────────────
+# Order, each layer appending: contract -> spec notes -> (shared worker rules) are built by
+# compose_worker_system; the extra layers below follow them: team culture -> project
+# AGENTS.md/CLAUDE.md -> member lessons -> graphify code context. Every layer is optional,
+# bounded, and skipped with a log line if its source fails.
+_lessons_off_until = 0.0
+LAYER_BUDGETS = {"culture": 300, "project": 800, "lessons": 600, "code_context": 800}
+_PATHISH = __import__("re").compile(r"[\w./\\:-]+\.(?:py|ts|tsx|js|md|json|yaml|yml|rs|go|java|cs)\b")
+
+
+def _cap(text: str, tokens: int) -> str:
+    limit = tokens * 4
+    return text if len(text) <= limit else text[:limit].rstrip() + "\n[…truncated]"
+
+
+def guidance_layers(role: str, task: str, *, culture: str = "", project_root: str | None = None) -> list[tuple[str, str]]:
+    """[(layer name, text)] to append after the worker's base prompt. Empty layers are dropped."""
+    layers: list[tuple[str, str]] = []
+    if culture.strip():
+        layers.append(("culture", "## Team culture\n" + _cap(culture.strip(), LAYER_BUDGETS["culture"])))
+    root = project_root or os.environ.get("MEMEX_PROJECT_ROOT")
+    if root:
+        for name in ("AGENTS.md", "CLAUDE.md"):
+            p = Path(root) / name
+            try:
+                if p.is_file():
+                    layers.append(("project", f"## Project guidance ({name})\n"
+                                   + _cap(p.read_text(encoding="utf-8", errors="replace"), LAYER_BUDGETS["project"])))
+                    break
+            except Exception as exc:
+                logger.info("[specs] project guidance skipped: %s", exc)
+    global _lessons_off_until
+    try:
+        import time
+        from coordination.palace import _member_recall
+        lessons = {}
+        if time.monotonic() >= _lessons_off_until:
+            started = time.monotonic()
+            lessons = _member_recall(f"core:{role}", query=task[:500], budget_tokens=LAYER_BUDGETS["lessons"])
+            if not lessons and time.monotonic() - started > 1.0:
+                # MemPalace is unreachable or slow: don't make every worker wait on it.
+                _lessons_off_until = time.monotonic() + 300
+                logger.info("[specs] member lessons paused for 5 minutes (MemPalace slow or unreachable)")
+        if lessons:
+            body = "\n".join(f"- {v}" for v in lessons.values())
+            layers.append(("lessons", "## Lessons from earlier work in this role\n" + body))
+    except Exception as exc:
+        logger.info("[specs] member lessons skipped: %s", exc)
+    if root:
+        try:
+            from context.graphify_context import graphify_context
+            targets = sorted(set(_PATHISH.findall(task)))[:10]
+            text = graphify_context(root, targets, budget_tokens=LAYER_BUDGETS["code_context"]) if targets else ""
+            if text.strip():
+                layers.append(("code_context", "## Code context (graphify)\n" + text))
+        except Exception as exc:
+            logger.info("[specs] code context skipped: %s", exc)
+    return layers
+
+
+def append_layers(system_prompt: str, layers: list[tuple[str, str]]) -> tuple[str, list[dict]]:
+    """The prompt with layers appended, and [{layer, tokens}] for the RunInspector event."""
+    report = [{"layer": n, "tokens": len(t) // 4} for n, t in layers]
+    return "\n\n".join([system_prompt] + [t for _, t in layers]), report

@@ -369,6 +369,8 @@ async def _run_async(
     from prompts.role_contracts import AUTOMATED_REMINDER, RETURN_BLOCK_REMINDER, is_blocked, parse_return_block
 
     system_prompt = compose_worker_system(role, system_prompt, pioneer, contract)
+    from specs.runtime import append_layers, guidance_layers
+    system_prompt, layer_report = append_layers(system_prompt, guidance_layers(role, prompt))
     history = History(system=system_prompt, turns=[UserMessage(prompt)])
     primary = devharness_provider(
         model, host_url, context_profile=context_profile, task_mode=task_mode,
@@ -393,6 +395,8 @@ async def _run_async(
              event_type="status")
     parts: list[str] = []
     streamed_text_chars = 0
+    if layer_report:
+        _publish({"type": "guidance_layers", "layers": layer_report})
 
     def _publish_progress(text: str) -> None:
         if text:
