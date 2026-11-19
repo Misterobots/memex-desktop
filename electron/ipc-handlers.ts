@@ -45,6 +45,7 @@ import type { HooksStore }             from "./hooks-store";
 import type { PermissionStore }        from "./permission-store";
 import type { WorktreeManager }        from "./worktree-manager";
 import type { GauntletHandoffStore }   from "./gauntlet-handoff-store";
+import { GauntletWorkItemSync }       from "./gauntlet-work-items";
 import type { HarnessService } from "./harness-service";
 import type { MobileBridge } from "./mobile-bridge";
 import { networkInterfaces, homedir } from "os";
@@ -1092,6 +1093,18 @@ export function registerAllIpc(ctx: IpcContext): void {
     for (const [name, value] of Object.entries(extra)) headers.set(name, value);
     return fetch(input, { ...init, headers });
   }) as typeof fetch;
+  // Plan C3: Gauntlet handoff progress lives in runtime work items. Migrate the JSONL once, then
+  // mirror every status change. Sends retry and are re-sent at the next start when they still fail.
+  const gauntletWorkItems = new GauntletWorkItemSync({
+    userData: app.getPath("userData"),
+    runtimeUrl: () => config.getUrls().agentRuntime,
+    uid: () => getCurrentUid(),
+    packets: () => gauntletHandoffs.list(),
+    fetchFn: runtimeFetch,
+  });
+  gauntletHandoffs.onStatusChange((record) => { void gauntletWorkItems.sync(record); });
+  void gauntletWorkItems.migrate();
+  ipcMain.handle("gauntlet:workItemSync", () => gauntletWorkItems.status());
   ipcMain.handle("providers:catalog", () =>
     readProviderCatalog(config.getUrls().agentRuntime, getCurrentUid(), runtimeFetch));
   ipcMain.handle("providers:connect", (_e, provider: string, apiKey: string, label: string) =>

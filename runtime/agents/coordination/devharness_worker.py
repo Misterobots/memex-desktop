@@ -60,25 +60,25 @@ _ROLE_MODELS: dict[str, str] = {
 _ROLE_ALLOWED_TOOLS: dict[str, frozenset] = {
     "coder": frozenset({
         "read_file", "write_file", "edit_file", "list_directory",
-        "glob", "grep", "run_command", "git", "TodoWrite",
+        "glob", "grep", "run_command", "git", "TodoWrite", "promote_todo",
         "web_search", "web_fetch", "kb_search",
     }),
     "architect": frozenset({
         "read_file", "write_file", "edit_file", "list_directory",
-        "glob", "grep", "run_command", "git", "TodoWrite",
+        "glob", "grep", "run_command", "git", "TodoWrite", "promote_todo",
         "web_search", "web_fetch", "kb_search",
     }),
     "devops": frozenset({
         "read_file", "write_file", "edit_file", "list_directory",
-        "glob", "grep", "run_command", "git", "TodoWrite",
+        "glob", "grep", "run_command", "git", "TodoWrite", "promote_todo",
         "web_search", "web_fetch",
     }),
     "researcher": frozenset({
         "read_file", "list_directory", "glob", "grep",
-        "web_search", "web_fetch", "TodoWrite",
+        "web_search", "web_fetch", "TodoWrite", "promote_todo",
     }),
     "analyst": frozenset({
-        "read_file", "list_directory", "glob", "grep", "TodoWrite",
+        "read_file", "list_directory", "glob", "grep", "TodoWrite", "promote_todo",
     }),
     "verifier": frozenset({
         "read_file", "list_directory", "glob", "grep",
@@ -335,6 +335,24 @@ def _exec_todowrite(args: dict):
     return f"Updated todo list ({done}/{len(todos)} complete).", [chunk]
 
 
+def _exec_promote_todo(args: dict, todos: list[dict], promote, role: str) -> str:
+    """Promote one todo onto the run's work-item board (WORK_ITEMS.md section 6)."""
+    if promote is None:
+        return "ERROR: promote_todo works only inside a coordinated run."
+    try:
+        index = int(args.get("index"))
+    except (TypeError, ValueError):
+        return "ERROR: index must be an integer."
+    if not 0 <= index < len(todos):
+        return f"ERROR: no todo at index {index}; your latest TodoWrite list has {len(todos)} item(s)."
+    destination = str(args.get("destination") or role).strip().lower() or role
+    try:
+        item_id = promote(todos[index], destination)
+    except Exception as exc:
+        return f"ERROR: could not promote the todo: {exc}"
+    return f"Promoted todo {index} to work item {item_id} for {destination}."
+
+
 async def _run_async(
     session_id: str,
     file_change_queue,
@@ -351,6 +369,7 @@ async def _run_async(
     worker_id: str = "",
     action_recorder=None,
     contract=None,
+    promote=None,
 ):
     """Async core: runs the DevHarness loop, publishing this worker's activity live.
 
@@ -402,10 +421,15 @@ async def _run_async(
         if text:
             _publish({"type": "agent_event", "content": text}, event_type="progress")
 
+    latest_todos: list[dict] = []
+
     async def _exec(cid: str, tname: str, targs: dict):
         if tname == "TodoWrite":
+            latest_todos[:] = [t for t in (targs.get("todos") or []) if isinstance(t, dict)]
             result, chunks = _exec_todowrite(targs)
             return result, chunks
+        if tname == "promote_todo":
+            return _exec_promote_todo(targs, latest_todos, promote, role)
         if tname == "kb_search":
             loop = asyncio.get_running_loop()
             return await loop.run_in_executor(None, _exec_kb_search, targs)
@@ -500,6 +524,20 @@ async def _run_async(
     return summary
 
 
+def _promoter(session):
+    """The run's promote callback: the coordinator creates the item on the worker's behalf (workers never create)."""
+    run = getattr(session, "coordination_id", None)
+    if not run:
+        return None
+    owner = str(session.owner_id) if getattr(session, "owner_id", None) is not None else "anonymous"
+
+    def promote(todo: dict, destination: str) -> str:
+        from work_items import store
+        store.init_table()
+        return store.promote_todo(run, owner, todo, destination, actor="coordinator")
+    return promote
+
+
 def run_devharness_worker(
     session: CoordinatorSession,
     worker_id: str,
@@ -544,7 +582,9 @@ def run_devharness_worker(
     system_prompt = spec_cfg.notes or _ROLE_SYSTEM.get(role_lower, _ROLE_SYSTEM["coder"])
     allowed = spec_cfg.tools if spec_cfg.tools is not None else _ROLE_ALLOWED_TOOLS.get(role_lower, _ROLE_ALLOWED_TOOLS["coder"])
     allowed = allowed - {"Task"}  # workers never spawn agents, whatever a spec says
-    tool_defs = [t for t in all_tool_defs if t["function"]["name"] in allowed]
+    from dev_harness.tool_defs import PROMOTE_TODO_TOOL
+    candidates = list(all_tool_defs) + ([PROMOTE_TODO_TOOL] if getattr(session, "coordination_id", None) else [])
+    tool_defs = [t for t in candidates if t["function"]["name"] in allowed]
 
     try:
         pioneer_name = worker.pioneer.get("full_name", "") if worker.pioneer else ""
@@ -572,6 +612,7 @@ def run_devharness_worker(
             worker_id=worker_id,
             action_recorder=session.record_action,
             contract=spec_cfg.contract,
+            promote=_promoter(session),
         ))
 
         worker.result = summary

@@ -36,7 +36,7 @@ def _context():
     from .registry import ValidationContext
     try:
         from dev_harness.tool_defs import DEV_TOOL_DEFINITIONS
-        catalog = {t["function"]["name"] for t in DEV_TOOL_DEFINITIONS} | {"kb_search", "TodoWrite"}
+        catalog = {t["function"]["name"] for t in DEV_TOOL_DEFINITIONS} | {"kb_search", "TodoWrite", "promote_todo"}
     except Exception:
         catalog = None
     try:

@@ -72,6 +72,8 @@ def recovery_view(state: dict) -> dict:
     for action in restored.get("pending_actions", []):
         action["requires_reconciliation"] = True
         action["approval_valid"] = False
+    # The work items a resume would re-dispatch (WORK_ITEMS.md section 6). Older checkpoints have none.
+    restored["open_item_ids"] = list(restored.get("open_item_ids") or [])
     return restored
 
 

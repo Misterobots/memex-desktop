@@ -45,6 +45,7 @@ tools:
   - grep
   - kb_search
   - list_directory
+  - promote_todo
   - read_file
   - run_command
   - web_fetch

@@ -291,3 +291,26 @@ DEV_TOOL_DEFINITIONS = [
         },
     },
 ]
+
+
+# Workers in a coordinated run only (plan C3, WORK_ITEMS.md section 6). Not in DEV_TOOL_DEFINITIONS:
+# outside a run there is no work-item board to promote onto.
+PROMOTE_TODO_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "promote_todo",
+        "description": (
+            "Turn one of your TodoWrite items into a work item on the run's task board, so it is tracked, "
+            "handed to a member and resumed after a restart. Todos stay private to you unless promoted. "
+            "Use it for work you will not finish yourself or that must outlive this turn."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "index": {"type": "integer", "description": "0-based position in your latest TodoWrite list"},
+                "destination": {"type": "string", "description": "Member role that should own it (default: your role)"},
+            },
+            "required": ["index"],
+        },
+    },
+}

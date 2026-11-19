@@ -215,6 +215,7 @@ class CoordinatorSession:
                 "run_mode": self.run_mode,
                 "deliverable": self.deliverable,
                 "role_snapshot": self.role_snapshot.to_dict(),
+                "open_item_ids": self._open_item_ids(),
                 "workers": [{
                     "worker_id": w.worker_id, "role": w.role, "task": w.task,
                     "phase": w.phase, "pioneer": w.pioneer, "state": w.state.value,
@@ -229,6 +230,21 @@ class CoordinatorSession:
             CheckpointStore(data_dir() / "coordinator_checkpoints").save(
                 str(self.owner_id or "anonymous"), self.coordination_id, state,
             )
+
+    def _open_item_ids(self) -> list[str]:
+        """Non-terminal work items of this run (WORK_ITEMS.md section 6), so a recovery view can list them."""
+        ids = [w.work_item_id for w in list(self.workers.values()) if getattr(w, "work_item_id", None)]
+        if not ids:
+            return []
+        try:
+            from work_items import store
+            from work_items.models import NON_TERMINAL
+            owner = str(self.owner_id) if self.owner_id is not None else "anonymous"
+            return [i["item_id"] for i in store.list_items(self.coordination_id, owner, states=sorted(NON_TERMINAL))]
+        except Exception as exc:  # a checkpoint must still save when the item store is down
+            import logging
+            logging.getLogger("agents.coordination.session").warning("[Coordinator] open_item_ids unavailable: %s", exc)
+            return []
 
     def _role_snapshot_path(self) -> Path:
         """Return an owner-keyed checkpoint path within this run's scratchpad."""

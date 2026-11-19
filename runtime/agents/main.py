@@ -388,6 +388,14 @@ except Exception as _e:
     import logging as _logging
     _logging.getLogger("main").warning(f"Goals router not loaded: {_e}")
 
+# Work items: Gauntlet handoff migration and status sync (plan C3)
+try:
+    from work_items.routes import router as work_items_router
+    app.include_router(work_items_router)
+except Exception as _e:
+    import logging as _logging
+    _logging.getLogger("main").warning(f"Work-items router not loaded: {_e}")
+
 # Dev workspace routers (F1 sessions, F2 files, F3 projects)
 try:
     from dev_sessions.routes import router as dev_sessions_router

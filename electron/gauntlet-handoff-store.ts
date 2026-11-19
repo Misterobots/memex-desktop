@@ -66,7 +66,18 @@ const ALLOWED: Record<GauntletHandoffStatus, GauntletHandoffStatus[]> = {
 
 export class GauntletHandoffStore {
   private readonly path: string;
+  /** Called after a packet is created or its status changes; the runtime mirrors it as a work item (plan C3). */
+  private statusListener?: (record: GauntletHandoff) => void;
   constructor(userData: string) { this.path = join(userData, "gauntlet-handoffs.jsonl"); }
+
+  onStatusChange(listener: (record: GauntletHandoff) => void): void { this.statusListener = listener; }
+
+  /** Every packet, newest first (used for the one-time work-item migration). */
+  list(): GauntletHandoff[] { return this.all(); }
+
+  private notify(record: GauntletHandoff): void {
+    try { this.statusListener?.(record); } catch (error) { console.error("[gauntlet-handoffs] status listener failed:", error); }
+  }
 
   create(input: NewGauntletHandoff): GauntletHandoff {
     const now = new Date().toISOString();
@@ -78,6 +89,7 @@ export class GauntletHandoffStore {
       ...input,
     };
     this.append(record);
+    this.notify(record);
     return record;
   }
 
@@ -120,6 +132,7 @@ export class GauntletHandoffStore {
     if (mutable.status && mutable.status !== existing.status && !ALLOWED[existing.status].includes(mutable.status)) return null;
     const updated: GauntletHandoff = { ...existing, ...mutable, updatedAt: new Date().toISOString() };
     this.append({ id, _patch: true, ...mutable, updatedAt: updated.updatedAt });
+    if (mutable.status && mutable.status !== existing.status) this.notify(updated);
     return updated;
   }
 

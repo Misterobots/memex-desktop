@@ -26,6 +26,7 @@ tools:
   - glob
   - grep
   - list_directory
+  - promote_todo
   - read_file
   - web_fetch
   - web_search
