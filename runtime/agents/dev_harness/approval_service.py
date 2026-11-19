@@ -107,10 +107,22 @@ def request(*, owner_id: str, session_id: str, task_id: str | None, call_id: str
         raise ApprovalUnavailable("approval storage unavailable") from exc
 
 
+# Identities that are not a person. They may deny or expire a request (a timeout is a
+# denial), never approve one: an approval is the user's decision alone (plan task B4).
+_NON_USER_ACTOR_PREFIXES = ("system:", "worker", "swarm:", "agent:", "tool:", "expert:", "pioneer", "coordinator")
+
+
+def _is_non_user_actor(decided_by: str) -> bool:
+    return decided_by.strip().lower().startswith(_NON_USER_ACTOR_PREFIXES)
+
+
 def decide(*, call_id: str, owner_id: str, approved: bool, decided_by: str,
            scope: str = "once", is_admin: bool = False) -> dict[str, Any]:
     if scope not in VALID_SCOPES or not call_id or not owner_id or not decided_by:
         raise ApprovalUnavailable("malformed approval decision")
+    if approved and _is_non_user_actor(decided_by):
+        logger.warning("refused approval from a non-user actor call_id=%s actor=%s", call_id, decided_by)
+        raise PermissionError("only the user can approve a request")
     now = int(time.time())
     try:
         with _db() as conn:

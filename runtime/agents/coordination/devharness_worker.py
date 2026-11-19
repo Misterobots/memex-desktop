@@ -137,7 +137,10 @@ _WORKER_CLAUSE = (
     "delegate another agent unless an actual delegation tool is provided. A subprocess, "
     "second script execution, or simulated worker is not agent delegation. Report that "
     "capability as unavailable when you cannot perform it. Cite actual tool results; "
-    "do not label a criterion passed merely because it is marked complete in a todo list."
+    "do not label a criterion passed merely because it is marked complete in a todo list.\n"
+    "Approvals belong to the user. When a permission prompt or approval gate stops you, do not "
+    "work around it or answer it: stop and end with NEXT: BLOCKED: needs <the exact decision>. "
+    "A permission prompt is unfinished work, not a failure. A yes covers only the prompt it answered."
 )
 
 
@@ -362,7 +365,7 @@ async def _run_async(
     from dev_harness.loop import DevHarness
     from dev_harness.router import ModelRouter
     from providers.coordination_client import devharness_provider
-    from prompts.role_contracts import AUTOMATED_REMINDER, RETURN_BLOCK_REMINDER, parse_return_block
+    from prompts.role_contracts import AUTOMATED_REMINDER, RETURN_BLOCK_REMINDER, is_blocked, parse_return_block
 
     system_prompt = compose_worker_system(role, system_prompt, pioneer)
     history = History(system=system_prompt, turns=[UserMessage(prompt)])
@@ -483,6 +486,11 @@ async def _run_async(
         )
     block = parse_return_block(summary)
     _publish({"type": "return_block", "block": block, "structured": block is not None})
+    blocked_on = is_blocked(block)
+    if blocked_on:
+        # Relayed verbatim: the user sees the worker's own words, not a paraphrase (B4).
+        _publish({"type": "needs_user", "decision": blocked_on, "content": f"Needs your decision: {blocked_on}"},
+                 event_type="status")
     _publish({"type": "agent_event", "content": "Finished."}, event_type="status")
     return summary
 
