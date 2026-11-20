@@ -215,7 +215,7 @@ with st.sidebar:
     st.title("Ops Portal")
     st.caption(f"v1.3.0 | Control Plane: {HOPPER_IP}")
     
-    nav = st.radio("Navigation", ["Dashboard", "Swarm Observer", "Evidence Locker", "Control Room", "AI Tuning Studio"], label_visibility="collapsed")
+    nav = st.radio("Navigation", ["Dashboard", "Swarm Observer", "Evidence Locker", "Control Room", "Watchdogs", "AI Tuning Studio"], label_visibility="collapsed")
     
     st.divider()
     
@@ -482,6 +482,30 @@ elif nav == "Evidence Locker":
                 st.download_button("⬇️ Download Evidence", content, file_name=selected_file)
         else:
             st.error("Directory not found.")
+
+# --- PAGE: WATCHDOGS (plan J2) ---
+elif nav == "Watchdogs":
+    st.title("⏱️ Watchdogs")
+    st.caption("Rules that nudge a run when it goes quiet, grows too large, or on a timer. Read from the harness "
+               "database (MEMEX_DATA_DIR), the same state the runtime ticks.")
+    try:
+        from coordination import watchdogs as _wd
+        _wd.init_table()
+        rows = _wd.list_watchdogs()
+    except Exception as e:
+        rows = None
+        st.warning(f"Watchdogs unavailable: {e}")
+    if rows is not None and not rows:
+        st.info("No watchdogs yet. Create them with POST /api/v1/watchdogs.")
+    elif rows:
+        st.dataframe(pd.DataFrame([{
+            "id": w["watchdog_id"], "run": w["coordination_id"], "owner": w["owner_id"], "trigger": w["trigger_kind"],
+            "params": json.dumps(w["params"]), "action": w["action"], "active": w["active"], "fired": w["fired_count"],
+            "last fired": datetime.fromtimestamp(w["last_fired_at"]).strftime("%Y-%m-%d %H:%M") if w["last_fired_at"] else "",
+        } for w in rows]), use_container_width=True)
+        pick = st.selectbox("Recent firings for", [w["watchdog_id"] for w in rows])
+        if pick:
+            st.table(pd.DataFrame(_wd.firings(pick)[-20:]))
 
 # --- PAGE: CONTROL ROOM ---
 elif nav == "Control Room":

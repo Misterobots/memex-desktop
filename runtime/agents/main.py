@@ -89,6 +89,13 @@ async def lifespan(app: FastAPI):
         except Exception as e:
             logger.warning("Model availability refresh failed (non-fatal): %s", e)
         mcp_server.start()
+        # Plan J2: watchdogs tick in the background and survive restarts (their state is in the harness db).
+        try:
+            from coordination.watchdogs import WatchdogService
+            app.state.watchdogs = WatchdogService()
+            app.state.watchdogs.start()
+        except Exception as e:
+            logger.warning("Watchdog service not started (non-fatal): %s", e)
         
         # try:
         #     if auth.is_available:
@@ -395,6 +402,14 @@ try:
 except Exception as _e:
     import logging as _logging
     _logging.getLogger("main").warning(f"Specs router not loaded: {_e}")
+
+# Watchdogs (plan J2)
+try:
+    from coordination.watchdogs_routes import router as watchdogs_router
+    app.include_router(watchdogs_router)
+except Exception as _e:
+    import logging as _logging
+    _logging.getLogger("main").warning(f"Watchdogs router not loaded: {_e}")
 
 # Consulting experts outside a run (plan I3)
 try:
