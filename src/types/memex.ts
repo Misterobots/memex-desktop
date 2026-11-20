@@ -8,7 +8,7 @@ export type ExperienceId = "chat" | "code" | "research" | "goals" | "product_des
 // ---------------------------------------------------------------------------
 // Task board types (mobile Codex loop — mirrors agent_runtime /v1/tasks)
 // ---------------------------------------------------------------------------
-export type TaskStatus = "queued" | "running" | "completed" | "failed" | "cancelled" | "needs_input";
+export type TaskStatus = "queued" | "running" | "completed" | "failed" | "cancelled" | "needs_input" | "awaiting_judgment";
 export type ApprovalState = "none" | "pending" | "approved" | "denied";
 
 export interface Task {

@@ -58,7 +58,7 @@ export type TaskFilter = "all" | "active" | "attention" | "completed";
 /** Client-side board filters keep the server contract backwards-compatible. */
 export function filterTasks(tasks: Task[], filter: TaskFilter): Task[] {
   if (filter === "active") return tasks.filter((task) => task.status === "queued" || task.status === "running");
-  if (filter === "attention") return tasks.filter((task) => task.status === "failed" || task.status === "needs_input" || task.approval_state === "pending");
+  if (filter === "attention") return tasks.filter((task) => task.status === "failed" || task.status === "needs_input" || task.status === "awaiting_judgment" || task.approval_state === "pending");
   if (filter === "completed") return tasks.filter((task) => task.status === "completed" || task.status === "cancelled");
   return tasks;
 }
@@ -133,6 +133,7 @@ export function taskEventsToMessageEvents(events: TaskEvent[]): MessageEvent[] {
     error: "log",
     work_item_error: "status",
     objection: "status",
+    proof_candidate: "status",
   };
   const known = new Set<EventType>([
     "artifact", "message", "status", "thought", "response", "log",

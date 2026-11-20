@@ -6,6 +6,7 @@ import { WebDiffViewer } from "./WebDiffViewer";
 import { PushPreviewModal } from "./PushPreviewModal";
 import { LiveActivity } from "../chat/LiveActivity";
 import { WorkItemList } from "./WorkItemList";
+import { JudgmentCard } from "../chat/JudgmentCard";
 
 const WORKER_DOT: Record<string, string> = {
   running: "bg-yellow", completed: "bg-green", failed: "bg-red-400", pending: "bg-muted",
@@ -187,6 +188,8 @@ export function TaskDetailPanel({ id, onClose, onChange }: {
             {workers.length === 0 && <div className="text-xs text-muted">No workers yet.</div>}
           </div>
         </div>
+
+        <JudgmentCard runId={run.coordination_id} onJudged={() => { void load(); onChange?.(); }} />
 
         <div>
           <div className="text-[10px] text-muted uppercase tracking-wide mb-1.5">Work items</div>

@@ -3195,12 +3195,34 @@ def coordinate_task(
             _threading.Thread(target=_capture_lessons, daemon=True).start()
         except Exception as _le:
             logger.warning(f"[Coordinator] lesson capture not started: {_le}")
+        # Plan F2: a final PASS is a candidate proof, not acceptance; the run waits for a judgment.
+        from coordination import judgment as _judgment
+        _proof_id = None
+        if _outcome == "completed":
+            _proof_id = _judgment.emit_candidate(
+                session.owner_id, session.coordination_id, verify_result, gauntlet=bool(gauntlet_bar),
+                evidence_path=str(session.scratchpad_dir / "99_verification.md"),
+            )
+        _status = _judgment.final_status(_outcome, _proof_id)
+        _policy = _judgment.judge_policy(session.run_mode)
+        if _proof_id:
+            yield {"type": "proof_candidate", "proof_id": _proof_id, "run_id": session.coordination_id,
+                   "artifact_type": "review", "verdict": "pass", "policy": _policy,
+                   "evidence_ids": _judgment.evidence_ids(verify_result),
+                   "content": "The verifier passed this work. It is a candidate until it is accepted or rejected."}
         _finish_run(
-            session.coordination_id, status=_outcome, error=_outcome_error,
+            session.coordination_id, status=_status, error=_outcome_error,
             workers_total=total_workers, workers_completed=completed,
             workers_failed=failed, summary=synthesis,
-            ended_at=None if _outcome == "needs_input" else int(time.time()),
+            ended_at=None if _status in ("needs_input", _judgment.AWAITING) else int(time.time()),
         )
+        # Plan F3: with the judge_agent policy, the decision model judges now; needs_user leaves it to you.
+        if _proof_id and _policy == "judge_agent":
+            _decision = _judgment.judge_with_agent(
+                str(session.owner_id or "anonymous"), _proof_id, user_input, verify_result)
+            yield {"type": "status", "content": (
+                "The judge agent could not decide; the result waits for your judgment." if _decision == "needs_user"
+                else f"The judge agent {'accepted' if _decision == 'accept' else 'rejected'} the result.")}
 
     except CoordinationCancelled:
         logger.info(f"[Coordinator] Coordination {session.coordination_id} cancelled by owner")

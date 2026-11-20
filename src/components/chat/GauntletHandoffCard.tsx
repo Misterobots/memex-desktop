@@ -6,6 +6,9 @@ export function coordinatorNextAction(remoteStatus: string, error: string | unde
   if (remoteStatus === "running" || remoteStatus === "queued") {
     return "Coordinator is active. Status refreshes automatically while it works.";
   }
+  if (remoteStatus === "awaiting_judgment") {
+    return "The critic passed. That is a candidate, not acceptance: accept or reject the result to finish.";
+  }
   if (remoteStatus !== "needs_input") return fallback;
   if (/runtime restarted/i.test(error || "")) {
     return "The runtime restarted. Resume from this preserved Gauntlet checkpoint; its goal, bar, effort policy, and prior critic evidence stay intact.";

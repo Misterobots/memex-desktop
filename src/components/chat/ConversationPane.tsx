@@ -5,6 +5,7 @@ import { isDesktop } from "../../lib/desktop";
 import { currentActivity } from "../../lib/chat-narrative";
 import { MessageBubble } from "./MessageBubble";
 import { SessionSummary } from "./SessionSummary";
+import { JudgmentCard } from "./JudgmentCard";
 import type { AppTab, ChatDisplayMode, ExperienceId, MemexMode, Session } from "../../types/memex";
 
 const SUGGESTIONS: Array<{ tab: AppTab; label: string; description: string; desktopOnly?: boolean; code?: boolean; mode?: MemexMode }> = [
@@ -167,6 +168,14 @@ export function ConversationPane({ experience = "chat", workspaceKey, displayMod
   return (
     <div ref={containerRef} onScroll={handleScroll} style={{ overflowAnchor: "none" }} className="relative flex-1 overflow-y-auto">
       <div className="sticky top-0 z-30 flex justify-end bg-canvas/95 px-4 py-2"><SessionSummary key={session.id} session={session} /></div>
+      {(() => {
+        // Plan F3: the latest candidate proof of this session's runs gets its Accept / Reject card.
+        const candidate = [...messages].reverse().flatMap((m) => [...(m.events ?? [])].reverse())
+          .find((e) => e.data?.type === "proof_candidate" && typeof e.data?.run_id === "string");
+        if (!candidate) return null;
+        const ids = Array.isArray(candidate.data?.evidence_ids) ? (candidate.data!.evidence_ids as unknown[]).filter((v): v is string => typeof v === "string") : [];
+        return <div className="mx-auto max-w-conversation px-6 pt-3"><JudgmentCard key={String(candidate.data!.run_id)} runId={String(candidate.data!.run_id)} evidenceIds={ids} /></div>;
+      })()}
       <div ref={contentRef} className="max-w-conversation mx-auto px-6 py-8 space-y-7">
         {messages.map((msg, i) => (
           <MessageBubble

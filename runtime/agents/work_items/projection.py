@@ -109,7 +109,15 @@ def render(goal: str, items: list[dict], transitions: dict[str, list[dict]],
         for field, value in (it.get("result_block") or {}).items():
             proof.append(f"- **{field}:** {str(value).strip()}")
         for p in proofs.get(it["item_id"], []):
-            proof.append(f"- **Proof** `{p.get('proof_id')}` ({p.get('artifact_type')}): {p.get('verdict')}")
+            proof.append(f"- **Proof** `{p.get('proof_id')}` ({p.get('artifact_type')}): {p.get('verdict')}"
+                         + (f" · {p['acceptance']}" if p.get("acceptance") else ""))
+        proof.append("")
+    run_proofs = proofs.get(None, [])
+    if run_proofs:
+        proof += ["## Run proofs", ""]
+        for p in run_proofs:
+            proof.append(f"- `{p.get('proof_id')}` ({p.get('artifact_type')}, by {p.get('created_by')}): "
+                         f"{p.get('verdict')} · {p.get('acceptance') or 'candidate'}")
         proof.append("")
     return {"SPEC.md": "\n".join(spec).rstrip() + "\n", "PROGRESS.md": "\n".join(progress).rstrip() + "\n",
             "PROOF.md": "\n".join(proof).rstrip() + "\n"}
@@ -187,6 +195,7 @@ def project(coordination_id: str, owner_id: str) -> list[str]:
     try:
         from work_items import proofs as proof_store
         for p in proof_store.list_proofs(str(owner_id), coordination_id=coordination_id):
+            p["acceptance"] = proof_store.acceptance_state(p["proof_id"], str(owner_id))
             proofs.setdefault(p.get("item_id"), []).append(p)
     except Exception as exc:  # proofs are optional until WS-F is in use
         logger.debug("[Projection] proofs unavailable: %s", exc)

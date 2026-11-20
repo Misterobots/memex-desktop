@@ -3,6 +3,9 @@
     extract  rebuilds each logged verifier review (log line + run checkpoint) as a case
     run      sends every case to one or more `/v1/systemone` models and reports
              agreement with the logged verdict, latency and failures
+    accept   acceptance cases (plan F3): one JSON object per line with "goal", "verification"
+             and "expected" (accept / reject / needs_user, usually the user's own judgment);
+             reports how often each model's acceptance verdict matches it
 
 The cases hold your project's tool output, so keep them outside the repository:
 
@@ -129,6 +132,37 @@ def run(cases_path: str, url: str, models: list[str], limit: int | None) -> None
         print()
 
 
+def accept(cases_path: str, url: str, models: list[str], limit: int | None) -> None:
+    from coordination.judgment import evidence_ids
+    from dev_harness import decision_judge as judge
+    cases = [json.loads(line) for line in Path(cases_path).read_text(encoding="utf-8").splitlines() if line.strip()]
+    cases = [c for c in cases if c.get("expected") in ("accept", "reject", "needs_user")][:limit]
+    print(f"{len(cases)} acceptance cases\n")
+    for model in models:
+        agree, failures, latencies, misses = 0, 0, [], []
+        for i, case in enumerate(cases):
+            started = time.monotonic()
+            try:
+                decision, p, _ = judge.judge_acceptance(url, model, case["goal"], case["verification"],
+                                                        evidence_ids(case["verification"]), timeout=60)
+            except Exception as error:  # an off-menu answer lands here too: a failure, never a verdict
+                failures += 1
+                if failures <= 3:
+                    print(f"  [{model}] failure: {type(error).__name__}: {str(error)[:160]}")
+                continue
+            latencies.append((time.monotonic() - started) * 1000)
+            if decision == case["expected"]:
+                agree += 1
+            else:
+                misses.append((i, case["expected"], decision, p))
+        answered = len(cases) - failures
+        print(f"== {model}: answered {answered}/{len(cases)}, agreement {agree}/{answered or 1} "
+              f"({100 * agree / (answered or 1):.0f}%), median {statistics.median(latencies) if latencies else 0:.0f} ms")
+        for row in misses[:12]:
+            print("   case %s: expected %s, judge %s (p=%.2f)" % row)
+        print()
+
+
 def compare(cases_path: str) -> None:
     """Summarise shadow-mode records (<data dir>/judge-cases.jsonl): both verdicts were
     recorded live on the same input, so no model is called here."""
@@ -167,11 +201,18 @@ def main() -> None:
     r.add_argument("--url", required=True)
     r.add_argument("--model", action="append", required=True)
     r.add_argument("--limit", type=int)
+    a = sub.add_parser("accept")
+    a.add_argument("--cases", required=True)
+    a.add_argument("--url", required=True)
+    a.add_argument("--model", action="append", required=True)
+    a.add_argument("--limit", type=int)
     c = sub.add_parser("compare")
     c.add_argument("--cases", required=True)
     args = parser.parse_args()
     if args.cmd == "extract":
         extract(args.log, args.db, args.out)
+    elif args.cmd == "accept":
+        accept(args.cases, args.url, args.model, args.limit)
     elif args.cmd == "compare":
         compare(args.cases)
     else:
