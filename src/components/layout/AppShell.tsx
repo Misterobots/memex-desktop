@@ -13,6 +13,7 @@ import { SettingsView }   from "../views/SettingsView";
 import { SchedulesView } from "../views/SchedulesView";
 import { SkillsView } from "../views/SkillsView";
 import { AgentsView } from "../views/AgentsView";
+import { HelpView } from "../views/HelpView";
 import { DiffReviewModal } from "../shared/DiffReviewModal";
 import { ExportPanel }     from "../shared/ExportPanel";
 import { UndoToastHost } from "../shared/UndoToastHost";
@@ -83,6 +84,7 @@ function AppShellInner() {
             {activeTab === "skills"    && <SkillsView />}
             {activeTab === "loadout"   && <AgentsView />}
             {activeTab === "settings"  && <SettingsView />}
+            {activeTab === "help"      && <HelpView />}
           </div>
         </div>
       </div>

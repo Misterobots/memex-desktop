@@ -68,7 +68,7 @@ export function HarnessSettings() {
   if (!status) return <p className="text-xs text-muted">{message || "Loading…"}</p>;
   return (
     <div className="space-y-4">
-      <p className="text-xs text-muted">Team members can run on Claude Code or Codex instead of Memex's own agent. They always run inside the sandbox, limited to a worktree of the project and their provider's API. Caps per run: {status.caps.max_turns} turns, US${status.caps.budget_usd.toFixed(2)}, {status.caps.wall_clock_min} minutes (change them per member in the team editor).</p>
+      <p className="text-xs text-muted">Team members can run on Claude Code or Codex instead of Memex's own agent. They always run inside the sandbox, limited to a worktree of the project and their provider's API. Caps per run: {status.caps.max_turns} turns, US${status.caps.budget_usd.toFixed(2)}, {status.caps.wall_clock_min} minutes. To change them for one member, set harness: on that member in the team's spec file.</p>
       {(Object.keys(status.harnesses) as HarnessRuntime[]).map((rt) => {
         const h = status.harnesses[rt];
         return (

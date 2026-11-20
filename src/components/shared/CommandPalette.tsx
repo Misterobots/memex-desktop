@@ -8,6 +8,7 @@ import { openSession, searchSessions } from "../../lib/session-search";
 import { requestSettingsSection, searchSettingsSections } from "../../lib/settings-sections";
 import { requestMemoryQuery, searchMemories, type MemoryHit } from "../../lib/memory-search";
 import { requestAgentsTarget, searchAgentContent, type AgentHit } from "../../lib/agent-search";
+import { requestHelpPage, searchWiki } from "../../lib/wiki";
 
 interface Command {
   id: string;
@@ -41,6 +42,7 @@ export function CommandPalette() {
     { id: "open-skills", label: "Open Skills & plugins", action: () => { setActiveTab("skills"); close(); } },
     { id: "open-review", label: "Open Review", action: () => { setActiveTab("review"); close(); } },
     { id: "open-settings", label: "Open Settings", action: () => { setActiveTab("settings"); close(); } },
+    { id: "open-help", label: "Open Help", action: () => { setActiveTab("help"); close(); } },
     { id: "new-session", label: "New Chat thread", action: () => { createSession("chat"); setActiveTab("chat"); close(); } },
     { id: "open-arena", label: "Open Model Arena", action: () => { setActiveTab("eval"); close(); } },
     { id: "toggle-sidebar", label: "Toggle sidebar",  action: () => { toggleSidebarForLayout(); close(); } },
@@ -116,7 +118,14 @@ export function CommandPalette() {
       setActiveTab("loadout"); close();
     },
   });
-  const filtered = [...sessionCommands, ...commandMatches, ...settingsCommands, ...agentCommands, ...memoryCommands];
+  // Help pages (docs/wiki, bundled with the app).
+  const helpCommands: Command[] = query.trim().length >= 2
+    ? searchWiki(query).map((p) => ({
+        id: `help-${p.slug}`, label: `Help: ${p.title}`, description: "Help",
+        action: () => { requestHelpPage(p.slug); setActiveTab("help"); close(); },
+      }))
+    : [];
+  const filtered = [...sessionCommands, ...commandMatches, ...settingsCommands, ...agentCommands, ...helpCommands, ...memoryCommands];
 
   useEffect(() => {
     setActiveIndex(0);

@@ -33,6 +33,7 @@ const WORKSPACE_NAV: NavItem[] = [
   { tab: "review", modes: ["code"], label: "Review", icon: svg(<><path d="M2 8s2.2-4.5 6-4.5S14 8 14 8s-2.2 4.5-6 4.5S2 8 2 8z" /><circle cx="8" cy="8" r="1.8" /></>) },
   { tab: "goals", modes: ["chat", "code"], label: "Routines", icon: svg(<><circle cx="8" cy="8" r="6" /><circle cx="8" cy="8" r="3" /><circle cx="8" cy="8" r="0.5" fill="currentColor" /></>) },
   { tab: "skills", modes: ["code"], label: "Skills", icon: svg(<><path d="M3 2.5h7.5a2 2 0 012 2V13l-3-1.5L6.5 13V4.5a2 2 0 00-2-2z" /><path d="M10 6h3M11.5 4.5v3" /></>) },
+  { tab: "help", modes: ["chat", "code"], label: "Help", icon: svg(<><circle cx="8" cy="8" r="6" /><path d="M6.3 6.2a1.8 1.8 0 113 1.4c-.7.5-1.3.9-1.3 1.8" /><circle cx="8" cy="11.6" r="0.5" fill="currentColor" /></>) },
   { tab: "memory", modes: ["chat", "code"], label: "Memory", icon: svg(<><ellipse cx="8" cy="4" rx="5.5" ry="2" /><path d="M2.5 4v8c0 1.1 2.46 2 5.5 2s5.5-.9 5.5-2V4" /><path d="M2.5 8c0 1.1 2.46 2 5.5 2s5.5-.9 5.5-2" /></>) },
 ];
 

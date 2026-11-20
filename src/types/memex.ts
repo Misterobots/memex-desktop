@@ -1,4 +1,4 @@
-export type AppTab = "chat" | "dev" | "research" | "goals" | "design" | "art" | "memory" | "eval" | "pulls" | "schedules" | "skills" | "sites" | "studio" | "review" | "admin" | "settings" | "loadout";
+export type AppTab = "chat" | "dev" | "research" | "goals" | "design" | "art" | "memory" | "eval" | "pulls" | "schedules" | "skills" | "sites" | "studio" | "review" | "admin" | "settings" | "loadout" | "help";
 /** The top-level product workspace, independent from the selected destination. */
 export type AppShellMode = "chat" | "code";
 
