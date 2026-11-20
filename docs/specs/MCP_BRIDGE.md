@@ -1,6 +1,6 @@
 # MCP Bridge — status finding (I0)
 
-> Last validated against code: `1c6f5bcc` (2026-11-20)
+> Last validated against code: `49ff3ea5` (2026-11-20)
 
 Status: finding, no code changed. Feeds I1–I4 in `docs/AGENT_PLATFORM_EXECUTION_PLAN.md` §4 WS-I.
 
@@ -109,7 +109,10 @@ of the client secret instead of decrypting the app's.
   `%APPDATA%\memex-desktop\harness-data\runtime.lock`. The app ships as NSIS, not MSIX, so a normal process sees that
   path as-is (open question 2 resolved).
 - **I2** `bin/memex.js`, `cli/`: the commands in plan I2. The CLI key is DPAPI-encrypted on Windows
-  (`~/.memex/cli-key`). Exit 2 means Memex is not running.
+  (`~/.memex/cli-key`). Exit 2 means Memex is not running. `memex run --team <ref>` (and `team` on `POST /v1/tasks`)
+  accepts the Code team, a user or project edit of it, or any team whose `loop.kind` is `workflow` (J1, see
+  [AGENT_TEAM_SPEC.md](AGENT_TEAM_SPEC.md) §4.1); other teams are refused with a reason
+  (`direct_task_team_problem` in `runtime/agents/specs/runtime.py`).
 - **I3** `memex mcp`: stdio MCP server. Tools: `memex_run_start`, `memex_run_status`, `memex_steer`, `memex_run_abort`,
   `memex_queue_list`, `memex_queue_show`, `memex_experts`, `memex_consult_expert`, and `memex_swarm` (alias of run
   start; open question 3). `hive.*` tools are not proxied. Expert consults outside a run use `/api/v1/experts`.

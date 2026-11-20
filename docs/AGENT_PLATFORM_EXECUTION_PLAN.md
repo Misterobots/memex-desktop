@@ -2,6 +2,22 @@
 
 *2026-11-17, rebased on **0.1.205** (`143e7234`), then updated on 2026-11-19 for **0.1.206–0.1.213** (through `76c686f3`). This is the task-level plan that turns [OPENRIG_ALIGNMENT_PLAN.md](OPENRIG_ALIGNMENT_PLAN.md) and [AGENT_BEHAVIOR_GAP_ANALYSIS.md](AGENT_BEHAVIOR_GAP_ANALYSIS.md) into concrete work. Background is in [OPENRIG_GAP_ANALYSIS.md](OPENRIG_GAP_ANALYSIS.md). It is written so many worker agents can execute it in parallel.*
 
+
+## Status (2026-11-20, 0.1.214, branch `agentplat/wave2`)
+
+Every task in §4 is built and committed. Nothing is pushed yet.
+
+| M | State |
+|---|---|
+| M0–M8 | Done. J1 workflows also run from the orchestrator (`coordination/workflow_driver.py`); D4 specs and lessons are in global search. |
+| M9 | Built (H1–H3) against the approved guardrails ([EXTERNAL_HARNESS_GUARDRAILS.md](specs/EXTERNAL_HARNESS_GUARDRAILS.md) §13). The containment suite `runtime/tests/test_harness_integration.py` has **not** run: it needs the harness image (Settings > External agents > Build the harness image). Until it is built, a member set to Claude Code or Codex fails at start with a clear error. |
+
+Still open:
+- Build the harness image and run the integration suite.
+- No workflow has run end to end with a real model; the driver is covered by unit tests with a fake worker.
+- Module enable/disable has no UI ([MODULES.md](specs/MODULES.md)).
+- Known test failures outside this plan: 11 Python failures and 2 collection errors (missing `app` module for the MemPalace service tests), unchanged through the plan.
+
 ---
 
 ## 0. Goal

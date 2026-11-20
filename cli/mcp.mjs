@@ -19,7 +19,7 @@ const str = (description) => ({ type: "string", description });
 const obj = (properties, required = []) => ({ type: "object", properties, required });
 
 export const TOOLS = [
-  { name: "memex_run_start", description: "Start a task in Memex (runs the Code team). Returns the run id to check with memex_run_status.",
+  { name: "memex_run_start", description: "Start a task in Memex (runs the Code team, or a team whose loop is a workflow). Returns the run id to check with memex_run_status.",
     inputSchema: obj({ goal: str("What to do, in plain words"), team: str("Team spec; only core:code is supported for direct tasks") }, ["goal"]),
     run: (a) => call("POST", "/v1/tasks", { prompt: a.goal, ...(a.team ? { team: a.team } : {}) }) },
   { name: "memex_swarm", description: "Alias of memex_run_start, for clients configured with the old memex_swarm tool. Starts a Memex Code task.",

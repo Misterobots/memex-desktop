@@ -1,6 +1,6 @@
 # Memex modules (A0.5)
 
-> Last validated against code: not yet
+> Last validated against code: `49ff3ea5` (2026-11-20)
 
 *Status: implemented (minimal). Code: `runtime/agents/modules/{manifest,registry}.py`. Tests: `runtime/tests/test_modules_*.py`. Plan: [AGENT_PLATFORM_EXECUTION_PLAN.md](../AGENT_PLATFORM_EXECUTION_PLAN.md) §4 A0.5, decision S1.*
 
@@ -82,11 +82,14 @@ reg.errors                             # [ManifestError(source, issues)]
 4. Drop the folder into a module root: during development, the repo's `modules/`; later, the installer's folder listed in `MEMEX_MODULE_PATH`.
 5. It appears on the next `refresh()`. The user turns it off and on; the choice lives in `MEMEX_DATA_DIR`, never in the folder.
 
-External harness modules still wait for the H0 guardrail review (decision S5). Installing the folder does not bypass that.
+A module contributes data only. A team member can run on Claude Code or Codex (`runtime:` in the TeamSpec), but that always goes through the hardened harness approved in [EXTERNAL_HARNESS_GUARDRAILS.md](EXTERNAL_HARNESS_GUARDRAILS.md); a module cannot add another harness or bypass it.
 
 ## Not in scope yet
 
 - Download, signature checks, update or uninstall (the installer).
 - Python code inside a module. Modules contribute data (YAML specs, skills) only. Code plug-ins would need the H0 guardrails.
-- An IPC/UI surface for enable/disable (A4).
-- Packaging: whether electron-builder ships the repo `modules/` folder next to the runtime has **not** been checked; `default_module_roots()` assumes the repo layout.
+- An IPC/UI surface for enable/disable. Nothing outside `runtime/agents/modules/` calls `enable()`/`disable()` yet; the UI only explains a missing or disabled module (for example the bundle import preview, `src/components/views/BundleImport.tsx`).
+
+## Packaging
+
+electron-builder copies `runtime/agents` to `resources/harness/agents` and `modules/` to `resources/modules` (`extraResources` in `package.json`). `default_module_roots()` takes the folder three levels above `modules/registry.py`, which is the repo root in development and `resources/` when installed, so both find `modules/`. Checked in the 0.1.214 package.

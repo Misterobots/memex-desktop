@@ -99,6 +99,24 @@ The remaining parity work is concentrated in five areas:
 | CAD / fabrication workflow | **Shipped / specialized** | CAD render/export, approval-gated print workflow, and paired remote review. |
 | Goals and scheduled tasks | **Shipped / specialized** | Persistent goals, plans, scheduled triggers, and task continuation. |
 
+### 6. Agent platform (0.1.214, 2026-11-20)
+
+Plan: [docs/AGENT_PLATFORM_EXECUTION_PLAN.md](docs/AGENT_PLATFORM_EXECUTION_PLAN.md). Formats: [docs/specs/](docs/specs/).
+
+| Capability | Status | Impact |
+|---|---|---|
+| Agents and teams as specs | **Shipped** | Every agent and team, built-ins included, is a YAML spec shipped by a module (`core`, `collective`, `gauntlet`). Agent Builder and the Teams editor save user overlays; the runtime uses them on the next run. |
+| Work items | **Shipped** | Workers claim, block, hand off and close durable work items with a reason and a structured return block. A restart reopens what was in flight. |
+| Lessons | **Shipped** | Each role learns lessons from its runs; view, edit, pin, retire and promote them to team culture or project guidance in Agents > Lessons. |
+| Proof and judge | **Shipped** | A verified run is a candidate until you (or the judge agent, if chosen) accept it. |
+| Domain experts | **Shipped** | Read-only experts that teams consult and that cite their sources; enforced in code. |
+| `memex` CLI and MCP server | **Shipped** | Start, watch, steer and abort runs from a terminal or from Claude Code (`memex mcp`). |
+| Workflows | **Shipped** | A team can declare its own step-by-step workflow; the orchestrator runs it, one work item per step. |
+| Watchdogs, peer policy, honest status | **Shipped** | Timed checks on runs, limits on what members may do to each other's work, and a run status that says "unknown" instead of guessing. |
+| Team bundles | **Shipped** | Export a team as a `.memexteam` file and install one with a preview and per-skill approval. |
+| Global search for agents | **Shipped** | Ctrl+K finds agent and team specs and role lessons. |
+| Claude Code and Codex team members | **Partial** | Built in a hardened sandbox (worktree only, provider-only network, caps, consent). Needs the harness image built once; the containment test suite has not run yet. |
+
 ## Remaining work, grouped by impact
 
 ### P0 — reliability and safety

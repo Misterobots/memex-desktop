@@ -4,7 +4,7 @@
  *   memex status                              is Memex running, and is the CLI allowed in
  *   memex auth login [key]                    save the CLI key from Settings (reads stdin when no key given)
  *   memex auth logout                         forget it
- *   memex run [--team <spec>] "<goal>"        start a Code-team task
+ *   memex run [--team <spec>] "<goal>"        start a task (Code team, or a workflow team)
  *   memex runs ls | show <id> | steer <id> "<message>" | abort <id>
  *   memex queue ls | show <id>                queued and running tasks
  *   memex specs ls | validate <file>
@@ -20,7 +20,7 @@ const USAGE = `Usage: memex <command> [--json]
 
   status                                   Is Memex running, and may the CLI use it?
   auth login [key] | auth logout           Save or forget the CLI key (from Settings > CLI and MCP bridge)
-  run [--team <spec>] "<goal>"             Start a task (Code team)
+  run [--team <spec>] "<goal>"             Start a task (Code team, or a workflow team)
   runs ls | show <id> | steer <id> "<msg>" | abort <id>
   queue ls | show <id>                     Queued and running tasks
   specs ls | validate <file>               Agent and team specs

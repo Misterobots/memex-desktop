@@ -1,8 +1,8 @@
 # AgentSpec and TeamSpec (A0)
 
-> Last validated against code: not yet
+> Last validated against code: `49ff3ea5` (2026-11-20)
 
-*Status: design, settled 2026-11-19 (milestone M0; open points resolved in §9). Plan: [AGENT_PLATFORM_EXECUTION_PLAN.md](../AGENT_PLATFORM_EXECUTION_PLAN.md) §4 A0. Module system: [MODULES.md](MODULES.md) (A0.5, implemented). Consumers: A1 (schema/loader), A2 (built-in specs), A3 (runtime), A4 (Agent Builder).*
+*Status: implemented. Settled 2026-11-19 (milestone M0; open points resolved in §9); the schema is `runtime/agents/specs/schema.py` and cross-spec checks are in `runtime/agents/specs/registry.py`. Plan: [AGENT_PLATFORM_EXECUTION_PLAN.md](../AGENT_PLATFORM_EXECUTION_PLAN.md) §4 A0. Module system: [MODULES.md](MODULES.md) (A0.5, implemented). Consumers: A1 (schema/loader), A2 (built-in specs), A3 (runtime), A4 (Agent Builder).*
 
 Every agent and every team in Memex becomes a YAML spec. Built-in modes (Code, Collective, Gauntlet, Plan) are specs too, shipped by modules, and must reproduce today's behavior exactly until someone edits them.
 
@@ -85,6 +85,8 @@ memory:
   namespace: core:coder       # mempalace/lesson namespace; default = the full ref
 context:
   graphify_scope: project     # none | project | <path glob>
+  refocus: true               # E2: refocus questions after compaction, a correction or a flat reward
+  refocus_at_tokens: null     # E2: also refocus past this many tokens (>= 1000); null = harness default
 expert: {}                    # kind: expert only (§5)
 builder: {}                   # Agent Builder-only data (§7); runtime ignores it
 created_at: 2026-11-19T00:00:00Z   # optional
@@ -106,6 +108,8 @@ spec: team/1
 id: code
 version: 1.0.0
 name: Code
+extends: core:code            # overlays only
+base_version: 1.0.0           # overlays only
 requires_modules: [core>=1]
 deliverable: artifact         # artifact | answer   (today's _MODE_DELIVERABLE)
 members:
@@ -113,6 +117,13 @@ members:
     agent_ref: core:coordinator
     overrides: {}             # AgentSpec fields, same merge rule as overlays; cannot change kind
     count: 1                  # how many instances; "auto" = coordinator decides (bounded by max_parallel)
+    peer_policy: full         # J3: no-intervention | advise | full (how far it may act on other members' items)
+    runtime: memex            # H1: memex | claude-code | codex (external runtimes run in the hardened harness)
+    harness:                  # H1: caps for an external runtime only; defaults shown
+      model: null             # optional provider model id
+      max_turns: 30           # 1-200
+      budget_usd: 2.0         # >0, <=100
+      wall_clock_min: 30      # 1-240
 edges:
   - {from: lead, to: worker, kind: delegates_to}   # delegates_to | reviewed_by | consults | observes | escalates_to
 loop:
@@ -123,6 +134,7 @@ culture: ""                   # free text injected as a team guidance layer
 permission_policy: ask        # ask | read_only | auto_edits
 review_boundary: step         # step | wave
 judge: user                   # user | judge_agent   (never auto; S3)
+workflow: null                # J1: required when loop.kind is workflow (§4.1)
 ```
 
 Validation: unknown keys rejected; member ids unique; every edge endpoint is a member id; every `agent_ref` resolves; refs to other modules appear in `requires_modules`; exactly one member has kind `coordinator` unless `loop.kind: single` with one member; `judge: auto` rejected; `max_parallel` 1–8.
@@ -134,7 +146,35 @@ Loop params by kind:
 | `single` | `delegation: allowed \| when_assigned \| off` | `when_assigned` (hivecode delegation rule) |
 | `collective` | `lenses: auto \| [lens ids]`, `max_attempts`, `synthesis_cap` | `auto`, 3, B2 value |
 | `gauntlet` | `quality_bar: from_request \| <text>`, `verdict_marker: VERDICT`, `max_repair_rounds` | `from_request`, `VERDICT`, `1` (today: one repair pass, then a recheck; a failed recheck ends the run as `needs_input`, `orchestrator.py` ~2720–2800) |
-| `workflow` | `steps[]` (J1) | reserved; rejected until J1 |
+| `workflow` | none: the steps live in the team's `workflow:` section (§4.1) | — |
+
+### 4.1 Workflows (J1)
+
+A team with `loop.kind: workflow` runs as a state machine over work items (`runtime/agents/coordination/workflow.py`), driven during a run by `runtime/agents/coordination/workflow_driver.py`.
+
+```yaml
+loop: {kind: workflow}
+workflow:
+  start: build
+  steps:
+    - id: build
+      member: builder         # a member id of this team
+      title: ""               # optional work-item title
+      max_visits: null        # 1-20; one more visit goes to needs_user, so loops always end
+      on: {pass: critic, fail: critic}
+    - id: critic
+      member: critic
+      on:
+        pass: done
+        fail: [{if: artifact, to: repair}, {to: needs_user}]   # branches tried in order; last has no `if`
+```
+
+- Outcomes are `pass`, `fail`, `handoff` and `blocked`. A missing `blocked` goes to `needs_user`; any other missing outcome is a validation error.
+- Terminals are `done`, `failed` and `needs_user`; the run ends `completed`, `failed` or `needs_input` respectively.
+- Branch flags come from the run's context: `artifact` is false for an answer-only run.
+- Each step visit is one work item (origin `workflow`), claimed by a fresh worker for the step's member. The worker ends its reply with `OUTCOME: <outcome>`; with no such line, a finished worker counts as `pass` and an unfinished one as `fail`. A run stops after 24 steps whatever `max_visits` say.
+- The orchestrator runs a team as a workflow when the run's mode team (including a user or project edit of it) has `loop.kind: workflow`, or when such a team is passed to `POST /v1/tasks` as `team`. Every other team keeps the normal pipeline; the shipped Gauntlet team declares its workflow but keeps `loop.kind: gauntlet`.
+- Validation rejects unknown members, unreachable steps, unknown targets and loops with no exit (`validate()` in `workflow.py`).
 
 ## 5. Expert kind
 

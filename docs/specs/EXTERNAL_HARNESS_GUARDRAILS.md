@@ -1,6 +1,6 @@
 # External Harness Guardrails (H0)
 
-> Last validated against code: not yet
+> Last validated against code: `49ff3ea5` (2026-11-20)
 
 Status: **approved by the user on 2026-11-20** with the recommended option for every decision in §12. H1–H3 are built
 against it (§13).
@@ -21,7 +21,7 @@ Where this review names CLI flags or environment variables, it describes the CLI
 
 ## 2. What the code provides today
 
-Each row was read in the working tree at `6a1706f1`.
+Each row was read in the working tree at `6a1706f1`, before H1–H3. It records the starting point; §13 is what was built.
 
 | Area | What exists | Where | Gap for external harnesses |
 |---|---|---|---|
@@ -37,7 +37,7 @@ Each row was read in the working tree at `6a1706f1`.
 | Permission modes | `PermissionGate` modes `default`, `plan`, `acceptEdits`, `bypass`. `bypass` is downgraded to `default` unless the request is admin. `install_tool` always asks. | `dev_harness/permissions.py:36-60`, `main.py:2388-2401`, `main.py:2512-2525` | The plan calls this `permission_policy`. **No symbol of that name exists.** This review maps onto `PermissionGate.mode` (§4). |
 | Workspace firewall | Renderer-side policy (`trusted`/`workspace`/`ask`) for `fs:*`, `shell:exec`, `pty:create`, `hook:exec`. Audits to `audit.jsonl`. | `electron/workspace-firewall.ts` | It governs the renderer and the host PTY, **not** processes in the container. Also, `canon()` does not resolve symlinks (`:110-113`). So the PTY fallback in H1 (`terminal-session.ts`) must not run a harness on the host (C3). |
 
-**Dependency note:** the plan makes H0 depend on **B4** (approval origin, timeout = denied → `BLOCKED: needs <decision>`). B4 is not on this branch. §6 assumes B4's semantics. If B4 changes them, §6 must be revisited.
+**Dependency note:** the plan makes H0 depend on **B4** (approval origin, timeout = denied → `BLOCKED: needs <decision>`). B4 has since landed (`coordination/devharness_worker.py`, `prompts/role_contracts.py`) with the semantics §6 assumed.
 
 ## 3. Containment
 
