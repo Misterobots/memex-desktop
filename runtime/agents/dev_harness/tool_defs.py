@@ -314,3 +314,29 @@ PROMOTE_TODO_TOOL = {
         },
     },
 }
+
+
+# Workers in a coordinated run, when at least one expert exists (plan G2). Not in DEV_TOOL_DEFINITIONS.
+CONSULT_EXPERT_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "consult_expert",
+        "description": (
+            "Ask a domain expert for advice. The expert reads and researches but never edits; it answers with "
+            "ASSESSMENT, GUIDANCE, REFERENCES, RISKS, CONFIDENCE and OUTSIDE MY DOMAIN, or asks you a clarifying "
+            "question first (answer it by calling again with consult_id and answer). Each run has a consult cap. "
+            "Cite the consult id in your EVIDENCE when you rely on the advice."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "expert": {"type": "string", "description": "Expert id or domain, e.g. \"tax\""},
+                "question": {"type": "string", "description": "What you need to know, specifically"},
+                "context_refs": {"type": "array", "items": {"type": "string"},
+                                 "description": "Files, URLs or work item ids the expert should look at"},
+                "consult_id": {"type": "string", "description": "To answer the expert's clarifying question"},
+                "answer": {"type": "string", "description": "Your answer to the clarifying question"},
+            },
+        },
+    },
+}

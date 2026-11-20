@@ -391,6 +391,8 @@ async def _run_async(
     spec_ref: str = "",
     mode: str | None = None,
     expert_ref: str = "",
+    consult_session=None,
+    expert_tools: list | None = None,
 ):
     """Async core: runs the DevHarness loop, publishing this worker's activity live.
 
@@ -451,6 +453,11 @@ async def _run_async(
             return result, chunks
         if tname == "promote_todo":
             return _exec_promote_todo(targs, latest_todos, promote, role)
+        if tname == "consult_expert":
+            if consult_session is None:
+                return "Error: no experts are available in this run."
+            from coordination import experts
+            return await experts.consult(consult_session, worker_id or role, targs, _run_expert, publish=_publish)
         if tname == "kb_search":
             loop = asyncio.get_running_loop()
             return await loop.run_in_executor(None, _exec_kb_search, targs)
@@ -464,6 +471,30 @@ async def _run_async(
             None, _exec_sandbox, tname, targs, file_change_queue, container_name,
             attribution,
         )
+
+    async def _run_expert(ref, spec, system, past, message):
+        """Plan G2: one expert turn, read-only (G1 gate + guarded executor), continuing its warm history."""
+        from dev_harness.permissions import ExpertGate, expert_tool_defs, guard_expert_executor
+        from dev_harness.history import AssistantMessage
+
+        async def expert_exec(cid, tname, targs):
+            if tname == "consult_expert":
+                return "Error: experts don't consult other experts."
+            return await _exec(cid, tname, targs)
+        turns = [UserMessage(t) if r == "user" else AssistantMessage(t) for r, t in past] + [UserMessage(message)]
+        pinned = getattr(getattr(spec, "model", None), "pinned", None)
+        expert_router = ModelRouter(primary=devharness_provider(
+            pinned.model if pinned else model, host_url, context_profile=context_profile, task_mode=task_mode,
+        ), escalation_targets=[], enabled=False)
+        out: list[str] = []
+        _publish({"type": "agent_event", "content": f"Consulting {spec.name}"}, event_type="status")
+        async for ch in DevHarness(max_iterations=_MAX_WORKER_ITERS).run(
+            History(system=system, turns=turns), expert_tool_defs(expert_tools or []), guard_expert_executor(expert_exec, ref),
+            expert_router, gate=ExpertGate(ref),
+        ):
+            if ch.type == "content":
+                out.append(ch.content or "")
+        return "".join(out)
 
     async def _exec_recorded(cid, tname, targs):
         if action_recorder:
@@ -525,8 +556,20 @@ async def _run_async(
                 f"Worker ({role}) failed: {e}", classify_worker_failure(e),
             ) from e
         text = "".join(parts)
-        if attempt or not text.strip() or parse_return_block(text) is not None:
+        parsed = parse_return_block(text) if text.strip() else None
+        consult_problems: list[str] = []
+        if parsed is not None and consult_session is not None:
+            from coordination import experts
+            consult_problems = experts.evidence_problems(parsed, experts.ledger_for(consult_session), worker_id or role)
+        if attempt or not text.strip() or (parsed is not None and not consult_problems):
+            if consult_problems:
+                _publish({"type": "consult_evidence", "problems": consult_problems}, event_type="status")
             break
+        if consult_problems:  # plan G2: a consult the caller relied on must be cited
+            history.turns.append(UserMessage(AUTOMATED_REMINDER + "Fix your return block's EVIDENCE: "
+                                             + "; ".join(consult_problems) + "."))
+            _publish({"type": "agent_event", "content": "Asked to cite the expert consult in EVIDENCE."}, event_type="status")
+            continue
         history.turns.append(UserMessage(AUTOMATED_REMINDER + RETURN_BLOCK_REMINDER))
         _publish({"type": "agent_event", "content": "Asked for the missing return block."}, event_type="status")
 
@@ -618,6 +661,13 @@ def run_devharness_worker(
     if expert_ref:  # plan G1: an expert is only ever offered its read-only allowlist
         from dev_harness.permissions import expert_tool_defs
         tool_defs = expert_tool_defs(tool_defs)
+    consult_session = None
+    if not expert_ref and getattr(session, "coordination_id", None):
+        from coordination import experts
+        if experts.available():  # plan G2: workers may consult experts when the run has any
+            from dev_harness.tool_defs import CONSULT_EXPERT_TOOL
+            tool_defs = tool_defs + [CONSULT_EXPERT_TOOL]
+            consult_session = session
 
     try:
         pioneer_name = worker.pioneer.get("full_name", "") if worker.pioneer else ""
@@ -657,6 +707,8 @@ def run_devharness_worker(
             spec_ref=spec_cfg.source,
             mode=getattr(session, "run_mode", "") or None,
             expert_ref=expert_ref,
+            consult_session=consult_session,
+            expert_tools=list(all_tool_defs) if consult_session is not None else None,
         ))
 
         worker.result = summary
