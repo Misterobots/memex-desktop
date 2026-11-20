@@ -100,7 +100,6 @@ class ToolHookRegistry:
             "hive.bridge.submit": ToolHook("bridge_submit", "L3_ADMIN", self._handle_bridge_submit),
             "hive.bridge.proxy": ToolHook("bridge_proxy", "L3_ADMIN", self._handle_bridge_proxy),
             "hive.daemon.list": ToolHook("daemon_manage", "L2_USER", self._handle_daemon_list),
-            "hive.workflow.run": ToolHook("workflow_exec", "L3_ADMIN", self._handle_workflow_run),
             "hive.trigger.list": ToolHook("trigger_manage", "L2_USER", self._handle_trigger_list),
             # Phase 6: OpenClaude gRPC
             "hive.grpc.infer": ToolHook("grpc_infer", "L2_USER", self._handle_grpc_infer),
@@ -279,13 +278,6 @@ class ToolHookRegistry:
         workers = get_daemon_registry().list_workers(state_filter=state_filter)
         import json
         return {"isError": False, "content": [{"type": "text", "text": json.dumps(workers, indent=2, default=str)}]}
-
-    @staticmethod
-    def _handle_workflow_run(args: dict[str, Any]) -> dict[str, Any]:
-        from workflow_engine import get_workflow_engine
-        wf_list = get_workflow_engine().list_workflows()
-        import json
-        return {"isError": False, "content": [{"type": "text", "text": json.dumps(wf_list, indent=2, default=str)}]}
 
     @staticmethod
     def _handle_trigger_list(args: dict[str, Any]) -> dict[str, Any]:

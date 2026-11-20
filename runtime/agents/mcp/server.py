@@ -216,16 +216,6 @@ class MCPBridgeServer:
                 },
             ),
             MCPToolDescriptor(
-                name="hive.workflow.run",
-                description="List or inspect workflow executions.",
-                input_schema={
-                    "type": "object",
-                    "properties": {
-                        "workflow_id": {"type": "string", "description": "Optional workflow ID to inspect"},
-                    },
-                },
-            ),
-            MCPToolDescriptor(
                 name="hive.trigger.list",
                 description="List registered triggers (cron, interval, once).",
                 input_schema={
