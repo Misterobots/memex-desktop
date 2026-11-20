@@ -35,7 +35,47 @@ export class HarnessService {
   private unavailable: string | null = null;
   private statusListeners: Array<(status: ServiceStatus) => void> = [];
 
-  constructor(private readonly config: ConfigStore, private readonly getMain: () => BrowserWindow | null) {}
+  private engineHosts: { hosts: string[]; laneHosts: string[] } | null = null;
+  private pushedHostsTo: string | null = null;
+
+  constructor(private readonly config: ConfigStore, private readonly getMain: () => BrowserWindow | null) {
+    // A (re)started runtime has forgotten the engines; tell it again as soon as it answers.
+    this.statusListeners.push((status) => {
+      if (status.state === "ready" && "baseUrl" in status && status.baseUrl !== this.pushedHostsTo) void this.pushEngineHosts();
+    });
+  }
+
+  /**
+   * Every Ollama engine the desktop can use (saved, discovered, any port), so the runtime's host selection and
+   * chat gate find a model however it was added. GPU lanes go as their own tier.
+   */
+  setEngineHosts(next: { hosts: string[]; laneHosts: string[] }): void {
+    const clean = (list: string[]) => [...new Set(list.map((h) => h.trim().replace(/\/+$/, "")).filter(Boolean))].sort();
+    const value = { hosts: clean(next.hosts), laneHosts: clean(next.laneHosts) };
+    if (this.engineHosts && JSON.stringify(value) === JSON.stringify(this.engineHosts)) return;
+    this.engineHosts = value;
+    void this.pushEngineHosts();
+  }
+
+  private async pushEngineHosts(): Promise<void> {
+    const status = this.status();
+    if (!this.engineHosts || status.state !== "ready" || !("baseUrl" in status) || !status.baseUrl) return;
+    const url = new URL("/api/v1/engines/hosts", status.baseUrl).toString();
+    const auth = this.headersFor(url);
+    if (!auth?.Authorization) return;
+    try {
+      const response = await fetch(url, {
+        method: "POST",
+        headers: { ...auth, "Content-Type": "application/json", "X-authentik-uid": getCurrentUid(), "X-desktop-client": "memex-desktop" },
+        body: JSON.stringify({ hosts: this.engineHosts.hosts, lane_hosts: this.engineHosts.laneHosts }),
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (response.ok) this.pushedHostsTo = status.baseUrl;
+      else console.warn(`[harness] engine hosts were refused: HTTP ${response.status}`);
+    } catch (error) {
+      console.warn(`[harness] could not send engine hosts: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
 
   /** Starts the harness if the app is set up to run one. Resolves when it answers or has failed; never throws. */
   async startIfEnabled(): Promise<ServiceStatus> {

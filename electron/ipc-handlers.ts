@@ -65,7 +65,7 @@ import { Readable } from "stream";
 import { enginesCapabilitiesFor, type CapabilityReport } from "./model-capabilities";
 import { resolveRoute, validateRouting } from "./routing-config";
 import { EngineMonitor } from "./engine-monitor";
-import { planRoleRouting, selectedModelRoutes } from "./engine-status";
+import { planRoleRouting, runtimeEngineHosts, selectedModelRoutes } from "./engine-status";
 import { setEngineStatusProvider } from "./health";
 import { discoverEngines } from "./engine-discovery";
 import { localAddresses } from "./local-addresses";
@@ -185,6 +185,7 @@ export function registerAllIpc(ctx: IpcContext): void {
       env: process.env, platform: process.platform,
     }),
     onChange: (snapshot, routingChanged) => {
+      harness?.setEngineHosts(runtimeEngineHosts(snapshot.engines, config.getRouting()));
       getMain()?.webContents.send("engines:status", snapshot);
       if (routingChanged) getMain()?.webContents.send("routing:changed");
     },
@@ -888,9 +889,21 @@ export function registerAllIpc(ctx: IpcContext): void {
   // engines the routing table runs and what each one holds. Deliberately
   // descriptor-based: callers name an engine id, never `profile.ollama`, and the
   // ids are the `engines` keys the user wrote in config.json (routing-config.ts).
+  // Every engine Memex can use: the saved table plus what the monitor found that isn't saved (running GPU
+  // lanes, the profile's own Ollama). A model on any of them is listed in the picker, the armory and routing.
+  const knownEngines = async () => {
+    const saved = engineDescriptors(config.getRouting().engines);
+    const snapshot = engineMonitor.snapshot() ?? await engineMonitor.ensureFresh(15_000).catch(() => null);
+    const seen = new Set(saved.map((d) => d.id));
+    const extra = (snapshot?.engines ?? [])
+      .filter((e) => e.allowed && !seen.has(e.id) && e.baseUrl)
+      .map((e) => ({ id: e.id, kind: e.kind, baseUrl: e.baseUrl.trim().replace(/\/+$/, ""), label: e.label,
+        ...(e.managedGpuLane ? { managedGpuLane: true } : {}) }));
+    return [...saved, ...extra];
+  };
   ipcMain.handle("engines:list", async () => {
     try {
-      return engineDescriptors(config.getRouting().engines);
+      return await knownEngines();
     } catch {
       return [];
     }
@@ -899,7 +912,7 @@ export function registerAllIpc(ctx: IpcContext): void {
   // An engine that is down answers with an empty list, never an error — the
   // picker must still show whatever the other engine has.
   ipcMain.handle("engines:models", async (_e, engineId: string) => {
-    const engine = engineDescriptors(config.getRouting().engines).find((d) => d.id === engineId);
+    const engine = (await knownEngines().catch(() => [])).find((d) => d.id === engineId);
     if (!engine) return [];
     return discoverEngineModels(engine);
   });

@@ -143,6 +143,9 @@ class NodeHealthMonitor:
         # kept apart from `nodes` so they never become placement candidates for
         # get_hosts_with_model / gpu_queue.
         self.report_nodes: Dict[str, NodeStatus] = {}
+        # Engines the desktop declares (saved and discovered Ollama engines, any port). They are placement
+        # candidates like `nodes`: a model added to any of them is usable wherever a host is chosen.
+        self.engine_nodes: Dict[str, NodeStatus] = {}
         self._inflight: set = set()
         self._lock = threading.Lock()
 
@@ -224,27 +227,54 @@ class NodeHealthMonitor:
         status = self.check_node(host)
         return status.healthy
 
+    def _placement(self) -> Dict[str, NodeStatus]:
+        return {**self.nodes, **{h: s for h, s in self.engine_nodes.items() if h not in self.nodes}}
+
+    def _refresh(self, status: NodeStatus) -> NodeStatus:
+        if status.host in self.nodes:
+            return self.check_node(status.host)
+        if time.time() - status.last_checked >= CACHE_TTL_SECONDS:
+            self._probe(status)
+        return status
+
+    def _matching(self, model_name: str, loaded: bool, exact: bool) -> List[str]:
+        match = _model_exact if exact else _model_matches
+        def scan(pool: Dict[str, NodeStatus]) -> List[str]:
+            out = []
+            for host, status in pool.items():
+                self._refresh(status)
+                if status.healthy and match(model_name, status.loaded_models if loaded else status.available_models):
+                    out.append(host)
+            return out
+        # The desktop's GPU lanes stay report-only for placement, except as the last resort for a model that
+        # no other engine serves: refusing a model the user can see is worse than using its only home.
+        return scan(self._placement()) or scan(self.report_nodes)
+
     def get_hosts_with_model(self, model_name: str) -> List[str]:
         """Returns healthy hosts that have this model available on disk."""
-        results = []
-        for host, status in self.nodes.items():
-            self.check_node(host)
-            if not status.healthy:
-                continue
-            if _model_matches(model_name, status.available_models):
-                results.append(host)
-        return results
+        return self._matching(model_name, loaded=False, exact=False)
 
     def get_hosts_with_model_loaded(self, model_name: str) -> List[str]:
         """Returns healthy hosts that have this model currently in VRAM."""
-        results = []
-        for host, status in self.nodes.items():
-            self.check_node(host)
-            if not status.healthy:
-                continue
-            if _model_matches(model_name, status.loaded_models):
-                results.append(host)
-        return results
+        return self._matching(model_name, loaded=True, exact=False)
+
+    def hosts_serving(self, model_name: str) -> List[str]:
+        """Healthy hosts that serve exactly this tag (`name` and `name:latest` are the same tag)."""
+        return self._matching(model_name, loaded=False, exact=True)
+
+    def set_engine_hosts(self, hosts: List[str]) -> List[str]:
+        """Replace the desktop-declared engines. Hosts Memex may not use (ollama_policy) are dropped."""
+        from ollama_policy import permitted
+        wanted: List[str] = []
+        for raw in hosts or []:
+            host = (raw or "").strip().rstrip("/")
+            if host and host not in wanted and permitted(host):
+                wanted.append(host)
+        self.engine_nodes = {
+            host: self.engine_nodes.get(host) or NodeStatus(host=host, name=f"engine {urlparse(host).netloc}")
+            for host in wanted
+        }
+        return wanted
 
     @staticmethod
     def _as_dict(s: NodeStatus) -> dict:
@@ -306,11 +336,20 @@ class NodeHealthMonitor:
         background threads, so a down host never holds the HTTP response open."""
         if extra_hosts is not None:
             self.set_report_hosts(extra_hosts)
-        statuses = list(self.nodes.values()) + list(self.report_nodes.values())
+        statuses = list(self.nodes.values()) + list(self.engine_nodes.values()) + list(self.report_nodes.values())
         snapshot = [self._as_dict(s) for s in statuses]  # before probes can land
         for status in statuses:
             self._refresh_in_background(status)
         return snapshot
+
+
+def _model_exact(query: str, model_list: List[str]) -> bool:
+    """Exact tag match; a name without a tag means `:latest`, as Ollama reads it."""
+    def norm(name: str) -> str:
+        name = (name or "").strip()
+        return name if ":" in name.rsplit("/", 1)[-1] else f"{name}:latest"
+    want = norm(query)
+    return any(norm(m) == want for m in model_list)
 
 
 def _model_matches(query: str, model_list: List[str]) -> bool:

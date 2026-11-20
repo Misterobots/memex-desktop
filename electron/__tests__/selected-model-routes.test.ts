@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /** A model picked from a discovered Ollama (Docker, a GPU lane) travels to the runtime as role routes. */
 import { afterEach, describe, expect, it } from "vitest";
-import { selectedModelRoutes } from "../engine-status";
+import { runtimeEngineHosts, selectedModelRoutes, type EngineStatus } from "../engine-status";
 import { ROUTING_ROWS, type RoutingConfig } from "../routing-config";
 import { withSelectedModelRoutes } from "../../src/lib/model-routes";
 
@@ -48,5 +48,25 @@ describe("withSelectedModelRoutes", () => {
     expect(await withSelectedModelRoutes(GEMMA, {}, {})).toEqual({});
     (window as unknown as { memex: unknown }).memex = { isDesktop: true, routing: { modelRoutes: async () => ({}) } };
     expect(await withSelectedModelRoutes(GEMMA, {}, {})).toEqual({});
+  });
+});
+
+describe("runtimeEngineHosts", () => {
+  const status = (over: Partial<EngineStatus>): EngineStatus => ({ id: "x", label: "x", kind: "ollama", baseUrl: "http://127.0.0.1:61000",
+    source: "configured", allowed: true, reachable: true, checkedAt: "", ...over });
+
+  it("sends every allowed, answering Ollama, lanes as their own tier, at the runtime's address", () => {
+    const saved = { ...routing, engines: { box: { kind: "ollama", baseUrl: "http://127.0.0.1:62000", runtimeBaseUrl: "http://host.docker.internal:62000" } } } as unknown as RoutingConfig;
+    expect(runtimeEngineHosts([
+      status({ id: "ollama", baseUrl: "http://[::1]:11434", reachable: false }),
+      status({ id: "found", source: "discovered", baseUrl: "http://127.0.0.1:61000/" }),
+      status({ id: "box", baseUrl: "http://127.0.0.1:62000" }),
+      status({ id: "lane-1", source: "lane", managedGpuLane: true, baseUrl: "http://127.0.0.1:60247" }),
+      status({ id: "turing", baseUrl: "http://192.168.2.103:11434", allowed: false, reachable: false }),
+      status({ id: "cpp", kind: "llama.cpp" as EngineStatus["kind"], baseUrl: "http://127.0.0.1:8080" }),
+    ], saved)).toEqual({
+      hosts: ["http://127.0.0.1:61000", "http://host.docker.internal:62000"],
+      laneHosts: ["http://127.0.0.1:60247"],
+    });
   });
 });

@@ -225,3 +225,21 @@ export function selectedModelRoutes(
   for (const row of ROUTING_ROWS) if (row.role && row.perRoleBindable) routes[row.role] = { ...base };
   return routes;
 }
+
+/**
+ * The Ollama engines the runtime should know about, at the address the runtime reaches each by (a saved
+ * `runtimeBaseUrl` wins, for a runtime in a container): every allowed, answering engine, with managed GPU lanes
+ * kept apart because the runtime only places work on a lane when no other engine serves the model.
+ */
+export function runtimeEngineHosts(statuses: readonly EngineStatus[], routing: RoutingConfig | null | undefined): { hosts: string[]; laneHosts: string[] } {
+  const hosts: string[] = [];
+  const laneHosts: string[] = [];
+  for (const s of statuses) {
+    if (s.kind !== "ollama" || !s.allowed || !s.reachable) continue;
+    const saved = routing?.engines?.[s.id] as (EngineConfig & { runtimeBaseUrl?: unknown }) | undefined;
+    const url = (typeof saved?.runtimeBaseUrl === "string" && saved.runtimeBaseUrl.trim() ? saved.runtimeBaseUrl : s.baseUrl).trim().replace(/\/+$/, "");
+    const into = s.managedGpuLane || s.source === "lane" ? laneHosts : hosts;
+    if (url && !into.includes(url)) into.push(url);
+  }
+  return { hosts, laneHosts };
+}

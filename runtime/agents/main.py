@@ -989,6 +989,14 @@ def _apply_model_policy(request: ChatRequest, http_request: Request) -> None:
         # An Ollama model the built-in table doesn't list (any pulled tag, e.g. a community Gemma build) is
         # still usable when the desktop sent a route to the engine that serves it: role routes are the only
         # way this runtime reaches an Ollama other than OLLAMA_HOST, and they are validated before use.
+        # A tag any engine the desktop declared actually serves (saved, discovered, a GPU lane) is usable:
+        # host selection reaches the same engines, so admitting it here is not a promise nobody keeps.
+        from inference.node_health import get_node_monitor
+        if get_node_monitor().hosts_serving(requested):
+            if not user_permissions.model_allowed(owner, requested):
+                raise HTTPException(status_code=403, detail="This model is not available to this user.")
+            request.model = requested
+            return
         routed = [r for r in (request.role_routes or {}).values()
                   if isinstance(r, dict) and str(r.get("model") or "").strip() == requested
                   and str(r.get("engine_kind") or "") == "ollama"]
@@ -1003,6 +1011,10 @@ def _apply_model_policy(request: ChatRequest, http_request: Request) -> None:
                    "engine route for it came with the request. Pick a model from a running engine, or check "
                    "that the engine serving it is reachable in Settings → Model hosts.",
         )
+    if not spec.available:
+        from inference.node_health import get_node_monitor
+        if get_node_monitor().hosts_serving(requested):
+            spec.available = True
     if not spec.available:
         raise HTTPException(
             status_code=503,
@@ -4115,6 +4127,23 @@ async def update_request_status(req_id: str, update: UpdateRequestModel):
             logger.error(f"[Grounding] Failed to write permission on approval: {_perm_err}")
 
     return item
+
+class EngineHostsBody(BaseModel):
+    hosts: list[str] = []
+    lane_hosts: list[str] = []
+
+
+@app.post("/api/v1/engines/hosts")
+async def set_engine_hosts(body: EngineHostsBody):
+    """The desktop's allowed, answering Ollama engines (saved or discovered, any port). Host selection and the
+    chat gate use them, so a model is usable however it was added. Another machine's Ollama is dropped unless it
+    was set up as remote (ollama_policy)."""
+    from inference.node_health import get_node_monitor
+    monitor = get_node_monitor()
+    accepted = monitor.set_engine_hosts(body.hosts)
+    monitor.set_report_hosts(body.lane_hosts)
+    return {"hosts": accepted, "refused": [h for h in body.hosts if h.strip().rstrip("/") not in accepted]}
+
 
 # --- Node Health Endpoint (Phase 6) ---
 @app.get("/api/v1/health/nodes")

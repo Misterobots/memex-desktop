@@ -63,3 +63,13 @@ def test_admin_model_allowlist_still_applies(monkeypatch):
     with pytest.raises(HTTPException) as err:
         gate(monkeypatch, allowed=False)(request(GEMMA, {"coordinator": ROUTE}), HTTP)
     assert err.value.status_code == 403
+
+
+def test_a_tag_a_declared_engine_serves_needs_no_route(monkeypatch):
+    serving = types.SimpleNamespace(hosts_serving=lambda m: ["http://127.0.0.1:60247"] if m == GEMMA else [])
+    monkeypatch.setitem(sys.modules, "inference.node_health", types.SimpleNamespace(get_node_monitor=lambda: serving))
+    req = request(GEMMA)
+    gate(monkeypatch)(req, HTTP)
+    assert req.model == GEMMA
+    with pytest.raises(HTTPException):
+        gate(monkeypatch)(request("not-pulled:7b"), HTTP)
