@@ -388,6 +388,14 @@ except Exception as _e:
     import logging as _logging
     _logging.getLogger("main").warning(f"Goals router not loaded: {_e}")
 
+# Agent Builder: user spec overlays and deploy (plan A4)
+try:
+    from specs.routes import router as specs_router
+    app.include_router(specs_router)
+except Exception as _e:
+    import logging as _logging
+    _logging.getLogger("main").warning(f"Specs router not loaded: {_e}")
+
 # Work items: Gauntlet handoff migration and status sync (plan C3)
 try:
     from work_items.routes import router as work_items_router

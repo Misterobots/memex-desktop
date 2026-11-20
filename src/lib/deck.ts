@@ -25,7 +25,7 @@ export function createBuild(catalog: Catalog, name: string, now = Date.now(), id
   const stamp = new Date(now).toISOString();
   return buildFromLoadout(catalog, {
     format: BUILD_FORMAT, id, name: name.trim() || "Untitled agent", intent: "", seat: null, persona: null, model: null,
-    gear: {}, catalog: provenance(catalog), createdAt: stamp, updatedAt: stamp,
+    gear: {}, spec: {}, catalog: provenance(catalog), createdAt: stamp, updatedAt: stamp,
   }, emptyLoadout(catalog), now);
 }
 

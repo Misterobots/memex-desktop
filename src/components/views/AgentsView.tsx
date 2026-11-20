@@ -3,7 +3,9 @@
  * Create / Open / Duplicate / Delete; opening one enters the Loadout grid bound to
  * that build. Edits save as you make them — there is no save button to forget.
  *
- * Deploying a build into a roster seat is C2 and is not claimed here.
+ * Each build is also saved as a user AgentSpec overlay through the runtime (plan A4), which checks it
+ * with the schema it loads with; refusals show on the agent's Guidance tab. Teams and Deploy live in
+ * the Teams section (TeamBuilderView).
  */
 import { useShallow } from "zustand/react/shallow";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -14,6 +16,10 @@ import { itemById } from "../../lib/loadout";
 import { PioneerEmblem } from "../swarm/pioneerArt";
 import { LoadoutView, RARITY_GLOW, seatOf } from "./LoadoutView";
 import { EvalBenchView } from "./EvalBenchView";
+import { AgentGuidancePanel } from "./AgentGuidancePanel";
+import { TeamBuilderView } from "./TeamBuilderView";
+import { deleteSpec, listSpecs, migrateBuilds, syncBuildSpec } from "../../lib/specs-api";
+import { specIdFor } from "../../lib/deck-format";
 import { tabAllowed, useStore } from "../../lib/store";
 
 const HEX = "polygon(50% 0%, 93% 25%, 93% 75%, 50% 100%, 7% 75%, 7% 25%)";
@@ -35,6 +41,9 @@ function AgentBuilds() {
   const [openId, setOpenId] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [newName, setNewName] = useState("");
+  const [pane, setPane] = useState<"gear" | "guidance">("gear");
+  /** Runtime issues with each build's AgentSpec, by build id (empty once accepted). */
+  const [specIssues, setSpecIssues] = useState<Record<string, string[]>>({});
 
   const total = catalog ? catalog.slots.filter(s => s.id !== "belt").length + 3 : 14;
 
@@ -43,6 +52,12 @@ function AgentBuilds() {
       const listing = await listDeck();
       setBuilds(listing.builds);
       setSkipped(listing.skipped);
+      // One-time migration: builds saved before specs existed get their overlay now (idempotent).
+      void listSpecs().then(async r => {
+        if (!r.ok) return;
+        const refused = await migrateBuilds(listing.builds, r.value);
+        if (refused.length) setSpecIssues(m => ({ ...m, ...Object.fromEntries(refused.map(x => [x.build.id, x.issues])) }));
+      });
     } catch (e) {
       setNotice(`Could not read the deck: ${e instanceof Error ? e.message : String(e)}`);
     } finally { setLoading(false); }
@@ -57,7 +72,11 @@ function AgentBuilds() {
     if (!p) return;
     clearTimeout(p.timer);
     pending.current = null;
-    try { await saveBuild(p.build); } catch (e) { setNotice(`Not saved: ${e instanceof Error ? e.message : String(e)}`); }
+    try {
+      await saveBuild(p.build);
+    } catch (e) { setNotice(`Not saved: ${e instanceof Error ? e.message : String(e)}`); return; }
+    const spec = await syncBuildSpec(p.build);
+    setSpecIssues(m => ({ ...m, [p.build.id]: spec.ok ? [] : spec.issues }));
   }, []);
   useEffect(() => () => { void writePending(); }, [writePending]);
 
@@ -72,6 +91,7 @@ function AgentBuilds() {
     const build = createBuild(catalog, newName);
     try {
       await saveBuild(build);
+      void syncBuildSpec(build);
       setBuilds(list => [build, ...list]);
       setCreating(false);
       setNewName("");
@@ -83,6 +103,7 @@ function AgentBuilds() {
     const copy = duplicateBuild(build);
     try {
       await saveBuild(copy);
+      void syncBuildSpec(copy);
       setBuilds(list => [copy, ...list]);
       setNotice(`Duplicated as “${copy.name}”.`);
     } catch (e) { setNotice(`Not duplicated: ${e instanceof Error ? e.message : String(e)}`); }
@@ -92,6 +113,7 @@ function AgentBuilds() {
     if (!window.confirm(`Delete “${build.name}”? This removes its build file and cannot be undone.`)) return;
     try {
       await removeBuild(build.id);
+      void deleteSpec("agents", specIdFor(build.id)); // its spec goes with it; a team still naming it shows a problem
       setBuilds(list => list.filter(b => b.id !== build.id));
       setNotice(`Deleted “${build.name}”.`);
     } catch (e) { setNotice(`Not deleted: ${e instanceof Error ? e.message : String(e)}`); }
@@ -99,12 +121,27 @@ function AgentBuilds() {
 
   const open = builds.find(b => b.id === openId);
   if (open) {
+    const back = () => { void writePending().then(() => { setOpenId(null); setPane("gear"); void refresh(); }); };
+    const issues = specIssues[open.id] ?? [];
+    const paneTab = (id: "gear" | "guidance", label: string) => (
+      <button key={id} role="tab" aria-selected={pane === id} onClick={() => setPane(id)}
+        className={`rounded-md px-2.5 py-1 text-xs ${pane === id ? "bg-surface2 text-text" : "text-muted hover:bg-surface2 hover:text-text"}`}>
+        {label}{id === "guidance" && issues.length > 0 ? " ⚠" : ""}
+      </button>
+    );
     return (
-      <LoadoutView
-        build={open}
-        onBuildChange={onBuildChange}
-        onBack={() => { void writePending().then(() => { setOpenId(null); void refresh(); }); }}
-      />
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <div role="tablist" aria-label={`${open.name} sections`} className="flex h-9 flex-shrink-0 items-center gap-1 border-b border-border/60 px-4">
+          {paneTab("gear", "Gear")}
+          {paneTab("guidance", "Guidance")}
+          {pane === "guidance" && <button onClick={back} className="ml-auto text-xs text-muted hover:text-text">Back to agents</button>}
+        </div>
+        <div className="flex min-h-0 min-w-0 flex-1 [&>*]:min-h-0 [&>*]:min-w-0 [&>*]:flex-1">
+          {pane === "guidance"
+            ? <AgentGuidancePanel build={open} onChange={onBuildChange} issues={issues} />
+            : <LoadoutView build={open} onBuildChange={onBuildChange} onBack={back} />}
+        </div>
+      </div>
     );
   }
 
@@ -230,12 +267,12 @@ function AgentBuilds() {
  * head to head (the old Eval Bench). The arena is its own feature, so it follows
  * the backend's `eval` flag and is simply absent when that is revoked.
  */
-export function AgentsView({ initial = "builds" }: { initial?: "builds" | "arena" }) {
+export function AgentsView({ initial = "builds" }: { initial?: "builds" | "teams" | "arena" }) {
   const { codeEnabled, featureFlags } = useStore(useShallow((s) => ({ codeEnabled: s.codeEnabled, featureFlags: s.featureFlags })));
   const arenaAllowed = tabAllowed({ codeEnabled, featureFlags }, "eval");
-  const [section, setSection] = useState<"builds" | "arena">(initial);
-  const shown = section === "arena" && arenaAllowed ? "arena" : "builds";
-  const tab = (id: "builds" | "arena", label: string) => (
+  const [section, setSection] = useState<"builds" | "teams" | "arena">(initial);
+  const shown = section === "arena" && !arenaAllowed ? "builds" : section;
+  const tab = (id: "builds" | "teams" | "arena", label: string) => (
     <button
       key={id}
       role="tab"
@@ -246,14 +283,13 @@ export function AgentsView({ initial = "builds" }: { initial?: "builds" | "arena
   );
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-      {arenaAllowed && (
-        <div role="tablist" aria-label="Agents" className="flex h-10 flex-shrink-0 items-center gap-1 border-b border-border/60 bg-surface px-4">
-          {tab("builds", "Builds")}
-          {tab("arena", "Model Arena")}
-        </div>
-      )}
+      <div role="tablist" aria-label="Agents" className="flex h-10 flex-shrink-0 items-center gap-1 border-b border-border/60 bg-surface px-4">
+        {tab("builds", "Builds")}
+        {tab("teams", "Teams")}
+        {arenaAllowed && tab("arena", "Model Arena")}
+      </div>
       <div className="flex min-h-0 min-w-0 flex-1 [&>*]:min-h-0 [&>*]:min-w-0 [&>*]:flex-1">
-        {shown === "arena" ? <EvalBenchView /> : <AgentBuilds />}
+        {shown === "arena" ? <EvalBenchView /> : shown === "teams" ? <TeamBuilderView /> : <AgentBuilds />}
       </div>
     </div>
   );

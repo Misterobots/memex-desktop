@@ -60,11 +60,26 @@ describe("LoadoutApply — routing section", () => {
     expect(row.textContent).toContain("ollama/deepseek-ai/DeepSeek-V3:latest");
 
     fireEvent.click(screen.getByTestId("apply-routing"));
+    // Routing is global: nothing is validated or written until the change is confirmed.
+    expect(screen.getByTestId("routing-confirm").textContent).toContain("every agent and mode");
+    expect(b.validate).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId("routing-confirm-yes"));
     await waitFor(() => expect(b.set).toHaveBeenCalled());
     expect(b.validate.mock.calls[0][0] as RoutingConfig).toEqual(
       expect.objectContaining({ routing: expect.objectContaining({ default: { engine: "ollama", model: "deepseek-ai/DeepSeek-V3:latest" } }) }),
     );
     expect((await screen.findByTestId("routing-status")).textContent).toBe("Applied 1 route.");
+  });
+
+  it("keeping the current routing writes nothing", async () => {
+    const b = stubBridge({ engineModels: ["deepseek-ai/DeepSeek-V3:latest"] });
+    render(<LoadoutApply catalog={catalog} state={equip(emptyLoadout(catalog), "weapon", "deepseek-ai/DeepSeek-V3")} />);
+    await screen.findByTestId("change-default");
+    fireEvent.click(screen.getByTestId("apply-routing"));
+    fireEvent.click(screen.getByTestId("routing-confirm-no"));
+    expect(screen.queryByTestId("routing-confirm")).toBeNull();
+    expect(b.validate).not.toHaveBeenCalled();
+    expect(b.set).not.toHaveBeenCalled();
   });
 
   it("a validation refusal is shown by file path and set is never called", async () => {
@@ -75,6 +90,7 @@ describe("LoadoutApply — routing section", () => {
     render(<LoadoutApply catalog={catalog} state={equip(emptyLoadout(catalog), "weapon", "deepseek-ai/DeepSeek-V3")} />);
     await screen.findByTestId("change-default");
     fireEvent.click(screen.getByTestId("apply-routing"));
+    fireEvent.click(screen.getByTestId("routing-confirm-yes"));
     const issue = await screen.findByTestId("routing-issue");
     expect(issue.textContent).toContain("routing.default.engine");
     expect(b.set).not.toHaveBeenCalled();
@@ -90,6 +106,7 @@ describe("LoadoutApply — routing section", () => {
     fireEvent.change(screen.getByLabelText("engine+model for default"), { target: { value: "ollama qwen3:8b" } });
     await screen.findByTestId("change-default");
     fireEvent.click(screen.getByTestId("apply-routing"));
+    fireEvent.click(screen.getByTestId("routing-confirm-yes"));
     await waitFor(() => expect(b.set).toHaveBeenCalled());
     const written = b.set.mock.calls[0][0] as RoutingConfig;
     expect(written.routing.default).toEqual({ engine: "ollama", model: "qwen3:8b" });

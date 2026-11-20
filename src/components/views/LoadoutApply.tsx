@@ -17,6 +17,10 @@
  *
  * This is the only place anything is acquired. Equipping an item downloads nothing.
  *
+ * Routing is global (every agent and mode reads it), so it is never written on a press alone: Apply
+ * and "Apply routing" first show the exact route changes, and only "Change routing" writes them
+ * (plan A4).
+ *
  * One **Apply** bar sits above everything: it says what applying will do, runs routing
  * and then skills in one press, and points at whatever needs the user's own choice. The
  * sections below stay for choosing models and sources. The bar is rendered into
@@ -121,6 +125,8 @@ export function LoadoutApply({ catalog, state, ledger, onAcquired, barHost }: Pr
   const changed = () => { refresh(); window.dispatchEvent(new Event(ACQUIRED_CHANGED_EVENT)); };
 
   // ── Routing ────────────────────────────────────────────────────────────────
+  /** Waiting for the user to confirm a global routing change; "all" also runs skills afterwards. */
+  const [routingConfirm, setRoutingConfirm] = useState<null | "single" | "all">(null);
   const applyRouting = async (): Promise<boolean> => {
     const bridge = desktop();
     if (!plan || !bridge) return false;
@@ -286,8 +292,9 @@ export function LoadoutApply({ catalog, state, ledger, onAcquired, barHost }: Pr
   const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
   const jump = (testId: string) => document.querySelector(`[data-testid="${testId}"]`)?.scrollIntoView({ behavior: "smooth", block: "center" });
 
-  const applyAll = async () => {
+  const applyAll = async (routingConfirmed = false) => {
     setBarNote("");
+    if (toRoute > 0 && !routingConfirmed) { setRoutingConfirm("all"); return; }
     const parts: string[] = [];
     if (toRoute > 0) {
       const ok = await applyRouting();
@@ -301,6 +308,29 @@ export function LoadoutApply({ catalog, state, ledger, onAcquired, barHost }: Pr
   };
 
   const linkBtn = "text-[11px] underline decoration-dotted underline-offset-2 hover:decoration-solid";
+  const routeChanges = plan ? plan.changes.filter(c => !(c.from && c.from.engine === c.to.engine && c.from.model === c.to.model)) : [];
+  const confirmBox = routingConfirm && (
+    <div role="alertdialog" aria-label="Confirm routing change" data-testid="routing-confirm"
+      className="mt-2 w-full rounded-lg border border-yellow/40 bg-yellow/5 p-2.5 text-xs text-text">
+      <div className="font-medium">This changes routing for every agent and mode, not just this build:</div>
+      <ul className="mt-1 list-disc pl-5 text-[11px] text-muted">
+        {routeChanges.map(c => (
+          <li key={c.slot}><span className="font-mono">{c.slot}</span>: {c.from ? `${c.from.model} → ` : ""}{c.to.model} on {c.to.engine}</li>
+        ))}
+      </ul>
+      <div className="mt-2 flex gap-2">
+        <button data-testid="routing-confirm-yes" className="rounded-md bg-accent px-2.5 py-1 text-xs font-medium text-canvas hover:bg-accentdim"
+          onClick={() => { const mode = routingConfirm; setRoutingConfirm(null); void (mode === "all" ? applyAll(true) : applyRouting()); }}>Change routing</button>
+        <button data-testid="routing-confirm-no" className="rounded-md border border-border/60 px-2.5 py-1 text-xs text-muted hover:text-text"
+          onClick={() => {
+            const mode = routingConfirm;
+            setRoutingConfirm(null);
+            if (mode === "all" && toFetch > 0) void installAll().then(() => setBarNote("routing left as it was · skills: results are listed under Skills below"));
+            else setBarNote("Routing left as it was.");
+          }}>Keep current routing</button>
+      </div>
+    </div>
+  );
   const bar = (
     <div data-testid="apply-bar" className="flex flex-wrap items-center gap-x-4 gap-y-1.5 rounded-lg border border-accent/30 bg-surface/95 px-3 py-2 shadow-lg shadow-black/30 backdrop-blur">
       <button
@@ -331,6 +361,7 @@ export function LoadoutApply({ catalog, state, ledger, onAcquired, barHost }: Pr
           {manualSteps > 0 && <button onClick={() => jump("section-checklist")} className={`${linkBtn} text-muted`}>{plural(manualSteps, "manual step")} ↓</button>}
         </div>
       )}
+      {confirmBox}
     </div>
   );
   const barNode = barHost === undefined ? bar : barHost ? createPortal(bar, barHost) : null;
@@ -491,7 +522,7 @@ export function LoadoutApply({ catalog, state, ledger, onAcquired, barHost }: Pr
         {routingStatus && <div data-testid="routing-status" className="text-[10px] text-green">{routingStatus}</div>}
         <button
           data-testid="apply-routing"
-          onClick={() => void applyRouting()}
+          onClick={() => setRoutingConfirm("single")}
           disabled={busy || !plan.changes.length}
           className={`mt-1 ${btn}`}
         >

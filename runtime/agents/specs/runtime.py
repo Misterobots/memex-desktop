@@ -77,10 +77,35 @@ class WorkerConfig:
     refocus_at_tokens: int | None = None  # plan E2, from AgentSpec context.refocus_at_tokens
 
 
-def worker_config(role: str) -> WorkerConfig:
-    """The spec-driven config for a worker role, or the built-in fallback."""
+def deployed_agent(reg, role: str, mode: str | None):
+    """(ref, AgentSpec) of a user or project agent deployed into this mode's team for ``role`` (plan A4/C2)."""
+    team_ref = team_for_mode(mode or "")
+    if not team_ref or team_ref not in reg.team_refs():
+        return None
+    try:
+        team = reg.team(team_ref)
+    except Exception as exc:
+        logger.warning("[specs] team %s is invalid, deployments ignored: %s", team_ref, exc)
+        return None
+    for m in team.members:
+        if m.agent.role == role and m.ref.split(":", 1)[0] in ("user", "project"):
+            return m.ref, m.agent
+    return None
+
+
+def worker_config(role: str, mode: str | None = None) -> WorkerConfig:
+    """The spec-driven config for a worker role, or the built-in fallback.
+
+    An agent deployed into the run's team (``mode``) for this role wins over ``core:<role>``.
+    """
     reg = get_registry()
     ref = f"core:{role}"
+    deployed = deployed_agent(reg, role, mode) if reg is not None else None
+    if deployed is not None:
+        ref, a = deployed
+        tools = frozenset(a.tools.allow) - frozenset(a.tools.deny) if a.tools.allow is not None else None
+        return WorkerConfig(ref, a.guidance.notes, a.guidance.contract, tools,
+                            a.context.refocus, a.context.refocus_at_tokens)
     if reg is not None and ref in reg.agent_refs():
         try:
             a = reg.agent(ref)

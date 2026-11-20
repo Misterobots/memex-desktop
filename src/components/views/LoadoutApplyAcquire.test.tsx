@@ -233,6 +233,7 @@ describe("models: pull in place", () => {
     render(<LoadoutApply catalog={catalog} state={weaponState()} onAcquired={acquired} />);
     await screen.findByTestId("change-default");
     fireEvent.click(screen.getByTestId("apply-routing"));
+    fireEvent.click(screen.getByTestId("routing-confirm-yes"));
     await waitFor(() => expect(acquired).toHaveBeenCalledWith("deepseek-ai/DeepSeek-V3", expect.objectContaining({ kind: "model", engine: "ollama", model: "deepseek-ai/DeepSeek-V3:latest" })));
   });
 });
@@ -246,6 +247,7 @@ describe("the Apply bar", () => {
     await waitFor(() => expect(screen.getByTestId("apply-bar-summary").textContent).toContain("route 1 model and fetch 1 skill from GitHub"));
 
     fireEvent.click(screen.getByTestId("apply-all"));
+    fireEvent.click(screen.getByTestId("routing-confirm-yes"));
     await waitFor(() => expect(b.set).toHaveBeenCalled());
     await waitFor(() => expect(b.install).toHaveBeenCalledTimes(1));
     expect((await screen.findByTestId("apply-bar-status")).textContent).toContain("routed 1 model");
@@ -256,6 +258,7 @@ describe("the Apply bar", () => {
     render(<LoadoutApply catalog={catalog} state={equip(emptyLoadout(catalog), "weapon", "deepseek-ai/DeepSeek-V3")} />);
     await waitFor(() => expect(screen.getByTestId("apply-bar-summary").textContent).toContain("route 1 model"));
     fireEvent.click(screen.getByTestId("apply-all"));
+    fireEvent.click(screen.getByTestId("routing-confirm-yes"));
     await waitFor(() => expect(screen.getByTestId("apply-bar-summary").textContent).toContain("Nothing to apply"));
     expect((screen.getByTestId("apply-all") as HTMLButtonElement).disabled).toBe(true);
   });

@@ -388,6 +388,7 @@ async def _run_async(
     promote=None,
     refocus: bool = True,
     refocus_at_tokens: int | None = None,
+    spec_ref: str = "",
 ):
     """Async core: runs the DevHarness loop, publishing this worker's activity live.
 
@@ -432,8 +433,8 @@ async def _run_async(
              event_type="status")
     parts: list[str] = []
     streamed_text_chars = 0
-    if layer_report:
-        _publish({"type": "guidance_layers", "layers": layer_report})
+    if layer_report or spec_ref:
+        _publish({"type": "guidance_layers", "layers": layer_report, "spec_ref": spec_ref})
 
     def _publish_progress(text: str) -> None:
         if text:
@@ -599,7 +600,7 @@ def run_devharness_worker(
     role_lower = role.lower()
     model = model_name or _ROLE_MODELS.get(role_lower, SWARM_ARCHITECT_MODEL)
     from specs.runtime import worker_config
-    spec_cfg = worker_config(role_lower)
+    spec_cfg = worker_config(role_lower, getattr(session, "run_mode", "") or None)
     system_prompt = spec_cfg.notes or _ROLE_SYSTEM.get(role_lower, _ROLE_SYSTEM["coder"])
     allowed = spec_cfg.tools if spec_cfg.tools is not None else _ROLE_ALLOWED_TOOLS.get(role_lower, _ROLE_ALLOWED_TOOLS["coder"])
     allowed = allowed - {"Task"}  # workers never spawn agents, whatever a spec says
@@ -642,6 +643,7 @@ def run_devharness_worker(
             promote=_promoter(session),
             refocus=spec_cfg.refocus,
             refocus_at_tokens=spec_cfg.refocus_at_tokens,
+            spec_ref=spec_cfg.source,
         ))
 
         worker.result = summary
