@@ -267,3 +267,73 @@ def deploy(body: DeployBody, request: Request):
     _write(reg, "teams", data)
     return {"ref": f"user:{data['id']}", "team_ref": body.team_ref, "member_id": body.member_id,
             "agent_ref": body.agent_ref}
+
+
+# -- bundles (plan A5) -------------------------------------------------------------------------------------------
+
+def _skills_root(reg, team_id: str):
+    return reg.user_dir.parent / "bundle-skills" / team_id
+
+
+@router.get("/teams/{ref}/bundle")
+def export_bundle(ref: str, request: Request):
+    """The team as a .memexteam bundle, base64-encoded."""
+    import base64
+    from .bundle import BundleError, export
+    _owner(request)
+    reg = _registry()
+    if ref not in reg.team_refs():
+        raise HTTPException(status_code=404, detail=f"unknown team {ref!r}")
+    try:
+        data = export(reg, ref)
+    except BundleError as exc:
+        raise HTTPException(status_code=400, detail={"issues": exc.issues})
+    return {"filename": f"{ref.split(':', 1)[1]}.memexteam", "data_b64": base64.b64encode(data).decode()}
+
+
+class BundleBody(BaseModel):
+    data_b64: str
+    approved_skills: list[str] = []
+
+
+def _bundle_bytes(body: BundleBody) -> bytes:
+    import base64
+    import binascii
+    try:
+        return base64.b64decode(body.data_b64, validate=True)
+    except (binascii.Error, ValueError):
+        raise HTTPException(status_code=400, detail={"issues": ["the bundle is not valid base64"]})
+
+
+@router.post("/bundles/preview")
+def preview_bundle(body: BundleBody, request: Request):
+    """Check a bundle and say what installing it would do. Writes nothing."""
+    from .bundle import BundleError, preview
+    _owner(request)
+    reg = _registry()
+    try:
+        plan = preview(reg, _bundle_bytes(body))
+    except BundleError as exc:
+        raise HTTPException(status_code=400, detail={"issues": exc.issues})
+    return {**plan, "skills_root": str(_skills_root(reg, plan["team_id"]))}
+
+
+@router.post("/bundles/install")
+def install_bundle(body: BundleBody, request: Request):
+    """Install a checked bundle. 409 until every bundled skill is approved (by hash); nothing is written before."""
+    from .bundle import BundleError, install, preview
+    _owner(request)
+    reg = _registry()
+    data = _bundle_bytes(body)
+    try:
+        plan = preview(reg, data)
+        if plan["issues"]:
+            raise HTTPException(status_code=400, detail={"issues": plan["issues"]})
+        pending = [s for s in plan["skills"] if s["sha256"] not in set(body.approved_skills)]
+        if pending:
+            raise HTTPException(status_code=409, detail={"issues": [f"skill {s['name']} needs your approval" for s in pending],
+                                                         "skills": pending})
+        return install(reg, data, body.approved_skills, _skills_root(reg, plan["team_id"]))
+    except BundleError as exc:
+        raise HTTPException(status_code=400, detail={"issues": exc.issues})
+

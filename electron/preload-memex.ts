@@ -446,6 +446,11 @@ contextBridge.exposeInMainWorld("memex", {
     scan: (context: unknown) => ipcRenderer.invoke("skills:scan", context),
   },
 
+  bundles: {
+    approveSkills: (skillsRoot: string) => ipcRenderer.invoke("bundles:approveSkills", skillsRoot),
+    skillsApproved: (skillsRoot: string) => ipcRenderer.invoke("bundles:skillsApproved", skillsRoot),
+  },
+
   deck: {
     list: () => ipcRenderer.invoke("deck:list"),
     save: (build: unknown) => ipcRenderer.invoke("deck:save", build),

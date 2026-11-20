@@ -10,6 +10,7 @@ import {
   deleteSpec, deploySpec, getTeam, listSpecs, saveSpec,
   type SpecListing, type SpecSummary, type TeamView,
 } from "../../lib/specs-api";
+import { BundleImport, downloadBundle } from "./BundleImport";
 
 const EDGE_KINDS = ["delegates_to", "reviewed_by", "consults", "observes", "escalates_to"] as const;
 const field = "rounded-md border border-border/60 bg-surface2 px-2 py-1 text-xs text-text focus:outline-none focus:ring-1 focus:ring-accent/60";
@@ -182,6 +183,7 @@ export function TeamBuilderView() {
         <nav aria-label="Teams" className="space-y-1">
           <h1 className="mb-2 text-sm font-semibold text-text">Teams</h1>
           {!listing && issues.length === 0 && <div className="text-xs text-muted">Loading teams…</div>}
+          <BundleImport onInstalled={(ref) => { setNotice(`Imported ${ref}.`); void refresh().then(() => open(ref, true)); }} />
           {teams.map((t: SpecSummary) => (
             <button key={t.ref} type="button" onClick={() => void open(t.ref)}
               className={`block w-full rounded-md px-2.5 py-1.5 text-left text-xs ${selected && (selected === t.ref || editableRef(listing!, t.ref) === selected) ? "bg-surface2 text-text" : "text-muted hover:bg-surface2 hover:text-text"}`}>
@@ -306,6 +308,7 @@ export function TeamBuilderView() {
                 <button type="button" onClick={() => void save()} disabled={busy}
                   className="rounded-lg bg-accent px-3 py-1.5 text-xs font-medium text-canvas hover:bg-accentdim disabled:opacity-50">Save team</button>
                 {detail.editable && <button type="button" className={btn} onClick={() => void resetOverlay()}>Remove my changes</button>}
+                <button type="button" className={btn} onClick={() => void downloadBundle(selected!).then((err) => err ? setIssues([err]) : setNotice("Exported."))}>Export .memexteam</button>
               </div>
 
               <section aria-labelledby="t-deploy" className="space-y-2 rounded-lg border border-border/60 p-3">

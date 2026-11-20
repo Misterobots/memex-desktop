@@ -288,6 +288,12 @@ export interface MemexBridge {
     onStatus: (cb: (status: { state: string; error?: string; baseUrl?: string | null }) => void) => () => void;
   };
 
+  /** Plan A5: approve the folder a .memexteam bundle's skills unpack into (skill-approval-store). */
+  bundles?: {
+    approveSkills: (skillsRoot: string) => Promise<boolean>;
+    skillsApproved: (skillsRoot: string) => Promise<boolean>;
+  };
+
   /** The loopback bridge the memex CLI and MCP server use (plan I1). The secret is returned once by enable(). */
   cliBridge?: {
     status: () => Promise<{ state: "disabled" | "waiting-for-harness" | "starting" | "ready" | "failed"; url: string | null; lockPath: string | null; lastError: string | null }>;

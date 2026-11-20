@@ -81,6 +81,24 @@ export const deleteSpec = (kind: SpecKind, id: string) =>
 export const deploySpec = (teamRef: string, memberId: string, agentRef: string) =>
   call<{ ref: string }>("/deploy", { method: "POST", body: JSON.stringify({ team_ref: teamRef, member_id: memberId, agent_ref: agentRef }) });
 
+// -- bundles (plan A5) -------------------------------------------------------------------------------------------
+
+export interface BundlePlan {
+  team: string;
+  team_id: string;
+  agents: string[];
+  issues: string[];
+  replaces: string[];
+  requires_modules: string[];
+  skills: Array<{ name: string; sha256: string }>;
+  skills_root: string;
+}
+
+export const exportBundle = (teamRef: string) => call<{ filename: string; data_b64: string }>(`/teams/${enc(teamRef)}/bundle`);
+export const previewBundle = (dataB64: string) => call<BundlePlan>("/bundles/preview", { method: "POST", body: JSON.stringify({ data_b64: dataB64 }) });
+export const installBundle = (dataB64: string, approvedSkills: string[]) =>
+  call<{ team: string; agents: string[]; skills: string[] }>("/bundles/install", { method: "POST", body: JSON.stringify({ data_b64: dataB64, approved_skills: approvedSkills }) });
+
 /** Save a build's AgentSpec overlay. Returns the runtime's issues when it would not load. */
 export const syncBuildSpec = (build: AgentBuild) => saveSpec("agents", buildToAgentSpec(build));
 

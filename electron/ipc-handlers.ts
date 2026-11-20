@@ -49,6 +49,7 @@ import { GauntletWorkItemSync }       from "./gauntlet-work-items";
 import type { HarnessService } from "./harness-service";
 import type { MobileBridge } from "./mobile-bridge";
 import type { CliBridge } from "./cli-bridge";
+import { approveBundleSkills, bundleSkillsApproved } from "./bundle-approval";
 import { networkInterfaces, homedir } from "os";
 import { fetchSkillFiles, listRepoSkills, type FetchLike } from "./skill-fetch";
 import { installSkill, type InstallSource } from "./skill-install";
@@ -260,6 +261,10 @@ export function registerAllIpc(ctx: IpcContext): void {
     if (!validSkillContext(context)) throw new Error("Skill approval context is outside configured workspace roots");
     return skillApprovals.grant(getCurrentUid(), context);
   });
+  // Plan A5: approve the folder a .memexteam bundle's skills are unpacked into (and nothing else).
+  const harnessData = () => join(app.getPath("userData"), "harness-data");
+  ipcMain.handle("bundles:approveSkills", (_e, skillsRoot: string) => approveBundleSkills(skillApprovals, getCurrentUid(), harnessData(), skillsRoot));
+  ipcMain.handle("bundles:skillsApproved", (_e, skillsRoot: string) => bundleSkillsApproved(skillApprovals, getCurrentUid(), harnessData(), skillsRoot));
   ipcMain.handle("skills:revoke", (_e, context: SkillApprovalContext) => {
     // Revocation only removes a grant, so stale grants remain revocable even if
     // their folder is no longer an active workspace or has been removed.
