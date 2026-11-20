@@ -74,13 +74,15 @@ def build() -> dict[str, dict]:
             pool=_pool(role), contract=_contract(role), notes=_ROLE_SYSTEM[role], slot="code",
             tools=_ROLE_ALLOWED_TOOLS[role])
 
-    def team(id_, name, requires, deliverable, members, edges, loop, policy, boundary, culture=""):
+    def team(id_, name, requires, deliverable, members, edges, loop, policy, boundary, culture="", workflow=None):
         t = {"spec": "team/1", "id": id_, "version": "1.0.0", "name": name, "requires_modules": requires,
              "deliverable": deliverable, "members": members, "edges": edges, "loop": loop,
              "max_parallel": _MAX_PARALLEL_TASKS, "permission_policy": policy, "review_boundary": boundary,
              "judge": "user"}
         if culture:
             t["culture"] = culture
+        if workflow:
+            t["workflow"] = workflow
         return t
 
     code_workers = ["coder", "architect", "devops", "researcher", "verifier"]
@@ -125,8 +127,23 @@ def build() -> dict[str, dict]:
          {"from": "builder", "to": "critic", "kind": "reviewed_by"},
          {"from": "critic", "to": "lead", "kind": "escalates_to"}],
         {"kind": "gauntlet", "params": {"quality_bar": "from_request", "verdict_marker": "VERDICT",
-                                        "max_repair_rounds": 1}}, "ask", "wave")
+                                        "max_repair_rounds": 1}}, "ask", "wave",
+        workflow=GAUNTLET_WORKFLOW)
     return files
+
+
+# Plan J1: today's Gauntlet (orchestrator.py) as a workflow. A critic PASS ends it; a FAIL gets exactly one repair
+# and a recheck when the run makes an artifact, and goes to the user otherwise or when the recheck fails too.
+GAUNTLET_WORKFLOW = {
+    "start": "build",
+    "steps": [
+        {"id": "build", "member": "builder", "on": {"pass": "critic", "fail": "critic"}},
+        {"id": "critic", "member": "critic",
+         "on": {"pass": "done", "fail": [{"if": "artifact", "to": "repair"}, {"to": "needs_user"}]}},
+        {"id": "repair", "member": "builder", "max_visits": 1, "on": {"pass": "recheck", "fail": "recheck"}},
+        {"id": "recheck", "member": "critic", "on": {"pass": "done", "fail": "needs_user"}},
+    ],
+}
 
 
 def render(data: dict) -> str:

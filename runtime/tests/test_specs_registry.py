@@ -208,7 +208,7 @@ def test_unknown_routing_slot_rejected(env):
 @pytest.mark.parametrize("team_patch,needle", [
     ("judge: auto\n", "judge"),
     ("max_parallel: 9\n", "max_parallel"),
-    ("loop: {kind: workflow}\n", "reserved"),
+    ("loop: {kind: workflow}\n", "needs a workflow"),
 ])
 def test_team_shape_rules(env, team_patch, needle):
     make, mods, *_ = env

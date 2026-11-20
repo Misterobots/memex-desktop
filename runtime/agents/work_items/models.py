@@ -9,7 +9,7 @@ TERMINAL = frozenset({DONE, HANDED_OFF, DENIED, CANCELED, SUPERSEDED, ESCALATED}
 NON_TERMINAL = frozenset({OPEN, CLAIMED, BLOCKED})
 CLOSE_STATES = frozenset({DONE, DENIED, CANCELED, SUPERSEDED, ESCALATED})
 
-ORIGINS = ("decomposer", "promoted_todo", "handoff", "gauntlet_migration")
+ORIGINS = ("decomposer", "promoted_todo", "handoff", "gauntlet_migration", "workflow")
 
 # (from, to) -> actor kinds allowed. Kinds: worker, coordinator, user, runtime.
 TRANSITIONS: dict[tuple[str, str], frozenset[str]] = {

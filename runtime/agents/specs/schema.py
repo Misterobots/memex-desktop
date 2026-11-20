@@ -196,11 +196,9 @@ class Loop(_Strict):
     kind: Literal["single", "collective", "gauntlet", "workflow"]
     params: dict[str, Any] = Field(default_factory=dict)
 
-    @model_validator(mode="after")
-    def _workflow_reserved(self):
-        if self.kind == "workflow":
-            raise ValueError("loop.kind: workflow is reserved until task J1")
-        return self
+
+
+from coordination.workflow import Workflow  # noqa: E402  (plan J1)
 
 
 class TeamSpec(_Strict):
@@ -220,9 +218,21 @@ class TeamSpec(_Strict):
     permission_policy: Policy = "ask"
     review_boundary: Literal["step", "wave"] = "step"
     judge: Literal["user", "judge_agent"] = "user"   # never auto (plan S3)
+    workflow: Optional[Workflow] = None              # plan J1 (coordination/workflow.py)
 
     _id = field_validator("id")(classmethod(lambda cls, v: _check_id(v)))
     _ver = field_validator("version")(classmethod(lambda cls, v: _check_semver(v)))
+
+    @model_validator(mode="after")
+    def _workflow_rules(self):
+        if self.loop.kind == "workflow" and self.workflow is None:
+            raise ValueError("loop.kind: workflow needs a workflow: section")
+        if self.workflow is not None:
+            from coordination.workflow import validate as validate_workflow
+            issues = validate_workflow(self.workflow, {m.id for m in self.members})
+            if issues:
+                raise ValueError("; ".join(issues))
+        return self
 
     @model_validator(mode="after")
     def _structure(self):
