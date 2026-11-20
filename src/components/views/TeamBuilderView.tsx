@@ -11,6 +11,7 @@ import {
   type SpecListing, type SpecSummary, type TeamView,
 } from "../../lib/specs-api";
 import { BundleImport, downloadBundle } from "./BundleImport";
+import { consumeAgentsTarget } from "../../lib/agent-search";
 import { harnessStatus, HARNESS_LABEL, type HarnessRuntime, type HarnessStatus } from "../../lib/harness-api";
 import { HarnessConsentDialog } from "../settings/HarnessSettings";
 
@@ -138,6 +139,13 @@ export function TeamBuilderView() {
     setMaxParallel(r.value.team?.max_parallel ?? 3);
     setJudge(r.value.team?.judge ?? "user");
   }, [listing]);
+
+  // A global-search pick of a team (plan D4) opens it once the listing is in.
+  useEffect(() => {
+    if (!listing) return;
+    const target = consumeAgentsTarget("teams");
+    if (target?.ref) void open(target.ref);
+  }, [listing, open]);
 
   const myAgents = useMemo(() => (listing?.agents ?? []).filter(a => a.namespace === "user" && a.issues.length === 0), [listing]);
   const allAgents = useMemo(() => (listing?.agents ?? []).filter(a => a.issues.length === 0), [listing]);

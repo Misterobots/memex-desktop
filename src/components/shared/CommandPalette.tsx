@@ -7,6 +7,7 @@ import { toggleSidebarForLayout } from "../../lib/sidebar";
 import { openSession, searchSessions } from "../../lib/session-search";
 import { requestSettingsSection, searchSettingsSections } from "../../lib/settings-sections";
 import { requestMemoryQuery, searchMemories, type MemoryHit } from "../../lib/memory-search";
+import { requestAgentsTarget, searchAgentContent, type AgentHit } from "../../lib/agent-search";
 
 interface Command {
   id: string;
@@ -91,7 +92,31 @@ export function CommandPalette() {
     description: "Memory",
     action: () => { requestMemoryQuery(query.trim()); setActiveTab("memory"); close(); },
   }));
-  const filtered = [...sessionCommands, ...commandMatches, ...settingsCommands, ...memoryCommands];
+  // Agent Builder: agent and team specs and role lessons (plan D4), when the Agents tab is reachable.
+  const agentsAllowed = tabAllowed({ codeEnabled, featureFlags }, "loadout");
+  const [agentHits, setAgentHits] = useState<AgentHit[]>([]);
+  useEffect(() => {
+    const q = query.trim();
+    if (!agentsAllowed || q.length < 2) { setAgentHits([]); return; }
+    let live = true;
+    const timer = window.setTimeout(() => { void searchAgentContent(q).then((hits) => { if (live) setAgentHits(hits); }); }, 200);
+    return () => { live = false; window.clearTimeout(timer); };
+  }, [query, agentsAllowed]);
+  const agentCommands: Command[] = agentHits.map((hit) => hit.kind === "lesson" ? {
+    id: `lesson-${hit.role}-${hit.lesson.key}`,
+    label: hit.lesson.lesson.replace(/\s+/g, " ").slice(0, 80),
+    description: `Lesson (${hit.role})`,
+    action: () => { requestAgentsTarget({ section: "lessons", role: hit.role }); setActiveTab("loadout"); close(); },
+  } : {
+    id: `${hit.kind}-${hit.spec.ref}`,
+    label: hit.spec.name || hit.spec.ref,
+    description: `${hit.kind === "team" ? "Team" : "Agent"} · ${hit.spec.ref}`,
+    action: () => {
+      requestAgentsTarget(hit.kind === "team" ? { section: "teams", ref: hit.spec.ref } : { section: "builds", ref: hit.spec.ref });
+      setActiveTab("loadout"); close();
+    },
+  });
+  const filtered = [...sessionCommands, ...commandMatches, ...settingsCommands, ...agentCommands, ...memoryCommands];
 
   useEffect(() => {
     setActiveIndex(0);
@@ -140,7 +165,7 @@ export function CommandPalette() {
             }
             if (e.key === "Enter") runActive();
           }}
-          placeholder="Search conversations, settings, memories or type a command…"
+          placeholder="Search conversations, settings, agents, lessons, memories or type a command…"
           className="w-full px-4 py-3 bg-transparent text-text text-sm border-b border-border focus:outline-none placeholder-muted"
         />
         <div id="command-palette-options" className="max-h-80 overflow-y-auto py-1" role="listbox" aria-label="Commands">
@@ -158,7 +183,7 @@ export function CommandPalette() {
             </button>
           ))}
           {filtered.length === 0 && (
-            <p className="px-4 py-3 text-sm text-muted">Nothing found in conversations, commands, settings or memories</p>
+            <p className="px-4 py-3 text-sm text-muted">Nothing found in conversations, commands, settings, agents, lessons or memories</p>
           )}
         </div>
       </div>

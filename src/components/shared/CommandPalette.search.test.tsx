@@ -103,4 +103,28 @@ describe("palette also searches settings sections and memories", () => {
     expect(memory.consumePendingMemoryQuery()).toBe("rotates");
     spy.mockRestore();
   });
+
+  it("finds team specs and role lessons (plan D4) and lands on them in Agents", async () => {
+    const specs = await import("../../lib/specs-api");
+    const lessons = await import("../../lib/lessons-api");
+    const search = await import("../../lib/agent-search");
+    search.resetAgentSearch();
+    const team = { ref: "user:release-crew", id: "release-crew", name: "Release crew", namespace: "user", editable: true, issues: [] };
+    const s1 = vi.spyOn(specs, "listSpecs").mockResolvedValue({ ok: true, value: { agents: [], teams: [team], load_errors: [] } });
+    const s2 = vi.spyOn(lessons, "listLessons").mockImplementation(async (role: string) => ({ ok: true, value: { agent_ref: `core:${role}`,
+      lessons: role === "coder" ? [{ key: "k1", lesson: "Run the release checklist before tagging" }, { key: "k2", lesson: "release notes old", retired: true }] : [] } }));
+    const user = userEvent.setup();
+    useStore.setState({ commandPaletteOpen: true, activeTab: "chat", codeEnabled: true });
+    render(<CommandPalette />);
+    await user.type(screen.getByRole("textbox", { name: /Search conversations/ }), "release");
+    const teamOption = await screen.findByRole("option", { name: /Release crew/ });
+    expect(teamOption.textContent).toContain("user:release-crew");
+    expect(await screen.findByRole("option", { name: /release checklist/ })).toBeTruthy();
+    expect(screen.queryByRole("option", { name: /release notes old/ })).toBeNull();
+    await user.click(teamOption);
+    expect(useStore.getState().activeTab).toBe("loadout");
+    expect(search.peekAgentsTarget()).toEqual({ section: "teams", ref: "user:release-crew" });
+    expect(search.consumeAgentsTarget("teams")?.ref).toBe("user:release-crew");
+    s1.mockRestore(); s2.mockRestore();
+  });
 });

@@ -5,6 +5,7 @@
  */
 import { useCallback, useEffect, useState } from "react";
 import { SPEC_ROLES } from "../../lib/deck-format";
+import { consumeAgentsTarget } from "../../lib/agent-search";
 import {
   deleteLesson, editLesson, listLessons, promoteLesson, restoreLesson,
   type Lesson, type Promotion,
@@ -85,7 +86,7 @@ function PromoteReview({ role, lesson, teams, onDone }: {
 }
 
 export function LessonsView() {
-  const [role, setRole] = useState<string>("coder");
+  const [role, setRole] = useState<string>(() => consumeAgentsTarget("lessons")?.role ?? "coder");
   const [items, setItems] = useState<Lesson[] | null>(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");

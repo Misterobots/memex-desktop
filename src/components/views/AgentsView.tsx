@@ -19,6 +19,7 @@ import { EvalBenchView } from "./EvalBenchView";
 import { AgentGuidancePanel } from "./AgentGuidancePanel";
 import { TeamBuilderView } from "./TeamBuilderView";
 import { LessonsView } from "./LessonsView";
+import { consumeAgentsTarget, peekAgentsTarget } from "../../lib/agent-search";
 import { deleteSpec, listSpecs, migrateBuilds, syncBuildSpec } from "../../lib/specs-api";
 import { specIdFor } from "../../lib/deck-format";
 import { tabAllowed, useStore } from "../../lib/store";
@@ -54,6 +55,10 @@ function AgentBuilds() {
     try {
       const listing = await listDeck();
       setBuilds(listing.builds);
+      // A global-search pick of an agent spec (plan D4) opens the build it was saved from.
+      const target = consumeAgentsTarget("builds");
+      const hit = target?.ref ? listing.builds.find(b => target.ref!.endsWith(`:${specIdFor(b.id)}`)) : undefined;
+      if (hit) setOpenId(hit.id);
       setSkipped(listing.skipped);
       // One-time migration: builds saved before specs existed get their overlay now (idempotent).
       void listSpecs().then(async r => {
@@ -287,7 +292,7 @@ function AgentBuilds() {
 export function AgentsView({ initial = "builds" }: { initial?: "builds" | "teams" | "lessons" | "arena" }) {
   const { codeEnabled, featureFlags } = useStore(useShallow((s) => ({ codeEnabled: s.codeEnabled, featureFlags: s.featureFlags })));
   const arenaAllowed = tabAllowed({ codeEnabled, featureFlags }, "eval");
-  const [section, setSection] = useState<"builds" | "teams" | "lessons" | "arena">(initial);
+  const [section, setSection] = useState<"builds" | "teams" | "lessons" | "arena">(() => peekAgentsTarget()?.section ?? initial);
   const shown = section === "arena" && !arenaAllowed ? "builds" : section;
   const tab = (id: "builds" | "teams" | "lessons" | "arena", label: string) => (
     <button
