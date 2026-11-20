@@ -396,6 +396,14 @@ except Exception as _e:
     import logging as _logging
     _logging.getLogger("main").warning(f"Specs router not loaded: {_e}")
 
+# Consulting experts outside a run (plan I3)
+try:
+    from coordination.experts_routes import router as experts_router
+    app.include_router(experts_router)
+except Exception as _e:
+    import logging as _logging
+    _logging.getLogger("main").warning(f"Experts router not loaded: {_e}")
+
 # Lesson curation and promotion (plan D4)
 try:
     from coordination.lessons_routes import router as lessons_router

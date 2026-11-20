@@ -43,6 +43,8 @@ export const ALLOWED_ROUTES: Array<[string, RegExp]> = [
   ["POST", /^\/api\/v1\/specs\/validate$/],
   ["GET", new RegExp(`^/api/v1/work-items/runs/${ID}(/proofs)?$`)],
   ["POST", new RegExp(`^/api/v1/work-items/proofs/${ID}/judgment$`)],
+  ["GET", /^\/api\/v1\/experts$/],
+  ["POST", /^\/api\/v1\/experts\/consult$/],
   ["POST", /^\/api\/v1\/mcp\/rpc$/],
   ["GET", /^\/api\/v1\/mcp\/health$/],
 ];
