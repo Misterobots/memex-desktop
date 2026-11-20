@@ -600,6 +600,11 @@ def coordinate_task(
     session.checkpoint()
     def _finish_run(run_id, **details):
         session.recovery_status = details.get("status", "interrupted")
+        # Plan J4: every run-state change carries a reason, recorded through the session's TraceSink.
+        _status = details.get("status", "interrupted")
+        session.transition_run(_status, details.pop("reason", None) or details.get("error")
+                               or {"completed": "the run finished and nothing vetoed it",
+                                   "awaiting_judgment": "a candidate proof waits for a judgment"}.get(_status, f"run {_status}"))
         session.checkpoint()
         swarm_run_store.finish_run(run_id, **details)
 

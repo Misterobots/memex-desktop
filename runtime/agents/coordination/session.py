@@ -40,6 +40,17 @@ class WorkerState(Enum):
     COMPLETED = "completed"
     FAILED = "failed"
     CANCELLED = "cancelled"
+    # Plan J4 (honest status): we can't tell what it is doing (no heartbeat), or it stopped part-way through.
+    UNKNOWN = "unknown"
+    PARTIAL = "partial"
+
+
+# A running worker with no heartbeat (a recorded action) for this long is shown as unknown, never as idle.
+HEARTBEAT_TIMEOUT_S = 180
+
+
+class StateTransitionError(ValueError):
+    """A worker or run state change without a reason (plan J4)."""
 
 
 def worker_lifecycle_event(
@@ -83,6 +94,7 @@ class WorkerInfo:
         self.completed_at: Optional[float] = None
         # The work item this worker claims (plan C2); kept in the checkpoint so a resume re-claims it.
         self.work_item_id: Optional[str] = None
+        self.last_heartbeat: float = time.time()
         self.cancel_flag = threading.Event()
 
     def cancel(self):
@@ -190,7 +202,58 @@ class CoordinatorSession:
             self.workers[worker.worker_id] = worker
             self.restored_worker_ids.add(worker.worker_id)
 
+    # -- honest status (plan J4) ---------------------------------------------------------------------------------
+
+    def _trace_transition(self, record: dict) -> None:
+        log = self.__dict__.setdefault("state_log", [])
+        log.append(record)
+        trace = getattr(self, "trace", None)
+        if trace is not None and getattr(trace, "enabled", True):
+            try:
+                trace.record(record)
+            except Exception as exc:  # tracing must never break the run
+                logger.debug(f"[Session] trace record failed: {exc}")
+
+    def set_worker_state(self, worker_id: str, state: "WorkerState", reason: str) -> None:
+        """Change a worker's state. Every change needs a reason; it is logged and sent to the TraceSink."""
+        if not (reason or "").strip():
+            raise StateTransitionError(f"worker {worker_id} -> {state.value} needs a reason")
+        worker = self.workers[worker_id]
+        before = worker.state
+        worker.state = state
+        self._trace_transition({"type": "worker_state", "worker_id": worker_id, "from": before.value,
+                                "to": state.value, "reason": reason.strip(), "at": time.time()})
+
+    def transition_run(self, status: str, reason: str) -> None:
+        """Record a run-state change with its reason (the caller writes it to the run store)."""
+        if not (reason or "").strip():
+            raise StateTransitionError(f"run {self.coordination_id} -> {status} needs a reason")
+        before = self.__dict__.get("run_state", "running")
+        self.run_state = status
+        self._trace_transition({"type": "run_state", "coordination_id": self.coordination_id, "from": before,
+                                "to": status, "reason": reason.strip(), "at": time.time()})
+
+    def heartbeat(self, worker_id: str, now: float | None = None) -> None:
+        worker = self.workers.get(worker_id)
+        if worker is None:
+            return
+        worker.last_heartbeat = now or time.time()
+        if worker.state == WorkerState.UNKNOWN:
+            self.set_worker_state(worker_id, WorkerState.RUNNING, "heartbeat resumed")
+
+    def mark_unresponsive(self, now: float | None = None, timeout: float = HEARTBEAT_TIMEOUT_S) -> list[str]:
+        """Running workers with no heartbeat for ``timeout`` become unknown. Returns their ids."""
+        now = now or time.time()
+        quiet = []
+        for wid, w in list(self.workers.items()):
+            last = getattr(w, "last_heartbeat", None) or w.started_at or now
+            if w.state == WorkerState.RUNNING and now - last > timeout:
+                self.set_worker_state(wid, WorkerState.UNKNOWN, f"no heartbeat for {int(now - last)}s")
+                quiet.append(wid)
+        return quiet
+
     def record_action(self, worker_id, call_id, name, arguments, status, output=None):
+        self.heartbeat(worker_id)
         with self._checkpoint_lock:
             key = f"{worker_id}:{call_id}"
             self.recovery_actions[key] = {
@@ -203,6 +266,7 @@ class CoordinatorSession:
     def checkpoint(self):
         """Persist dispatch/result state; failure must stop further execution."""
         from coordination.checkpoint_store import CheckpointStore
+        self.mark_unresponsive()  # plan J4: a silent worker is saved as unknown, not as still running
         with self._checkpoint_lock:
             state = {
                 "session_id": self.session_id,

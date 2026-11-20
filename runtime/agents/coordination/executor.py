@@ -53,6 +53,7 @@ def _run_worker(session, worker_id, agent, prompt, child_token=None, role=None, 
     worker.prompt = prompt
     worker.state = WorkerState.RUNNING
     worker.started_at = time.time()
+    worker.last_heartbeat = worker.started_at
     from coordination import work_item_bridge
     work_item_bridge.claim_for_worker(session, worker_id)
     session.checkpoint()
@@ -64,6 +65,13 @@ def _run_worker(session, worker_id, agent, prompt, child_token=None, role=None, 
         # An exception escaping here (result None) counts as a failed result: the item goes back to open.
         work_item_bridge.handle_objection(session, worker_id, result or "")
         work_item_bridge.close_for_worker(session, worker_id, result or "")
+        # Plan J4: stopped after it had already done some of the work is partial, not simply cancelled.
+        _state = worker.state
+        if getattr(_state, "value", None) == "cancelled" and hasattr(type(_state), "PARTIAL"):
+            done = [a for a in getattr(session, "recovery_actions", {}).values()
+                    if a.get("worker_id") == worker_id and a.get("status") == "completed"]
+            if done and hasattr(session, "set_worker_state"):
+                session.set_worker_state(worker_id, type(_state).PARTIAL, f"stopped after {len(done)} completed action(s)")
         session.checkpoint()
 
 

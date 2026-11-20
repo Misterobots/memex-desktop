@@ -4,6 +4,9 @@ import type { MessageEvent } from "../../types/memex";
 import { CopyButton } from "./CopyButton";
 import { activityEvents, activityLabel, activityPresentation, errorEvents } from "../../lib/workspace-outputs";
 
+/** Plan J4: after this long with no event, a live run is shown as unknown rather than working. */
+export const UNKNOWN_AFTER_S = 90;
+
 function elapsedLabel(seconds: number) {
   return seconds < 60 ? seconds + "s" : Math.floor(seconds / 60) + "m " + seconds % 60 + "s";
 }
@@ -150,15 +153,18 @@ export function LiveActivity({ events, active, waiting, verbose = false, brief =
   const stopped = events.some((event) => event.data?.type === "cancelled");
   const completed = events.some((event) => event.data?.type === "stream_complete");
   // A completed SSE stream can retain its useful chronology, but must never
-  // look like background work is still progressing.
-  const heading = active ? "Working" : failed ? "Run failed" : stopped ? "Stopped" : completed ? "Completed activity" : "Activity";
+  // look like background work is still progressing. Plan J4: never infer idle or done either. A stream that ended
+  // without saying how, or a live run that has gone quiet for long, is reported as unknown.
+  const ended = failed || stopped || completed;
+  const silent = active && quietFor >= UNKNOWN_AFTER_S;
+  const heading = active ? (silent ? "Status unknown" : "Working") : failed ? "Run failed" : stopped ? "Stopped" : completed ? "Completed activity" : "Ended without a final status";
   const timelineEvents = (verbose ? milestones : presentationEvents).filter((event) => activityLabel(event.content) !== "Ready");
   const rows = activityRows(timelineEvents);
   if (!active && milestones.length === 0) return null;
   return <section aria-label="Run activity" className="text-sm">
     {!hideHeader && <div className="flex items-center gap-2 text-xs text-muted" role="status">
       <span className={active ? "w-1.5 h-1.5 rounded-full bg-accent status-dot-active" : "w-1.5 h-1.5 rounded-full bg-muted"} />
-      <span>{active ? heading : `Worked for ${elapsedLabel(recordedSeconds)}`}</span>
+      <span>{active || !ended ? heading : `Worked for ${elapsedLabel(recordedSeconds)}`}</span>
       {active && <span className="tabular-nums">{elapsedLabel(seconds)}</span>}
     </div>}
     {brief ? <p className="mt-2 text-xs text-muted break-words">{latest}</p> : (
@@ -208,6 +214,8 @@ export function LiveActivity({ events, active, waiting, verbose = false, brief =
         })}
       </div>
     )}
-    {active && !hideHeader && quietFor >= 12 && <p role="status" className="mt-2 text-xs text-muted">Still waiting on the current operation · {elapsedLabel(quietFor)} since the last update</p>}
+    {active && !hideHeader && quietFor >= 12 && !silent && <p role="status" className="mt-2 text-xs text-muted">Still waiting on the current operation · {elapsedLabel(quietFor)} since the last update</p>}
+    {silent && !hideHeader && <p role="status" className="mt-2 text-xs text-yellow">No update for {elapsedLabel(quietFor)}. Memex can't tell whether this run is still working; it may be busy, stuck or disconnected.</p>}
+    {!active && !ended && milestones.length > 0 && !hideHeader && <p role="status" className="mt-2 text-xs text-yellow">The stream stopped without a completion, failure or stop signal, so this run's outcome is unknown.</p>}
   </section>;
 }
