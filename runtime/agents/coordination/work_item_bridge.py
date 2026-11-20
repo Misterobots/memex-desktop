@@ -166,11 +166,20 @@ def claim_for_worker(session, worker_id: str) -> str | None:
         item = st.get_item(item_id, owner) if item_id else None
         if item and item["state"] == CLAIMED and item["claimed_by"] == worker_id:
             return item_id
+        refused_parent = None
+        if item and item["state"] == OPEN:
+            # Plan J3: claiming someone else's item is a change to it; the member's peer policy must allow that.
+            # When it doesn't, that item is left alone and this worker continues in an item of its own.
+            from coordination.peer_policy import check
+            ok, reason = check(session, worker, item, "modify")
+            if not ok:
+                worker.peer_refusal = reason
+                refused_parent, item = item["item_id"], None
         if item and item["state"] == OPEN and st.claim(item_id, worker_id):
             return item_id  # re-claim (retry, or resume after owner_lost)
         if item and item["state"] == OPEN:
             raise WorkItemError(f"item {item_id} changed state concurrently")  # lost the claim race; re-read
-        parent = item_id if item else None  # terminal or lost: work continues in a new item
+        parent = item_id if item else refused_parent  # terminal, lost or refused: work continues in a new item
         new_id = st.create(run, owner, title=(worker.task or worker.role)[:200], body=worker.task or "",
                            destination=worker.role.lower(), parent_id=parent, origin="decomposer")
         # Remember it before claiming, so a retry re-claims this item instead of creating another.

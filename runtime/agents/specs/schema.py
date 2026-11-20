@@ -167,6 +167,8 @@ class Member(_Strict):
     agent_ref: str
     overrides: dict[str, Any] = Field(default_factory=dict)
     count: int | Literal["auto"] = 1
+    # Plan J3 (coordination/peer_policy.py): how far this member may reach into other members' items.
+    peer_policy: Literal["no-intervention", "advise", "full"] = "full"
 
     _id = field_validator("id")(classmethod(lambda cls, v: _check_id(v)))
 
