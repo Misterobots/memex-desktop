@@ -32,6 +32,21 @@ def team_for_mode(mode: str) -> Optional[str]:
     return MODE_TEAMS.get((mode or "").lower())
 
 
+def direct_task_team_problem(team: str) -> Optional[str]:
+    """None when ``team`` can run as a direct task (the Code team or the user's edit of it); else why not."""
+    want = (team or "").strip()
+    code = MODE_TEAMS["code"]
+    accepted = {code, code.split(":", 1)[1], f"user:{code.split(':', 1)[1]}", f"project:{code.split(':', 1)[1]}"}
+    if want in accepted:
+        return None
+    reg = get_registry()
+    known = set(reg.team_refs()) if reg is not None else set()
+    if want not in known:
+        return f"unknown team {want!r}" + (f"; teams: {', '.join(sorted(known))}" if known else "")
+    return (f"team {want!r} can't be started as a direct task yet: direct tasks run the Code team ({code}). "
+            "Start other teams from the app.")
+
+
 def _context():
     from .registry import ValidationContext
     try:

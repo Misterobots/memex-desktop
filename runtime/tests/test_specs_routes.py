@@ -86,3 +86,20 @@ def test_deploy_into_an_unknown_slot_is_refused(client):
     r = c.post("/api/v1/specs/deploy", json={"team_ref": "core:code", "member_id": "nobody", "agent_ref": "core:coder"},
                headers=H)
     assert r.status_code == 400
+
+
+def test_validate_accepts_yaml_text_and_infers_the_kind(client):
+    c, _ = client
+    ok = c.post("/api/v1/specs/validate", json={"text": "spec: agent/1\nid: careful\nversion: 1.0.0\nname: C\nkind: worker\nrole: coder\n"}, headers=H).json()
+    assert ok == {"kind": "agents", "issues": []}
+    bad = c.post("/api/v1/specs/validate", json={"text": "spec: agent/1\nid: x\nversion: 1.0.0\nname: X\nkind: worker\nrole: coder\ntools: {allow: [teleport]}\n"}, headers=H).json()
+    assert any("teleport" in i for i in bad["issues"])
+    assert c.post("/api/v1/specs/validate", json={"text": "a: [1"}, headers=H).json()["issues"][0].startswith("not valid YAML")
+    assert "expected" in c.post("/api/v1/specs/validate", json={"text": "id: x"}, headers=H).json()["issues"][0]
+
+
+def test_only_the_code_team_starts_as_a_direct_task(client):
+    assert rt.direct_task_team_problem("core:code") is None
+    assert rt.direct_task_team_problem("user:code") is None
+    assert "can't be started as a direct task" in rt.direct_task_team_problem("core:plan")
+    assert rt.direct_task_team_problem("nope:x").startswith("unknown team")

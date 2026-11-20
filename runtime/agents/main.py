@@ -4813,6 +4813,9 @@ class CreateTaskRequest(BaseModel):
     prompt: str
     dev_project_id: Optional[str] = None
     branch: Optional[str] = None
+    # Plan I2: `memex run --team <spec>`. Direct tasks run the Code team, so a team given here must be that
+    # team (core:code, or the user's edit of it); anything else is refused rather than silently ignored.
+    team: Optional[str] = None
     # A task is the user running work by hand inside a project: a prompt, the project and
     # a branch, nothing else. Mode flags belong to chat and scheduled routines, not here.
 
@@ -4924,6 +4927,11 @@ async def create_task(body: CreateTaskRequest, request: Request):
     prompt = (body.prompt or "").strip()
     if not prompt:
         raise HTTPException(status_code=400, detail="prompt must not be empty")
+    if body.team:
+        from specs.runtime import direct_task_team_problem
+        problem = direct_task_team_problem(body.team)
+        if problem:
+            raise HTTPException(status_code=400, detail=problem)
 
     # session_mode drives which session_sandbox container mode this run gets
     # (see coordination/session_sandbox.py): "live_repo" for the one

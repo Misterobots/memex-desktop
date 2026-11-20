@@ -16,7 +16,7 @@ import re
 import shutil
 import tempfile
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, Optional
 
 import yaml
 from fastapi import APIRouter, HTTPException, Request
@@ -157,14 +157,26 @@ class SaveBody(BaseModel):
 
 
 class ValidateBody(BaseModel):
-    kind: Literal["agents", "teams"]
-    data: dict
+    kind: Optional[Literal["agents", "teams"]] = None
+    data: Optional[dict] = None
+    text: Optional[str] = None  # plan I2: YAML or JSON text, e.g. `memex specs validate <file>`
 
 
 @router.post("/validate")
 def validate(body: ValidateBody, request: Request):
     _owner(request)
-    return {"issues": check(_registry(), body.kind, body.data)}
+    data = body.data
+    if data is None:
+        try:
+            data = yaml.safe_load(body.text or "")
+        except yaml.YAMLError as exc:
+            return {"kind": body.kind, "issues": [f"not valid YAML: {exc}"]}
+    if not isinstance(data, dict):
+        return {"kind": body.kind, "issues": ["a spec must be a mapping"]}
+    kind = body.kind or {"agent/1": "agents", "team/1": "teams"}.get(str(data.get("spec")))
+    if kind is None:
+        return {"kind": None, "issues": ["spec: expected 'agent/1' or 'team/1'"]}
+    return {"kind": kind, "issues": check(_registry(), kind, data)}
 
 
 def _write(reg, kind: str, data: dict) -> Path:
