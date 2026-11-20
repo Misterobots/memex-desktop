@@ -527,6 +527,8 @@ export interface MemexBridge {
     runRoutes?: () => Promise<Record<string, import("../../electron/routing-config").RoleEngineRoute>>;
     /** Role models, routes and fallback notices for one run, from one consistent read. */
     runPlan?: () => Promise<RolePlan>;
+    /** Routes for every bindable role to the engine serving `model`; empty when no answering engine serves it. */
+    modelRoutes?: (model: string) => Promise<Record<string, import("../../electron/routing-config").RoleEngineRoute>>;
     onChange?: (cb: () => void) => () => void;
   };
 

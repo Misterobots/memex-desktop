@@ -5,6 +5,7 @@ import { useShallow } from "zustand/react/shallow";
 import { useRef, useState, useCallback, useEffect } from "react";
 import { defaultRunPreferences, sessionScopeKey, useStore } from "../../lib/store";
 import { runRoleModels, runRoleRoutes, streamChat } from "../../lib/sse-stream";
+import { withSelectedModelRoutes } from "../../lib/model-routes";
 import { runRoleNotices } from "../../lib/role-plan";
 import { desktop, type GauntletHandoff } from "../../lib/desktop";
 import {
@@ -793,7 +794,8 @@ ${current}`);
       // Ordinary Code uses the composer model across coordinator and workers.
       // Saved multi-role assignments belong to explicitly selected orchestration modes.
       if (mode !== "code") {
-        roleSetup = await Promise.all([runRoleModels(), runRoleRoutes()]);
+        const [plannedModels, plannedRoutes] = await Promise.all([runRoleModels(), runRoleRoutes()]);
+        roleSetup = [plannedModels, await withSelectedModelRoutes(selectedModel, plannedModels, plannedRoutes)];
         // A role routed at an engine that is gone or not answering runs on your default
         // instead; say so in the transcript rather than substituting quietly.
         for (const notice of await runRoleNotices()) {

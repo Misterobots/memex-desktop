@@ -375,6 +375,7 @@ contextBridge.exposeInMainWorld("memex", {
     runMap:    () => ipcRenderer.invoke("routing:runMap") as Promise<Record<string, string>>,
     runRoutes: () => ipcRenderer.invoke("routing:runRoutes"),
     runPlan:   () => ipcRenderer.invoke("routing:runPlan"),
+    modelRoutes: (model: string) => ipcRenderer.invoke("routing:modelRoutes", model),
     onChange: (cb: () => void) => {
       const handler = () => cb();
       ipcRenderer.on("routing:changed", handler);

@@ -198,3 +198,30 @@ export function planRoleRouting(
   }
   return { roleModels, roleRoutes, notices };
 }
+
+/**
+ * Routes that send every per-role-bindable role to the engine serving the model the user picked.
+ *
+ * The runtime only reaches an Ollama other than its own `OLLAMA_HOST` through a validated role route, and a
+ * discovered engine (a Docker Ollama, a lane on a random loopback port) is not in `OLLAMA_HOST`. Without these
+ * routes a Collective run asks for a model the runtime cannot find, and is refused. `nativeRuntime` is true when
+ * the runtime is Memex's own child process, which reaches this machine's loopback addresses as-is; a container
+ * runtime needs a saved `runtimeBaseUrl`, so none is invented for it.
+ */
+export function selectedModelRoutes(
+  routing: RoutingConfig | null | undefined,
+  engine: { id: string; kind: string; baseUrl: string },
+  model: string,
+  nativeRuntime: boolean,
+): Record<string, RoleEngineRoute> {
+  const name = model.trim();
+  if (!name || engine.kind !== "ollama") return {};
+  const saved = routing?.engines?.[engine.id];
+  const base: RoleEngineRoute = saved && routing
+    ? buildRoleRoute(routing, engine.id, name)
+    : { engine_id: engine.id, engine_kind: "ollama", base_url: engine.baseUrl.trim().replace(/\/+$/, ""), model: name };
+  if (base.runtime_base_url === undefined && nativeRuntime) base.runtime_base_url = base.base_url;
+  const routes: Record<string, RoleEngineRoute> = {};
+  for (const row of ROUTING_ROWS) if (row.role && row.perRoleBindable) routes[row.role] = { ...base };
+  return routes;
+}

@@ -65,7 +65,7 @@ import { Readable } from "stream";
 import { enginesCapabilitiesFor, type CapabilityReport } from "./model-capabilities";
 import { resolveRoute, validateRouting } from "./routing-config";
 import { EngineMonitor } from "./engine-monitor";
-import { planRoleRouting } from "./engine-status";
+import { planRoleRouting, selectedModelRoutes } from "./engine-status";
 import { setEngineStatusProvider } from "./health";
 import { discoverEngines } from "./engine-discovery";
 import { localAddresses } from "./local-addresses";
@@ -1024,6 +1024,20 @@ export function registerAllIpc(ctx: IpcContext): void {
   ipcMain.handle("routing:runRoutes", async () => (await runPlan()).roleRoutes);
   // The same plan in one call, with the visible fallback notices.
   ipcMain.handle("routing:runPlan", () => runPlan());
+  // The model picked in the composer, routed to the engine that serves it, for every bindable role. Only
+  // engines the monitor found allowed and answering are asked, and the renderer names a model, never an address.
+  ipcMain.handle("routing:modelRoutes", async (_e, model: unknown) => {
+    const name = typeof model === "string" ? model.trim() : "";
+    if (!name) return {};
+    const snapshot = await engineMonitor.ensureFresh(15_000).catch(() => null);
+    const candidates = (snapshot?.engines ?? []).filter((e) => e.kind === "ollama" && e.allowed && e.reachable);
+    const native = !["disabled", "unavailable"].includes(String(harness?.status().state ?? "disabled"));
+    for (const engine of candidates) {
+      const served = await discoverEngineModels({ id: engine.id, kind: engine.kind, baseUrl: engine.baseUrl, label: engine.label }).catch(() => []);
+      if (served.some((m) => m.model === name)) return selectedModelRoutes(config.getRouting(), engine, name, native);
+    }
+    return {};
+  });
 
   // Managed GPU lanes are separate Ollama containers, created only after the
   // renderer's explicit Start action. Existing Ollama services are never changed.

@@ -986,7 +986,23 @@ def _apply_model_policy(request: ChatRequest, http_request: Request) -> None:
                 raise HTTPException(status_code=403, detail="This model is not available to this user.")
             request.model = requested
             return
-        raise HTTPException(status_code=400, detail="Selected model is not available for chat.")
+        # An Ollama model the built-in table doesn't list (any pulled tag, e.g. a community Gemma build) is
+        # still usable when the desktop sent a route to the engine that serves it: role routes are the only
+        # way this runtime reaches an Ollama other than OLLAMA_HOST, and they are validated before use.
+        routed = [r for r in (request.role_routes or {}).values()
+                  if isinstance(r, dict) and str(r.get("model") or "").strip() == requested
+                  and str(r.get("engine_kind") or "") == "ollama"]
+        if routed:
+            if not user_permissions.model_allowed(owner, requested):
+                raise HTTPException(status_code=403, detail="This model is not available to this user.")
+            request.model = requested
+            return
+        raise HTTPException(
+            status_code=400,
+            detail=f"{requested} isn't a model this runtime knows, no connected provider serves it, and no "
+                   "engine route for it came with the request. Pick a model from a running engine, or check "
+                   "that the engine serving it is reachable in Settings → Model hosts.",
+        )
     if not spec.available:
         raise HTTPException(
             status_code=503,
