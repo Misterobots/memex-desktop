@@ -34,6 +34,16 @@ describe("AgentsView", () => {
     expect(screen.queryByRole("tab", { name: "Model Arena" })).toBeNull();
   });
 
+  it("the New domain expert template opens an expert on its Guidance tab", async () => {
+    render(<AgentsView />);
+    fireEvent.click(await screen.findByText("New domain expert"));
+    fireEvent.change(screen.getByLabelText("Agent name"), { target: { value: "Tax adviser" } });
+    fireEvent.click(screen.getByText("Create", { selector: "button[type=submit]" }));
+    expect(await screen.findByLabelText("Charter")).toBeTruthy();
+    expect((screen.getByRole("checkbox") as HTMLInputElement).checked).toBe(true);
+    expect(screen.getByText("Add source")).toBeTruthy();
+  });
+
   it("starts empty and says what to do", async () => {
     render(<AgentsView />);
     expect(await screen.findByText("No agents yet")).toBeTruthy();

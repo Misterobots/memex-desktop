@@ -10,6 +10,8 @@ import { desktop } from "../../lib/desktop";
 const field = "w-full rounded-md border border-border/60 bg-surface2 px-2.5 py-1.5 text-xs text-text placeholder:text-faint focus:outline-none focus:ring-1 focus:ring-accent/60";
 const label = "mb-1 block text-[11px] font-medium text-muted";
 
+type SourceKind = "path" | "kb" | "url";
+
 const lines = (text: string) => text.split("\n").map(s => s.trim()).filter(Boolean);
 
 export function AgentGuidancePanel({ build, onChange, issues = [] }: {
@@ -22,6 +24,7 @@ export function AgentGuidancePanel({ build, onChange, issues = [] }: {
   const contract = spec.guidance?.contract ?? {};
   const [slots, setSlots] = useState<string[]>([]);
   const [skillDraft, setSkillDraft] = useState("");
+  const [sourceDraft, setSourceDraft] = useState<{ kind: SourceKind; ref: string }>({ kind: "path", ref: "" });
   const [neverText, setNeverText] = useState((contract.never ?? []).join("\n"));
 
   useEffect(() => {
@@ -142,7 +145,39 @@ export function AgentGuidancePanel({ build, onChange, issues = [] }: {
               <div className="sm:col-span-2">
                 <label className={label} htmlFor="g-charter">Charter</label>
                 <textarea id="g-charter" rows={3} className={field} value={spec.expert!.charter}
+                  placeholder="What this expert answers, and how: e.g. UK VAT and invoicing rules, always citing the source"
                   onChange={e => update({ ...spec, expert: { ...spec.expert!, charter: e.target.value } })} />
+              </div>
+              <div className="sm:col-span-2 space-y-1.5">
+                <div className={label}>Knowledge sources</div>
+                <p className="text-[10px] text-faint">Project files or folders are read (within a budget), knowledge-base entries are searched, and URLs are listed for the expert to fetch.</p>
+                <ul className="space-y-1">
+                  {(spec.expert!.knowledge_sources ?? []).map((src, i) => (
+                    <li key={`${src.kind}-${src.ref}-${i}`} className="flex items-center gap-2 text-[11px] text-text">
+                      <span className="rounded border border-border/60 px-1 text-muted">{src.kind}</span>
+                      <span className="min-w-0 flex-1 truncate font-mono">{src.ref}</span>
+                      <button type="button" aria-label={`Remove source ${src.ref}`} className="text-faint hover:text-red"
+                        onClick={() => update({ ...spec, expert: { ...spec.expert!, knowledge_sources: (spec.expert!.knowledge_sources ?? []).filter((_, j) => j !== i) } })}>×</button>
+                    </li>
+                  ))}
+                </ul>
+                <form className="flex gap-2" onSubmit={e => {
+                  e.preventDefault();
+                  const ref = sourceDraft.ref.trim();
+                  if (!ref) return;
+                  update({ ...spec, expert: { ...spec.expert!, knowledge_sources: [...(spec.expert!.knowledge_sources ?? []), { kind: sourceDraft.kind, ref }] } });
+                  setSourceDraft({ kind: sourceDraft.kind, ref: "" });
+                }}>
+                  <label className="sr-only" htmlFor="g-src-kind">Source kind</label>
+                  <select id="g-src-kind" className={`${field} w-24`} value={sourceDraft.kind}
+                    onChange={e => setSourceDraft({ ...sourceDraft, kind: e.target.value as SourceKind })}>
+                    <option value="path">path</option><option value="kb">kb</option><option value="url">url</option>
+                  </select>
+                  <label className="sr-only" htmlFor="g-src-ref">Source</label>
+                  <input id="g-src-ref" className={field} value={sourceDraft.ref} placeholder="docs/vat.md, a KB name, or a URL"
+                    onChange={e => setSourceDraft({ ...sourceDraft, ref: e.target.value })} />
+                  <button type="submit" className="shrink-0 rounded-md border border-border/60 px-2.5 text-xs text-muted hover:text-text">Add source</button>
+                </form>
               </div>
             </div>
           )}

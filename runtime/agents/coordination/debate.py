@@ -253,11 +253,69 @@ def _parallel_round(*, agents: list[dict], systems: dict, instructions: dict,
     return [results[label] for label in ordered if label in results]
 
 
+_ADVICE_SCHEMA = {
+    "type": "object",
+    "required": ["assessment", "guidance", "confidence"],
+    "properties": {
+        "assessment": {"type": "string"}, "guidance": {"type": "string"}, "references": {"type": "string"},
+        "risks": {"type": "string"}, "confidence": {"type": "string", "enum": ["low", "medium", "high"]},
+        "outside_my_domain": {"type": "string"},
+    },
+}
+_ADVICE_KEYS = ("assessment", "guidance", "references", "risks", "confidence", "outside_my_domain")
+
+
+def _advise(system: str, instruction: str, model_name: str | None, host_url: str | None) -> dict | None:
+    return structured_llm_call(instruction, _ADVICE_SCHEMA, model_name=model_name, system=system,
+                               temperature=0.3, num_predict=700, timeout=120, host_url=host_url)
+
+
+def _advisor_round(*, advisors: list, topic: str, focus: str, round_name: str, round_no: int, turns: dict,
+                   agents: list[dict], model_name, host_url, advise=None) -> list[dict]:
+    """Plan G4: each expert advisor comments on the round. Advisors never argue a side, hold a framework,
+    get adjudicated or take work; their notes go into the next round's context."""
+    import secrets
+    from coordination import experts
+    advise = advise or _advise
+    positions = "\n".join(
+        f"- {a.get('pioneer_name', a['label'])}: "
+        + "; ".join(_brief(c, 160) for c in turns.get(a["label"], {}).get("claims", [])[:4])
+        for a in agents)
+    notes = []
+    for ref, spec in advisors:
+        system = (experts.system_prompt(spec) + "\n\n## In this debate\nYou are an advisor, not a debater: you "
+                  "take no side and do no work. Say what your domain says about the positions: facts, rules, risks.")
+        instruction = (f"Topic: {topic}\nFocus: {focus or 'none'}\nRound {round_no} ({round_name}) positions:\n"
+                       f"{positions}\n\nAdvise the debaters from your domain.")
+        try:
+            out = advise(system, instruction, model_name, host_url) or {}
+        except Exception as e:
+            logger.warning(f"[Debate] advisor {ref} failed: {e}")
+            out = {}
+        block, missing = experts.parse_block("\n".join(
+            f"{field}: {out.get(key, '')}" for field, key in zip(experts.FIELDS, _ADVICE_KEYS)))
+        note = {"expert": ref, "name": spec.name, "round": round_no, "block": block, "missing": missing}
+        if block is not None:
+            note["consult_id"] = f"consult-{secrets.token_hex(4)}"
+        notes.append(note)
+    return notes
+
+
+def _advice_context(notes: list[dict], round_no: int) -> str:
+    last = [n for n in notes if n["block"] and n["round"] == round_no - 1]
+    if not last:
+        return ""
+    return ("\n\n## Expert advice from the last round (advisory; quote it if you rely on it)\n" + "\n".join(
+        f"- {n['name']}: {n['block']['GUIDANCE']} (risks: {n['block']['RISKS']}; "
+        f"confidence {n['block']['CONFIDENCE']})" for n in last))
+
+
 def run_debate(*, topic: str, focus: str, roster: list[dict], matrix_md: str = "",
                model_name: str | None = None, coordination_id: str = "",
                problem_type: str = "", rounds: int = 3,
                cancel_check=None, sink: dict | None = None,
-               host_url: str | None = None) -> Generator[dict, None, None]:
+               host_url: str | None = None, advisors: list | None = None,
+               advise=None) -> Generator[dict, None, None]:
     """Generator driving the debate. Yields message/status/log/thought events.
 
     ``roster`` entries need at minimum ``label``, ``role``, ``findings`` and the
@@ -270,6 +328,9 @@ def run_debate(*, topic: str, focus: str, roster: list[dict], matrix_md: str = "
 
     Rounds: 1 positions → 2 collision → 3 rebuttal/concession (+emergence).
     ``rounds=1`` gives positions only, which is the cheap probe path.
+
+    ``advisors`` (plan G4) are [(ref, AgentSpec)] experts. After every round but the last they advise. They are
+    never in the roster, so they get no framework, no turn, no adjudication and no work.
     """
     sink = sink if sink is not None else {}
     catalogue = load_catalogue()
@@ -318,6 +379,8 @@ def run_debate(*, topic: str, focus: str, roster: list[dict], matrix_md: str = "
         for a in agents
     }
     turns: dict[str, dict] = {}
+    advisors = list(advisors or [])
+    advice_notes: list[dict] = []
     transcripts: list[dict] = []
     concessions: list[dict] = []
     violations: list[dict] = []
@@ -336,7 +399,7 @@ def run_debate(*, topic: str, focus: str, roster: list[dict], matrix_md: str = "
                     else None
                 ),
                 round_no=r_no,
-            )
+            ) + _advice_context(advice_notes, r_no)
             for a in agents
         }
         results = _parallel_round(
@@ -399,6 +462,24 @@ def run_debate(*, topic: str, focus: str, roster: list[dict], matrix_md: str = "
                 ),
             }
 
+        if advisors and r_no < len(round_names):
+            for note in _advisor_round(advisors=advisors, topic=topic, focus=focus, round_name=round_name,
+                                       round_no=r_no, turns=turns, agents=agents, model_name=model_name,
+                                       host_url=host_url, advise=advise):
+                advice_notes.append(note)
+                if note["block"] is None:
+                    yield {"type": "log", "content": f"[Debate] advisor {note['expert']} gave no usable advice "
+                                                     f"(missing {', '.join(note['missing'])})"}
+                    continue
+                b = note["block"]
+                yield {"type": "expert_consult", "consult_id": note["consult_id"], "expert": note["expert"],
+                       "status": "answered", "caller": "debate", "question": f"Round {r_no} ({round_name})",
+                       "block": b}
+                yield {"type": "message", "content": (
+                    f"### Advisor · {note['name']} _(after round {r_no})_\n\n{b['ASSESSMENT']}\n\n"
+                    f"**Guidance:** {b['GUIDANCE']}\n\n**Risks:** {b['RISKS']} · "
+                    f"**Confidence:** {b['CONFIDENCE']}\n\n")}
+
     emergent = None
     if len(round_names) >= 2:
         yield {"type": "status", "content": "🧬 Checking for frameworks that emerged from collision..."}
@@ -442,6 +523,7 @@ def run_debate(*, topic: str, focus: str, roster: list[dict], matrix_md: str = "
     sink["assignments"] = assignments
     sink["concessions"] = concessions
     sink["violations"] = violations
+    sink["advice"] = advice_notes
     yield {"type": "log", "content": f"[Debate] complete: {len(concessions)} concession(s), "
                                      f"{len(violations)} audit failure(s)"}
 

@@ -53,9 +53,9 @@ describe("RunInspectorPanel tabs", () => {
     render(<RunInspectorPanel runId="run-1" onClose={() => {}} />);
     const list = await screen.findByRole("tablist", { name: "Run inspector" });
     const tabs = screen.getAllByRole("tab");
-    expect(tabs.map((t) => t.textContent)).toEqual(["timeline", "graph", "work items", "artifacts", "payload"]);
+    expect(tabs.map((t) => t.textContent)).toEqual(["timeline", "graph", "work items", "consults", "artifacts", "payload"]);
     expect(tabs[0].getAttribute("aria-selected")).toBe("true");
-    expect(tabs.map((t) => t.getAttribute("tabindex"))).toEqual(["0", "-1", "-1", "-1", "-1"]);
+    expect(tabs.map((t) => t.getAttribute("tabindex"))).toEqual(["0", "-1", "-1", "-1", "-1", "-1"]);
     expect(screen.getByRole("tabpanel").getAttribute("aria-labelledby")).toBe(tabs[0].id);
 
     fireEvent.keyDown(list, { key: "ArrowRight" });

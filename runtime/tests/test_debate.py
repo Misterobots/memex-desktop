@@ -491,3 +491,91 @@ class TestDebateGate:
                 ace_token=None, ultraplan_mode=False, dev_mode=False, result=result,
             ))
         assert "small providers" in result["debate_focus"]
+
+
+# ---------------------------------------------------------------------------
+# Expert advisors (plan G4)
+# ---------------------------------------------------------------------------
+
+def _expert(name="Tax expert", domain="tax"):
+    from specs.schema import AgentSpec
+    return AgentSpec.model_validate({
+        "spec": "agent/1", "id": domain, "version": "1.0.0", "name": name, "kind": "expert", "role": domain,
+        "expert": {"domain": domain, "charter": f"Answer {domain} questions with sources."},
+        "tools": {"allow": ["read_file"]},
+    })
+
+
+ADVICE = {"assessment": "VAT applies.", "guidance": "Price VAT into the proposal.", "references": "HMRC VAT notice 700",
+          "risks": "reverse charge", "confidence": "high", "outside_my_domain": "none"}
+
+
+def _drive_with_advisors(advise, rounds=3):
+    events, sink, seen = [], {}, []
+    fake_assign = [dict(a) for a in ASSIGNMENTS[:3]]
+
+    def turn(**kw):
+        seen.append(kw)
+        return dict(_turn(), agent=kw["agent_name"], framework=kw["framework_id"])
+    with patch.object(debate, "assign_frameworks", return_value=fake_assign), \
+         patch.object(debate, "_audited_turn", side_effect=turn), \
+         patch.object(debate, "detect_emergent_framework", return_value=None):
+        for ev in debate.run_debate(topic="Should we ship this?", focus="tax", roster=_roster(), matrix_md="## m",
+                                    model_name="test-model", rounds=rounds, sink=sink,
+                                    advisors=[("user:tax", _expert())], advise=advise):
+            events.append(ev)
+    return events, sink, seen
+
+
+class TestDebateAdvisors:
+
+    @pytest.mark.unit
+    def test_an_expert_advises_between_rounds_and_never_debates_or_gets_work(self):
+        calls = []
+        events, sink, turns = _drive_with_advisors(lambda *a: calls.append(a) or ADVICE)
+        assert len(calls) == 2, "advice after rounds 1 and 2, not after the last"
+        assert all(kw["agent_name"] != "Tax expert" for kw in turns), "the expert never takes a debate turn"
+        assert {a["perspective_label"] for a in sink["assignments"]} == {r["label"] for r in _roster()}
+        assert all("Tax expert" not in t["agent"] for t in sink["transcript"])
+        assert not any(e["type"] in ("swarm_worker_created", "work_item") for e in events)
+        consults = [e for e in events if e["type"] == "expert_consult"]
+        assert [c["caller"] for c in consults] == ["debate", "debate"]
+        assert consults[0]["block"]["GUIDANCE"] == "Price VAT into the proposal."
+        assert len(sink["advice"]) == 2
+
+    @pytest.mark.unit
+    def test_advice_reaches_the_next_round_only(self):
+        _, _, turns = _drive_with_advisors(lambda *a: ADVICE)
+        r1 = [kw for kw in turns if "Expert advice from the last round" in kw["instruction"]]
+        assert len(r1) == 2 * 3, "rounds 2 and 3 carry the previous round's advice, round 1 doesn't"
+        assert "Price VAT into the proposal." in r1[0]["instruction"]
+
+    @pytest.mark.unit
+    def test_unusable_advice_is_logged_not_shown(self):
+        events, sink, _ = _drive_with_advisors(lambda *a: {"assessment": "hmm"})
+        assert not [e for e in events if e["type"] == "expert_consult"]
+        assert any("gave no usable advice" in str(e.get("content", "")) for e in events)
+        assert all(n["block"] is None for n in sink["advice"])
+
+    @pytest.mark.unit
+    def test_only_expert_members_of_the_collective_team_are_advisors(self, monkeypatch):
+        import specs.runtime as rt
+
+        class Member:
+            def __init__(self, ref, agent):
+                self.ref, self.agent = ref, agent
+
+        class Team:
+            members = [Member("user:tax", _expert()), Member("collective:lead", MagicMock(kind="coordinator", expert=None))]
+
+        class Reg:
+            def team_refs(self):
+                return ["collective:collective"]
+
+            def team(self, ref):
+                return Team()
+        monkeypatch.setattr(rt, "get_registry", lambda refresh=False: Reg())
+        assert [r for r, _ in orchestrator._debate_advisors()] == ["user:tax"]
+        monkeypatch.setattr(rt, "get_registry", lambda refresh=False: None)
+        assert orchestrator._debate_advisors() == []
+

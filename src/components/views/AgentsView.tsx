@@ -42,6 +42,8 @@ function AgentBuilds() {
   const [openId, setOpenId] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [newName, setNewName] = useState("");
+  /** Plan G4: the "New domain expert" template starts an expert with its charter and sources to fill in. */
+  const [asExpert, setAsExpert] = useState(false);
   const [pane, setPane] = useState<"gear" | "guidance">("gear");
   /** Runtime issues with each build's AgentSpec, by build id (empty once accepted). */
   const [specIssues, setSpecIssues] = useState<Record<string, string[]>>({});
@@ -89,13 +91,18 @@ function AgentBuilds() {
 
   const create = async () => {
     if (!catalog) return;
-    const build = createBuild(catalog, newName);
+    const base = createBuild(catalog, newName);
+    const build = asExpert
+      ? { ...base, spec: { expert: { domain: "", charter: "", knowledge_sources: [] } } }
+      : base;
     try {
       await saveBuild(build);
       void syncBuildSpec(build);
       setBuilds(list => [build, ...list]);
       setCreating(false);
       setNewName("");
+      setPane(asExpert ? "guidance" : "gear");
+      setAsExpert(false);
       setOpenId(build.id);
     } catch (e) { setNotice(`Not created: ${e instanceof Error ? e.message : String(e)}`); }
   };
@@ -156,13 +163,22 @@ function AgentBuilds() {
             <p className="mt-1 max-w-xl text-sm text-muted">Build named agents from models, skills and tools. Each one speaks for a Pioneer and is saved as its own file.</p>
           </div>
           {!creating && (
-            <button
-              onClick={() => setCreating(true)}
-              disabled={!catalog}
-              className="shrink-0 rounded-lg bg-accent px-3 py-2 text-sm font-medium text-canvas hover:bg-accentdim disabled:opacity-50"
-            >
-              Create agent
-            </button>
+            <div className="flex shrink-0 gap-2">
+              <button
+                onClick={() => { setAsExpert(true); setCreating(true); }}
+                disabled={!catalog}
+                className="rounded-lg border border-accent/40 px-3 py-2 text-sm text-accent hover:bg-accent/10 disabled:opacity-50"
+              >
+                New domain expert
+              </button>
+              <button
+                onClick={() => { setAsExpert(false); setCreating(true); }}
+                disabled={!catalog}
+                className="rounded-lg bg-accent px-3 py-2 text-sm font-medium text-canvas hover:bg-accentdim disabled:opacity-50"
+              >
+                Create agent
+              </button>
+            </div>
           )}
         </div>
 
@@ -179,7 +195,7 @@ function AgentBuilds() {
               autoFocus
               value={newName}
               onChange={(e) => setNewName(e.target.value)}
-              placeholder="Name your agent"
+              placeholder={asExpert ? "Name your expert, e.g. Tax adviser" : "Name your agent"}
               className="min-w-0 flex-1 rounded-lg border border-border/60 bg-surface2 px-3 py-2 text-sm text-text focus:outline-none focus:ring-1 focus:ring-accent/60"
             />
             <button type="submit" className="rounded-lg bg-accent px-3 py-2 text-sm font-medium text-canvas hover:bg-accentdim">Create</button>

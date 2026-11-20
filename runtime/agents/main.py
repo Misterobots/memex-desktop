@@ -2916,6 +2916,8 @@ _RICH_EVENT_TYPES = frozenset({
     "objection",
     # A verifier PASS recorded as a candidate proof, awaiting judgment (plans F2, F3).
     "proof_candidate",
+    "expert_consult",
+    "consult_evidence",
 })
 # UI-routing signals forwarded only in non-standard mode (standard mode handles
 # status/thought/plan individually above the allowlist).

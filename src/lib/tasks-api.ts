@@ -134,6 +134,8 @@ export function taskEventsToMessageEvents(events: TaskEvent[]): MessageEvent[] {
     work_item_error: "status",
     objection: "status",
     proof_candidate: "status",
+    expert_consult: "status",
+    consult_evidence: "status",
   };
   const known = new Set<EventType>([
     "artifact", "message", "status", "thought", "response", "log",

@@ -35,6 +35,16 @@ describe("AgentGuidancePanel", () => {
     expect(current.spec.skills).toEqual(["tdd"]);
   });
 
+  it("an expert lists and adds knowledge sources", () => {
+    let current: AgentBuild = { ...build, spec: { expert: { domain: "tax", charter: "VAT", knowledge_sources: [] } } };
+    const onChange = vi.fn((b: AgentBuild) => { current = b; });
+    render(<AgentGuidancePanel build={current} onChange={onChange} />);
+    fireEvent.change(screen.getByLabelText("Source kind"), { target: { value: "url" } });
+    fireEvent.change(screen.getByLabelText("Source"), { target: { value: "https://gov.example/vat" } });
+    fireEvent.click(screen.getByText("Add source"));
+    expect(current.spec.expert?.knowledge_sources).toEqual([{ kind: "url", ref: "https://gov.example/vat" }]);
+  });
+
   it("shows the runtime's refusal in its own words", () => {
     render(<AgentGuidancePanel build={build} onChange={() => {}} issues={["user:x: tools.allow names unknown tools ['teleport']"]} />);
     expect(screen.getByRole("alert").textContent).toContain("teleport");

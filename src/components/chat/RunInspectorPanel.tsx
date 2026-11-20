@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { desktop, isDesktop }     from "../../lib/desktop";
 import type { ArtifactRecord }   from "../../lib/desktop";
 import type { RunRecord, RunEvent, RunEventType } from "../../types/memex";
+import { ConsultThreads } from "./ConsultThreads";
 import { modeLabel } from "../../types/memex";
 import { AgentGraph } from "./AgentGraph";
 import { ArtifactViewer } from "../artifacts/ArtifactViewer";
@@ -60,7 +61,7 @@ interface Props {
   onClose: () => void;
 }
 
-const INSPECTOR_TABS = ["timeline", "graph", "work", "artifacts", "payload"] as const;
+const INSPECTOR_TABS = ["timeline", "graph", "work", "consults", "artifacts", "payload"] as const;
 const TAB_LABEL: Partial<Record<(typeof INSPECTOR_TABS)[number], string>> = { work: "work items" };
 
 /** The runtime coordination id a run's events carry, if it was a coordinated run (plan C4). */
@@ -298,6 +299,7 @@ export function RunInspectorPanel({ runId, onClose }: Props) {
                   : <p className="text-xs text-muted">This run wasn't coordinated, so it has no work items.</p>}
               </div>
             )}
+            {tab === "consults" && <ConsultThreads events={events} />}
             {tab === "artifacts" && (
               <div className="py-2">
                 {artifs.length === 0 ? (

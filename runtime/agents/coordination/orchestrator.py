@@ -273,6 +273,19 @@ def _build_run_diff(changes: list[dict]) -> str:
     return "\n\n".join(parts)
 
 
+def _debate_advisors(mode: str = "collective") -> list:
+    """Plan G4: experts that are members of the Collective team join its debate as advisors (never debaters)."""
+    try:
+        from specs.runtime import get_registry, team_for_mode
+        reg, ref = get_registry(), team_for_mode(mode)
+        if reg is None or not ref or ref not in reg.team_refs():
+            return []
+        return [(m.ref, m.agent) for m in reg.team(ref).members if m.agent.kind == "expert" and m.agent.expert]
+    except Exception as e:
+        logger.info(f"[Coordinator] debate advisors unavailable: {e}")
+        return []
+
+
 def _slug_key(text: str) -> str:
     """Filesystem-/store-key-safe form of a perspective label."""
     return re.sub(r"[^a-z0-9]+", "_", str(text).lower()).strip("_")[:60] or "label"
@@ -400,7 +413,7 @@ def _run_debate_stage(*, session, user_input: str, parent_coordination_id: str |
         topic=topic, focus=debate_focus, roster=agents, matrix_md=prior["matrix"],
         model_name=model_name, coordination_id=session.coordination_id,
         rounds=_rounds, cancel_check=lambda: _ensure_not_cancelled(session), sink=sink,
-        host_url=session.host_for_role("coordinator"),
+        host_url=session.host_for_role("coordinator"), advisors=_debate_advisors(),
     )
 
     markdown = sink.get("markdown", "")
