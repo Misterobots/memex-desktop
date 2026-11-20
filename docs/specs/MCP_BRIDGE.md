@@ -99,3 +99,17 @@ of the client secret instead of decrypting the app's.
   different allow-list, loopback only, PocketPal binds LAN.)
 - `MEMEX_DATA_DIR` under MSIX is virtualised; confirm the path a non-packaged CLI sees is the same folder.
 - Whether the old `memex_*` tool names (`memex_swarm`, …) should be kept as proxy aliases in I3.
+
+## 7. What was built (I1–I4, 2026-11-20)
+
+- **I1** `electron/cli-bridge.ts`, `electron/cli-lock.ts`: loopback bridge on port 8766 with its own key (Settings >
+  CLI and MCP bridge), anchored allow-list, `X-Memex-Bridge: cli` plus the `cli_bridge` permission. The lock is
+  `%APPDATA%\memex-desktop\harness-data\runtime.lock`. The app ships as NSIS, not MSIX, so a normal process sees that
+  path as-is (open question 2 resolved).
+- **I2** `bin/memex.js`, `cli/`: the commands in plan I2. The CLI key is DPAPI-encrypted on Windows
+  (`~/.memex/cli-key`). Exit 2 means Memex is not running.
+- **I3** `memex mcp`: stdio MCP server. Tools: `memex_run_start`, `memex_run_status`, `memex_steer`, `memex_run_abort`,
+  `memex_queue_list`, `memex_queue_show`, `memex_experts`, `memex_consult_expert`, and `memex_swarm` (alias of run
+  start; open question 3). `hive.*` tools are not proxied. Expert consults outside a run use `/api/v1/experts`.
+- **I4** `~/.claude.json` `mcpServers.memex` now runs `node <repo>\bin\memex.js mcp` (backup kept next to the file).
+  The other names in the global CLAUDE.md (`memex_perspectives`, `memex_research`, …) still have no server behind them.
