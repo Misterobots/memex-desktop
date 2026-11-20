@@ -32,6 +32,7 @@ import { LoadoutApply } from "./LoadoutApply";
 import { buildFromLoadout, loadoutFromBuild, type AcquiredRecord, type AgentBuild } from "../../lib/deck";
 import { availabilityOf, summarize, AVAILABILITY_LABEL, type Availability } from "../../lib/acquired";
 import { useAcquired } from "../../lib/useAcquired";
+import { withLocalModels } from "../../lib/local-models";
 import { PioneerEmblem, PIONEER_SEATS } from "../swarm/pioneerArt";
 
 /** The Pioneer a build speaks for. A draft with no seat is the coordinator hub — the Memex mark. */
@@ -144,7 +145,14 @@ interface LoadoutViewProps {
 }
 
 export function LoadoutView({ build, onBuildChange, onBack }: LoadoutViewProps = {}) {
-  const { catalog, error } = useMemo(() => loadCatalog(), []);
+  const { catalog: shipped, error } = useMemo(() => loadCatalog(), []);
+  const { env } = useAcquired();
+  // The models Memex's engines serve are listed first in the model planes; a saved local model is always kept.
+  const savedGear = build ? [build.gear.weapon, ...(Array.isArray(build.gear.belt) ? build.gear.belt : [])].map(g => typeof g === "string" ? g : null) : [];
+  const savedKey = savedGear.join("|");
+  const catalog = useMemo(() => (shipped ? withLocalModels(shipped, env.engineModels, savedGear) : null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [shipped, env.engineModels, savedKey]);
   // The grid is seeded from the build once per build id; after that the grid owns its
   // state and reports changes upward, so a re-render of the parent cannot reset it.
   const seeded = useMemo(() => (catalog && build ? loadoutFromBuild(catalog, build) : null), [catalog, build?.id]);
@@ -165,7 +173,6 @@ export function LoadoutView({ build, onBuildChange, onBack }: LoadoutViewProps =
   const [filter, setFilter] = useState("");
   // What this machine already has, so the grid can show it. Null sources read as
   // "unknown" (no badge), never as "not acquired".
-  const { env } = useAcquired();
   const [hideMissing, setHideMissing] = useState(false);
   // The Apply bar is pinned under the header; its host element lives here so the bar can
   // stay in view while the long columns scroll, and the logic stays in LoadoutApply.

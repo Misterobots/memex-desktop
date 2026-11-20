@@ -7,6 +7,7 @@
  * electron/routing-config.ts (precedent: SetupWizard.test.tsx imports it directly).
  */
 import type { RoutingConfig, RouteTarget } from "../../electron/routing-config";
+import { parseLocalModelId } from "./local-models";
 
 export const SHEET_FORMAT = "agent-build-sheet/1";
 
@@ -186,7 +187,9 @@ export function planApply(
   const next: RoutingConfig = { runStyle: current.runStyle, engines: current.engines, routing: { ...current.routing } };
 
   const route = (slot: string, item: SheetItem) => {
-    const chosen = matchEngineModel(item.repo, engineModels) ?? overrides[slot] ?? null;
+    const local = parseLocalModelId(item.repo);
+    const chosen = (local && engineModels.some(m => m.engine === local.engine && m.model === local.model) ? local : null)
+      ?? matchEngineModel(item.repo, engineModels) ?? overrides[slot] ?? null;
     if (!chosen) { unmatched.push({ item, slot }); return; }
     const to: RouteTarget = { engine: chosen.engine, model: chosen.model };
     changes.push({ slot, from: current.routing[slot] ?? null, to, item });

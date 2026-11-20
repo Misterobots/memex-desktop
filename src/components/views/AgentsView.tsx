@@ -13,6 +13,7 @@ import { loadCatalog } from "../../lib/catalog";
 import { createBuild, duplicateBuild, equippedIn, type AgentBuild } from "../../lib/deck";
 import { listDeck, removeBuild, saveBuild } from "../../lib/deck-client";
 import { itemById } from "../../lib/loadout";
+import { withLocalModels } from "../../lib/local-models";
 import { PioneerEmblem } from "../swarm/pioneerArt";
 import { LoadoutView, RARITY_GLOW, seatOf } from "./LoadoutView";
 import { EvalBenchView } from "./EvalBenchView";
@@ -230,7 +231,8 @@ function AgentBuilds() {
           <ul className="mt-5 grid gap-3 sm:grid-cols-2">
             {builds.map(build => {
               const seat = seatOf(build.seat);
-              const core = catalog ? itemById(catalog, "weapon", typeof build.gear.weapon === "string" ? build.gear.weapon : null) : null;
+              const weaponId = typeof build.gear.weapon === "string" ? build.gear.weapon : null;
+              const core = catalog ? itemById(withLocalModels(catalog, null, [weaponId]), "weapon", weaponId) : null;
               // The medallion is the agent's identity, so it stays Memex teal; rarity colours
               // (mythic is red, which reads as an error) appear only on the core-model chip.
               const hue = "#00cca8";

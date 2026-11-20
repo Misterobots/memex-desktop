@@ -25,6 +25,7 @@ import { matchEngineModel, skillSlug, type EngineModel } from "./buildsheet";
 import type { Catalog } from "./catalog";
 import type { AcquiredRecord } from "./deck-format";
 import { categoryOf } from "./loadoutapply";
+import { parseLocalModelId } from "./local-models";
 
 export type Availability = "ready" | "not-acquired" | "missing" | "manual" | "unknown";
 export type Ledger = Record<string, AcquiredRecord> | undefined;
@@ -51,6 +52,8 @@ export function availabilityOf(catalog: Catalog, slotId: string, itemId: string,
   const category = categoryOf(catalog, slotId, itemId);
   if (category === "MODEL") {
     if (!env.engineModels) return "unknown";
+    const local = parseLocalModelId(itemId);
+    if (local) return env.engineModels.some(m => m.engine === local.engine && m.model === local.model) ? "ready" : "missing";
     if (matchEngineModel(itemId, env.engineModels)) return "ready";
     const rec = ledger?.[itemId];
     if (rec?.kind === "model") {

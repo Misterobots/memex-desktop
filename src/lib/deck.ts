@@ -7,6 +7,7 @@
  * project into team_config, so F2 can later register the same files whole.
  */
 import type { Catalog } from "./catalog";
+import { isLocalModelId, parseLocalModelId } from "./local-models";
 import { emptyLoadout, type LoadoutState } from "./loadout";
 import { BUILD_FORMAT, type AgentBuild } from "./deck-format";
 
@@ -31,7 +32,10 @@ export function createBuild(catalog: Catalog, name: string, now = Date.now(), id
 
 /** Grid state -> the build file, keeping every other field of `build` as it was. */
 export function buildFromLoadout(catalog: Catalog, build: AgentBuild, state: LoadoutState, now = Date.now()): AgentBuild {
-  return { ...build, gear: { ...state.gear, belt: state.belt.slice() }, catalog: provenance(catalog), updatedAt: new Date(now).toISOString() };
+  // A served model as the Core Model pins the agent to it; taking it off (or choosing a catalog repo) unpins it.
+  const pinned = parseLocalModelId(state.gear.weapon ?? null);
+  const model = pinned ?? (isLocalModelId(build.gear.weapon as string | undefined) ? null : build.model);
+  return { ...build, model, gear: { ...state.gear, belt: state.belt.slice() }, catalog: provenance(catalog), updatedAt: new Date(now).toISOString() };
 }
 
 /**
