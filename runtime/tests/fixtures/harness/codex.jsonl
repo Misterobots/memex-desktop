@@ -1,0 +1,8 @@
+{"type":"thread.started","thread_id":"th1"}
+{"type":"turn.started"}
+{"type":"item.started","item":{"id":"i1","type":"command_execution","command":"cat src/auth.py","status":"in_progress"}}
+{"type":"item.completed","item":{"id":"i1","type":"command_execution","command":"cat src/auth.py","aggregated_output":"def login(): pass","exit_code":0,"status":"completed"}}
+{"type":"item.started","item":{"id":"i2","type":"file_change","changes":[{"path":"src/auth.py","kind":"update"}],"status":"in_progress"}}
+{"type":"item.completed","item":{"id":"i2","type":"file_change","changes":[{"path":"src/auth.py","kind":"update"}],"status":"completed"}}
+{"type":"item.completed","item":{"id":"i3","type":"agent_message","text":"Added the token check to login()."}}
+{"type":"turn.completed","usage":{"input_tokens":4000,"cached_input_tokens":0,"output_tokens":300}}

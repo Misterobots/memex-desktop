@@ -376,6 +376,8 @@ export interface MemexBridge {
 
   /** The agent sandbox: an app-owned WSL distro running a container engine. */
   sandbox?: {
+    /** Plan H1: build the pinned Claude Code / Codex image layer (downloads both CLIs). */
+    buildHarness?: () => Promise<{ status: "ok" | "error"; message?: string }>;
     status:     () => Promise<SandboxStatus>;
     setup:      () => Promise<SandboxSetupResult>;
     start:      () => Promise<SandboxStatus>;

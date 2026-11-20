@@ -596,6 +596,28 @@ async def _run_async(
     return summary
 
 
+def _run_on_harness(session, worker_id: str, role: str, spec_cfg, prompt: str, file_change_queue) -> str:
+    """Plan H1: this member runs on Claude Code or Codex in a hardened container (runtime/agents/harness)."""
+    from harness import runner
+    from harness.worker import run_member
+    caps_spec = spec_cfg.harness
+    caps = runner.Caps(max_turns=getattr(caps_spec, "max_turns", 30), budget_usd=getattr(caps_spec, "budget_usd", 2.0),
+                       wall_clock_s=60 * getattr(caps_spec, "wall_clock_min", 30))
+    opts = (getattr(session, "recovery_contract", {}) or {}).get("options") or {}
+    mode = "plan" if opts.get("plan_mode") else "default"
+    attribution = {"worker_id": worker_id}
+
+    def publish(d: dict) -> None:
+        _stamp(d, agent_name=f"swarm:{role}", attribution=attribution, event_type=d.get("event_type"))
+        try:
+            file_change_queue.put_nowait(d)
+        except Exception:
+            pass
+    publish({"type": "agent_event", "content": f"Started [{role}] on {spec_cfg.runtime}", "event_type": "status"})
+    return run_member(session, worker_id, spec_cfg.runtime, prompt, mode=mode, model=getattr(caps_spec, "model", None),
+                      caps=caps, publish=publish)
+
+
 def _promoter(session):
     """The run's promote callback: the coordinator creates the item on the worker's behalf (workers never create)."""
     run = getattr(session, "coordination_id", None)
@@ -657,6 +679,8 @@ def run_devharness_worker(
     from dev_harness.tool_defs import PROMOTE_TODO_TOOL
     candidates = list(all_tool_defs) + ([PROMOTE_TODO_TOOL] if getattr(session, "coordination_id", None) else [])
     tool_defs = [t for t in candidates if t["function"]["name"] in allowed]
+    if getattr(spec_cfg, "runtime", "memex") != "memex":
+        return _run_on_harness(session, worker_id, role_lower, spec_cfg, prompt, session.file_change_queue)
     expert_ref = spec_cfg.source if spec_cfg.kind == "expert" else ""
     if expert_ref:  # plan G1: an expert is only ever offered its read-only allowlist
         from dev_harness.permissions import expert_tool_defs

@@ -89,6 +89,13 @@ async def lifespan(app: FastAPI):
         except Exception as e:
             logger.warning("Model availability refresh failed (non-fatal): %s", e)
         mcp_server.start()
+        # Plan H1 (C9): remove harness containers and per-run secret folders left by a crash (background, best effort).
+        try:
+            import threading as _hthreading
+            from harness.container import sweep_orphans as _harness_sweep
+            _hthreading.Thread(target=_harness_sweep, name="harness-sweep", daemon=True).start()
+        except Exception as e:
+            logger.warning("Harness orphan sweep not started (non-fatal): %s", e)
         # Plan J2: watchdogs tick in the background and survive restarts (their state is in the harness db).
         try:
             from coordination.watchdogs import WatchdogService
@@ -402,6 +409,14 @@ try:
 except Exception as _e:
     import logging as _logging
     _logging.getLogger("main").warning(f"Specs router not loaded: {_e}")
+
+# External harnesses: consent and credentials (plans H1-H3)
+try:
+    from harness.routes import router as harness_router
+    app.include_router(harness_router)
+except Exception as _e:
+    import logging as _logging
+    _logging.getLogger("main").warning(f"Harness router not loaded: {_e}")
 
 # Watchdogs (plan J2)
 try:

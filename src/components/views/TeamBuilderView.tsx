@@ -11,12 +11,15 @@ import {
   type SpecListing, type SpecSummary, type TeamView,
 } from "../../lib/specs-api";
 import { BundleImport, downloadBundle } from "./BundleImport";
+import { harnessStatus, HARNESS_LABEL, type HarnessRuntime, type HarnessStatus } from "../../lib/harness-api";
+import { HarnessConsentDialog } from "../settings/HarnessSettings";
 
 const EDGE_KINDS = ["delegates_to", "reviewed_by", "consults", "observes", "escalates_to"] as const;
 const field = "rounded-md border border-border/60 bg-surface2 px-2 py-1 text-xs text-text focus:outline-none focus:ring-1 focus:ring-accent/60";
 const btn = "rounded-md border border-border/60 px-2.5 py-1 text-xs text-muted hover:text-text disabled:opacity-50";
 
-type RawMember = { id: string; agent_ref: string; count?: number | "auto"; overrides?: Record<string, unknown> };
+type RawMember = { id: string; agent_ref: string; count?: number | "auto"; overrides?: Record<string, unknown>;
+  runtime?: "memex" | HarnessRuntime };
 type Edge = { from: string; to: string; kind: string };
 
 /** The ref to edit for a team: the user overlay that edits it in place, when there is one. */
@@ -101,6 +104,14 @@ export function TeamBuilderView() {
   const [busy, setBusy] = useState(false);
   const [deploy, setDeploy] = useState<{ member: string; agent: string }>({ member: "", agent: "" });
   const [newEdge, setNewEdge] = useState<Edge>({ from: "", to: "", kind: "delegates_to" });
+  const [harness, setHarness] = useState<HarnessStatus | null>(null);
+  const [asking, setAsking] = useState<{ index: number; runtime: HarnessRuntime } | null>(null);
+  useEffect(() => { void harnessStatus().then((r) => { if (r.ok) setHarness(r.value); }); }, []);
+  /** Plan H1 (C14): an external runtime needs the provider's consent first. */
+  const pickRuntime = (index: number, runtime: "memex" | HarnessRuntime) => {
+    if (runtime !== "memex" && !harness?.harnesses[runtime]?.consent) { setAsking({ index, runtime }); return; }
+    setMembers((ms) => ms.map((x, j) => j === index ? { ...x, runtime } : x));
+  };
 
   const refresh = useCallback(async () => {
     const r = await listSpecs();
@@ -219,7 +230,7 @@ export function TeamBuilderView() {
                 <h3 id="t-members" className="text-sm font-semibold text-text">Members</h3>
                 <table className="w-full text-xs">
                   <thead className="text-left text-[10px] uppercase tracking-wider text-faint">
-                    <tr><th className="py-1">Slot</th><th>Agent</th><th>Count</th><th /></tr>
+                    <tr><th className="py-1">Slot</th><th>Agent</th><th>Runs on</th><th>Count</th><th /></tr>
                   </thead>
                   <tbody>
                     {members.map((m, i) => (
@@ -230,6 +241,14 @@ export function TeamBuilderView() {
                             onChange={e => setMembers(ms => ms.map((x, j) => j === i ? { ...x, agent_ref: e.target.value } : x))}>
                             {!allAgents.some(a => a.ref === m.agent_ref) && <option value={m.agent_ref}>{m.agent_ref}</option>}
                             {allAgents.map(a => <option key={a.ref} value={a.ref}>{a.name} ({a.ref})</option>)}
+                          </select>
+                        </td>
+                        <td>
+                          <select aria-label={`Runtime for ${m.id}`} className={field} value={m.runtime ?? "memex"}
+                            onChange={e => pickRuntime(i, e.target.value as "memex" | HarnessRuntime)}>
+                            <option value="memex">Memex</option>
+                            <option value="claude-code">{HARNESS_LABEL["claude-code"]}</option>
+                            <option value="codex">{HARNESS_LABEL.codex}</option>
                           </select>
                         </td>
                         <td>
@@ -248,6 +267,16 @@ export function TeamBuilderView() {
                     ))}
                   </tbody>
                 </table>
+                {asking && harness && (
+                  <HarnessConsentDialog runtime={asking.runtime} notice={harness.harnesses[asking.runtime].notice}
+                    onDecide={(allowed) => {
+                      const { index, runtime } = asking;
+                      setAsking(null);
+                      if (!allowed) return;
+                      setHarness((h) => h && ({ ...h, harnesses: { ...h.harnesses, [runtime]: { ...h.harnesses[runtime], consent: true } } }));
+                      setMembers((ms) => ms.map((x, j) => j === index ? { ...x, runtime } : x));
+                    }} />
+                )}
                 <button type="button" className={btn} onClick={() => {
                   const agent = allAgents.find(a => a.kind === "worker");
                   if (!agent) return;

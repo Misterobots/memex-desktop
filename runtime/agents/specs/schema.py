@@ -162,6 +162,14 @@ class AgentSpec(_Strict):
         return self
 
 
+class HarnessCaps(_Strict):
+    """Per-member caps for an external harness (H0 section 9; defaults from the approved decision 4)."""
+    model: Optional[str] = Field(default=None, pattern=r"^[A-Za-z0-9._:/-]{1,80}$")
+    max_turns: int = Field(30, ge=1, le=200)
+    budget_usd: float = Field(2.0, gt=0, le=100)
+    wall_clock_min: int = Field(30, ge=1, le=240)
+
+
 class Member(_Strict):
     id: str
     agent_ref: str
@@ -169,6 +177,9 @@ class Member(_Strict):
     count: int | Literal["auto"] = 1
     # Plan J3 (coordination/peer_policy.py): how far this member may reach into other members' items.
     peer_policy: Literal["no-intervention", "advise", "full"] = "full"
+    # Plan H1 (runtime/agents/harness): who runs this member. External harnesses run in a hardened container.
+    runtime: Literal["memex", "claude-code", "codex"] = "memex"
+    harness: Optional[HarnessCaps] = None
 
     _id = field_validator("id")(classmethod(lambda cls, v: _check_id(v)))
 

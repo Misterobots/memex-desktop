@@ -31,6 +31,7 @@ import { GpuLanesSection } from "../settings/GpuLanesSection";
 import { EmbedderChoice } from "../settings/EmbedderChoice";
 import { PocketPalBridge } from "../settings/PocketPalBridge";
 import { CliBridgeSettings } from "../settings/CliBridgeSettings";
+import { HarnessSettings } from "../settings/HarnessSettings";
 import { ExternalMcpServers } from "../settings/ExternalMcpServers";
 import { UserPermissionsView } from "./UserPermissionsView";
 import { confirmReloadWithUnsavedEdits } from "../../lib/editorBufferStore";
@@ -1631,6 +1632,11 @@ export function SettingsView() {
             {sectionVisible("PocketPal phone access") && (
               <Section title="PocketPal phone access" categoryBadge={badgeFor("PocketPal phone access")}>
                 <PocketPalBridge />
+              </Section>
+            )}
+            {sectionVisible("External agents") && (
+              <Section title="External agents" categoryBadge={badgeFor("External agents")}>
+                <HarnessSettings />
               </Section>
             )}
             {sectionVisible("CLI and MCP bridge") && (

@@ -2,7 +2,8 @@
 
 > Last validated against code: not yet
 
-Status: **draft for user approval.** Nothing in H1–H3 may be built until the user approves this review.
+Status: **approved by the user on 2026-11-20** with the recommended option for every decision in §12. H1–H3 are built
+against it (§13).
 Plan reference: `docs/AGENT_PLATFORM_EXECUTION_PLAN.md` §4 WS-H.
 
 ## 1. What is being proposed
@@ -175,3 +176,34 @@ These are enforced by Memex, whether or not the CLI also has the flag:
 2. **Workspace mode for harness members.** Options: *worktree of the folder* (recommended), *ephemeral copy only*, or *direct rw mount* (not recommended: it exposes `.git/hooks` and the user's checkout).
 3. **Codex in `default` mode.** `codex exec` cannot relay prompts. Options: *allow with `workspace-write` + container + allowlist, no prompts* (recommended), or *Codex only in `plan` mode* until it gains a relayable approval path.
 4. **Defaults for caps:** 30 turns, US$2 per run, 30 min wall clock. Adjust as needed.
+
+**Decisions (2026-11-20):** 1 approved. 2 worktree of the folder. 3 Codex in `default` mode runs with `workspace-write`
++ container + egress allowlist and no prompts. 4 caps of 30 turns, US$2 and 30 minutes per run (changeable per member).
+
+## 13. Implementation (H1–H3)
+
+Code: `runtime/agents/harness/` (policy, argv, container, egress, approve_mcp, approval, stream, runner, review, consent,
+worker, routes); `electron/sandbox-pure.ts` `HARNESS_CONTAINERFILE`, `sandbox-setup.ts` `buildHarnessImage`,
+`electron/harness-pty.ts`; Settings > External agents; the runtime picker per member in the Teams editor.
+
+| # | Where it is enforced | Tested |
+|---|---|---|
+| C1 | `HARNESS_CONTAINERFILE` pins both CLIs and checks each tarball's sha512 before install; base image untouched | unit (`harness-desktop.test.ts`); version check in the integration suite |
+| C2 | `container.run_kwargs` | unit; HostConfig check in the integration suite |
+| C3 | `container.create` refuses without an engine; `harness-pty.ts` only `podman exec`s into a harness container | unit |
+| C4 | `container.make_worktree` + `container.mounts` read-only overlays | unit; write tests in the integration suite |
+| C5 | `argv.build` fixed templates, `argv.validate` | unit |
+| C6 | `container.write_secret` (0600, folder 0700), read-only mount, `apiKeyHelper` / copied `auth.json`, release + sweep | unit; inspect/ps check in the integration suite |
+| C7 | `stream.redact` on every forwarded event | unit (recorded streams) |
+| C8 | internal `memex-harness` network + `egress.py` default-deny CONNECT proxy | unit + live proxy on loopback; from-container check in the integration suite |
+| C9 | `runner.stop` SIGTERM -> 10 s -> SIGKILL, then `container.release`; `sweep_orphans` at startup | unit |
+| C10 | `runner.run` turn, spend and wall-clock caps; a stopped run is never `completed` | unit (recorded streams) |
+| C11 | `approval.relay` through the normal approval card; timeout and errors deny | unit |
+| C12 | `--setting-sources user --strict-mcp-config`, Codex `CODEX_HOME`; repo `.claude/` read-only | argv unit; config check in the integration suite |
+| C13 | events labelled `automated`; `review.flagged`; changes stay in the worktree, never applied silently | unit |
+| C14 | `harness/consent.py` + the consent dialog on first pick; revoke in Settings | unit + renderer |
+| C15 | `container.check_mount_sources` | unit |
+
+The integration suite (`runtime/tests/test_harness_integration.py`) needs a running sandbox and the built harness image;
+it skips without them. **It has not been run yet.**
+

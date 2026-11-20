@@ -70,6 +70,34 @@ export const CONTAINERFILE = [
   "",
 ].join("\n");
 
+/**
+ * Plan H1 (C1): the external-harness image, a layer on top of SANDBOX_IMAGE (which stays unchanged). The CLI versions
+ * are pinned, and each package tarball is checked against its published sha512 integrity before it is installed.
+ * Must match runtime/agents/harness/policy.py (PINNED, HARNESS_IMAGE); a test checks that.
+ */
+export const HARNESS_PACKAGES = [
+  { name: "@anthropic-ai/claude-code", version: "2.1.329", integrity: "sha512-WQ7RY331gsODjOoDBbeG1fjMfKY1Ur9yxWAOI9SgdLZvqA9sAREaezXt7e3uNbHlgjVAZg1IqlJT1J7WKViEFA==" },
+  { name: "@openai/codex", version: "0.171.0", integrity: "sha512-1IOFzL2Xg86tLdw6kDo3GoKbkQENgQi7TI6rlEvN132R7ngSw7SNOIQoTcnKzSZZ8kf9N9GynCweSoaFbqk2Eg==" },
+] as const;
+export const HARNESS_IMAGE = "localhost/memex/harness:claude-2.1.329-codex-0.171.0";
+
+export const HARNESS_CONTAINERFILE = [
+  `FROM ${SANDBOX_IMAGE}`,
+  "USER root",
+  "RUN apk add --no-cache openssl",
+  "WORKDIR /opt/memex/pkgs",
+  ...HARNESS_PACKAGES.flatMap((p) => [
+    `RUN npm pack ${p.name}@${p.version} --silent > /tmp/tgz && TGZ=$(cat /tmp/tgz) \\`,
+    ` && SUM="sha512-$(openssl dgst -sha512 -binary "$TGZ" | base64 -w0)" \\`,
+    ` && [ "$SUM" = "${p.integrity}" ] || { echo "${p.name}@${p.version} integrity mismatch"; exit 1; } \\`,
+    ` && npm install -g --no-fund --no-audit "./$TGZ" && rm -f "$TGZ"`,
+  ]),
+  "RUN rm -rf /opt/memex/pkgs /root/.npm",
+  "WORKDIR /workspace",
+  "USER dev",
+  "",
+].join("\n");
+
 /** Runs for as long as the app holds it: the engine on a Unix socket, and the mutual-TLS
  * listener in front of it on 127.0.0.1:$1. Exits (taking the listener down) if either dies. */
 export const ENGINE_SCRIPT = [

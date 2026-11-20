@@ -91,6 +91,8 @@ class WorkerConfig:
     refocus: bool = True                  # plan E2, from AgentSpec context.refocus
     refocus_at_tokens: int | None = None  # plan E2, from AgentSpec context.refocus_at_tokens
     kind: str = "worker"                  # plan G1: "expert" gets the enforced read-only allowlist
+    runtime: str = "memex"                # plan H1: "claude-code" / "codex" run on an external harness
+    harness: object | None = None         # plan H1: specs.schema.HarnessCaps for an external runtime
 
 
 def deployed_agent(reg, role: str, mode: str | None):
@@ -103,9 +105,12 @@ def deployed_agent(reg, role: str, mode: str | None):
     except Exception as exc:
         logger.warning("[specs] team %s is invalid, deployments ignored: %s", team_ref, exc)
         return None
+    raw = {m.id: m for m in team.team.members}
     for m in team.members:
-        if m.agent.role == role and m.ref.split(":", 1)[0] in ("user", "project"):
-            return m.ref, m.agent
+        member = raw.get(m.id)
+        external = getattr(member, "runtime", "memex") != "memex"
+        if m.agent.role == role and (m.ref.split(":", 1)[0] in ("user", "project") or external):
+            return m.ref, m.agent, member
     return None
 
 
@@ -118,10 +123,11 @@ def worker_config(role: str, mode: str | None = None) -> WorkerConfig:
     ref = f"core:{role}"
     deployed = deployed_agent(reg, role, mode) if reg is not None else None
     if deployed is not None:
-        ref, a = deployed
+        ref, a, member = deployed
         tools = frozenset(a.tools.allow) - frozenset(a.tools.deny) if a.tools.allow is not None else None
         return WorkerConfig(ref, a.guidance.notes, a.guidance.contract, tools,
-                            a.context.refocus, a.context.refocus_at_tokens, a.kind)
+                            a.context.refocus, a.context.refocus_at_tokens, a.kind,
+                            getattr(member, "runtime", "memex"), getattr(member, "harness", None))
     if reg is not None and ref in reg.agent_refs():
         try:
             a = reg.agent(ref)

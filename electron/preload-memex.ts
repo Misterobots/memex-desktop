@@ -191,6 +191,7 @@ contextBridge.exposeInMainWorld("memex", {
   sandbox: {
     status:   () => ipcRenderer.invoke("sandbox:status"),
     setup:    () => ipcRenderer.invoke("sandbox:setup"),
+    buildHarness: () => ipcRenderer.invoke("sandbox:buildHarness"),
     start:    () => ipcRenderer.invoke("sandbox:start"),
     stop:     () => ipcRenderer.invoke("sandbox:stop"),
     onProgress: (cb: (line: string) => void) => {

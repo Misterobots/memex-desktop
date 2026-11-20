@@ -17,7 +17,7 @@ import * as net from "node:net";
 import * as path from "node:path";
 import { toLf } from "./decomp-pure";
 import {
-  ALPINE_ROOTFS, BASE_IMAGE, CONTAINERFILE, DISTRO_SETUP_SCRIPT, ENGINE_SCRIPT, SANDBOX_DISTRO, SANDBOX_IMAGE,
+  ALPINE_ROOTFS, BASE_IMAGE, CONTAINERFILE, DISTRO_SETUP_SCRIPT, ENGINE_SCRIPT, HARNESS_CONTAINERFILE, HARNESS_IMAGE, SANDBOX_DISTRO, SANDBOX_IMAGE,
   SANDBOX_VERSION, TLS_SCRIPT, engineConfig, hasSandboxDistro, type EngineConfig, type SandboxSetupResult, type SandboxStatus,
 } from "./sandbox-pure";
 import { WSL_ENV, download, elevatedWslInstall, wsl, wslDistros } from "./wsl-exec";
@@ -191,6 +191,31 @@ export async function setupSandbox(paths: SandboxPaths, log: (line: string) => v
     setupRunning = false;
     void rm(dirs.work, { recursive: true, force: true }).catch(() => undefined);
   }
+}
+
+/**
+ * Plan H1 (C1): build the external-harness image on demand (it downloads the two CLIs, so it's not part of the base
+ * setup). Needs the sandbox to be set up. Each CLI tarball is checked against its pinned sha512 before install.
+ */
+export async function buildHarnessImage(log: (line: string) => void): Promise<SandboxSetupResult> {
+  if (!supported()) return { status: "error", message: "The sandbox needs Windows with WSL." };
+  const exists = await wsl(["-d", SANDBOX_DISTRO, "-u", "root", "--exec", "podman", "image", "exists", HARNESS_IMAGE], { timeoutMs: 30_000 });
+  if (exists.code === 0) return { status: "ok" };
+  const sandbox = await wsl(["-d", SANDBOX_DISTRO, "-u", "root", "--exec", "podman", "image", "exists", SANDBOX_IMAGE], { timeoutMs: 30_000 });
+  if (sandbox.code !== 0) return { status: "error", message: "Set up the sandbox first; the harness image builds on it." };
+  const build = [
+    "#!/bin/sh", "set -e",
+    "mkdir -p /opt/memex/harness-image",
+    "cat > /opt/memex/harness-image/Containerfile <<'MEMEX_EOF'",
+    HARNESS_CONTAINERFILE.trimEnd(),
+    "MEMEX_EOF",
+    `podman build -t ${HARNESS_IMAGE} /opt/memex/harness-image`,
+    "",
+  ].join("\n");
+  if ((await runScript(build, [], log)).code !== 0) {
+    return { status: "error", message: "Building the harness image failed (see the log above)." };
+  }
+  return { status: "ok" };
 }
 
 function freePort(): Promise<number> {

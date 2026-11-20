@@ -346,6 +346,8 @@ def list_connected(user_id: str) -> list[dict]:
              "selected_models": list(r[3]) if r[3] else [],
              "adapter": r[4] or DEFAULT_ENDPOINTS.get(r[0], ("",))[0]}
             for r in rows
+            # Harness credentials (plan H2/H3) live here encrypted, but are not chat providers.
+            if not str(r[0]).startswith("harness:")
         ]
     except Exception as e:
         logger.error(f"provider_keys: list_connected failed for user_id={user_id}: {e}", exc_info=True)

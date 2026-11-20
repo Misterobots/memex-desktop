@@ -31,7 +31,7 @@ import type { LspManager }        from "./lsp-manager";
 import type { BrowserBridge }     from "./browser-bridge";
 import type { BrowserPane }       from "./browser-pane";
 import { setupDecomp } from "./decomp-setup";
-import { onSandboxStatus, sandboxStatus, setupSandbox, startEngine, stopEngine } from "./sandbox-setup";
+import { buildHarnessImage, onSandboxStatus, sandboxStatus, setupSandbox, startEngine, stopEngine } from "./sandbox-setup";
 import { configureDecompMemexModel, connectDecompAgents, startDecomp, readDecompStatus, installDecompAgent, decompInstallJob, decompLoginCommand, type DecompAgentKind, DECOMP_INSTALL_PAGE } from "./decomp";
 import { getCurrentUid, setCurrentUid } from "./identity";
 import { gitSummary } from "./git-summary";
@@ -724,6 +724,8 @@ export function registerAllIpc(ctx: IpcContext): void {
   onSandboxStatus((s) => getMain()?.webContents.send("sandbox:status-changed", s));
   ipcMain.handle("sandbox:status", () => sandboxStatus(sandboxPaths));
   ipcMain.handle("sandbox:setup", () => setupSandbox(sandboxPaths, (line) => getMain()?.webContents.send("sandbox:setup-progress", line)));
+  // Plan H1 (C1): the pinned Claude Code / Codex image layer, built on demand.
+  ipcMain.handle("sandbox:buildHarness", () => buildHarnessImage((line) => getMain()?.webContents.send("sandbox:setup-progress", line)));
   ipcMain.handle("sandbox:start", () => startEngine(sandboxPaths));
   ipcMain.handle("sandbox:stop", () => stopEngine(sandboxPaths));
   ipcMain.handle("decomp:installPage", () => shell.openExternal(DECOMP_INSTALL_PAGE));
