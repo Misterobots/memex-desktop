@@ -60,3 +60,59 @@ class PermissionGate:
                 "and ask the user to approve it (turn off plan mode) before making changes."
             )
         return True, ""
+
+
+# ── Experts (plan G1) ─────────────────────────────────────────────────────────
+# A `kind: expert` agent advises; it never changes anything. Its tools are a hard allowlist enforced here,
+# twice: by the gate before a call is dispatched, and by the executor wrapper at execution, so neither a
+# prompt nor a tool list that slipped through can widen it. Every refused attempt is logged.
+import logging as _logging
+
+_expert_log = _logging.getLogger("dev_harness.permissions.expert")
+
+
+def expert_tools() -> frozenset:
+    from specs.schema import EXPERT_TOOLS
+    return EXPERT_TOOLS
+
+
+def expert_refusal(agent_ref: str, tool_name: str) -> str | None:
+    """None when an expert may call ``tool_name``; otherwise the refusal shown to the model (and logged)."""
+    if tool_name in expert_tools():
+        return None
+    _expert_log.warning("[expert] %s attempted %s: refused", agent_ref or "expert", tool_name)
+    return (f"🛑 `{tool_name}` is not available to an expert. Experts advise and never edit, run commands, use git, "
+            "claim work items or approve anything. Answer with what you found using read and research tools.")
+
+
+class ExpertGate(PermissionGate):
+    """PermissionGate for an expert: its mode's rules, then the expert allowlist."""
+
+    def __init__(self, agent_ref: str, mode: str = "default"):
+        super().__init__("default" if mode == "bypass" else mode)  # an expert never bypasses
+        self.agent_ref = agent_ref
+
+    def auto_approve(self, tool_name: str) -> bool:
+        return False
+
+    def check(self, tool_name: str) -> tuple[bool, str]:
+        reason = expert_refusal(self.agent_ref, tool_name)
+        if reason:
+            return False, reason
+        return super().check(tool_name)
+
+
+def guard_expert_executor(executor, agent_ref: str):
+    """Wrap a ToolExecutor so an expert's disallowed call is refused at execution, whatever the gate did."""
+    async def guarded(call_id: str, name: str, args: dict):
+        reason = expert_refusal(agent_ref, name)
+        if reason:
+            return f"Error: {reason}"
+        return await executor(call_id, name, args)
+    return guarded
+
+
+def expert_tool_defs(tool_defs: list[dict]) -> list[dict]:
+    """Only the definitions an expert may hold, so it is never offered a tool it can't use."""
+    allowed = expert_tools()
+    return [t for t in tool_defs if t.get("function", {}).get("name") in allowed]

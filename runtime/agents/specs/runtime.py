@@ -75,6 +75,7 @@ class WorkerConfig:
     tools: frozenset | None   # allowed tool names, or None (use role default)
     refocus: bool = True                  # plan E2, from AgentSpec context.refocus
     refocus_at_tokens: int | None = None  # plan E2, from AgentSpec context.refocus_at_tokens
+    kind: str = "worker"                  # plan G1: "expert" gets the enforced read-only allowlist
 
 
 def deployed_agent(reg, role: str, mode: str | None):
@@ -105,13 +106,13 @@ def worker_config(role: str, mode: str | None = None) -> WorkerConfig:
         ref, a = deployed
         tools = frozenset(a.tools.allow) - frozenset(a.tools.deny) if a.tools.allow is not None else None
         return WorkerConfig(ref, a.guidance.notes, a.guidance.contract, tools,
-                            a.context.refocus, a.context.refocus_at_tokens)
+                            a.context.refocus, a.context.refocus_at_tokens, a.kind)
     if reg is not None and ref in reg.agent_refs():
         try:
             a = reg.agent(ref)
             tools = frozenset(a.tools.allow) - frozenset(a.tools.deny) if a.tools.allow is not None else None
             return WorkerConfig(ref, a.guidance.notes, a.guidance.contract, tools,
-                                a.context.refocus, a.context.refocus_at_tokens)
+                                a.context.refocus, a.context.refocus_at_tokens, a.kind)
         except Exception as exc:
             logger.warning("[specs] %s is invalid, using built-in constants: %s", ref, exc)
     return WorkerConfig("builtin", "", None, None)

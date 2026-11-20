@@ -390,6 +390,7 @@ async def _run_async(
     refocus_at_tokens: int | None = None,
     spec_ref: str = "",
     mode: str | None = None,
+    expert_ref: str = "",
 ):
     """Async core: runs the DevHarness loop, publishing this worker's activity live.
 
@@ -478,11 +479,16 @@ async def _run_async(
             action_recorder(worker_id, cid, tname, targs, "completed", str(output))
         return result
 
+    executor, gate = _exec_recorded, None
+    if expert_ref:  # plan G1: refused at the gate and again at execution, whatever the prompt says
+        from dev_harness.permissions import ExpertGate, guard_expert_executor
+        executor, gate = guard_expert_executor(_exec_recorded, expert_ref), ExpertGate(expert_ref)
+
     for attempt in range(2):
         try:
             async for ch in DevHarness(max_iterations=_MAX_WORKER_ITERS, refocus=refocus,
                                        refocus_at_tokens=refocus_at_tokens).run(
-                history, tool_defs, _exec_recorded, router
+                history, tool_defs, executor, router, **({"gate": gate} if gate is not None else {})
             ):
                 if ch.type == "clarification_card":
                     _record_stuck_lesson(role, prompt, ch)
@@ -608,6 +614,10 @@ def run_devharness_worker(
     from dev_harness.tool_defs import PROMOTE_TODO_TOOL
     candidates = list(all_tool_defs) + ([PROMOTE_TODO_TOOL] if getattr(session, "coordination_id", None) else [])
     tool_defs = [t for t in candidates if t["function"]["name"] in allowed]
+    expert_ref = spec_cfg.source if spec_cfg.kind == "expert" else ""
+    if expert_ref:  # plan G1: an expert is only ever offered its read-only allowlist
+        from dev_harness.permissions import expert_tool_defs
+        tool_defs = expert_tool_defs(tool_defs)
 
     try:
         pioneer_name = worker.pioneer.get("full_name", "") if worker.pioneer else ""
@@ -646,6 +656,7 @@ def run_devharness_worker(
             refocus_at_tokens=spec_cfg.refocus_at_tokens,
             spec_ref=spec_cfg.source,
             mode=getattr(session, "run_mode", "") or None,
+            expert_ref=expert_ref,
         ))
 
         worker.result = summary

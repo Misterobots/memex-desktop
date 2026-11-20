@@ -57,6 +57,16 @@ def _store():
     return store
 
 
+def is_expert(session, worker) -> bool:
+    """Plan G1: a worker whose spec (the deployed agent for its role, or core:<role>) is kind expert."""
+    try:
+        from specs.runtime import worker_config
+        return worker_config(str(getattr(worker, "role", "") or "").lower(),
+                             getattr(session, "run_mode", "") or None).kind == "expert"
+    except Exception:
+        return False
+
+
 def _ids(session) -> tuple[str | None, str | None]:
     owner = getattr(session, "owner_id", None)
     return getattr(session, "coordination_id", None), (str(owner) if owner is not None else "anonymous")
@@ -143,6 +153,9 @@ def claim_for_worker(session, worker_id: str) -> str | None:
     run, owner = _ids(session)
     if worker is None or not run:
         return None  # not a coordinated run: nothing to track
+    if is_expert(session, worker):
+        logger.info("[WorkItems] %s is an expert: advisors never claim work items", worker_id)
+        return None
     worker.work_item_error = None
     worker.objection = None
 
