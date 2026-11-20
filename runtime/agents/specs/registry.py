@@ -146,7 +146,12 @@ class SpecRegistry:
         data, namespace = dict(raw.data), raw.namespace
         if data.get("extends"):
             base_ref = self.qualify(data["extends"], namespace)
-            base, _ = self._merged(store, base_ref, seen + (ref,), flagged)
+            base, base_ns = self._merged(store, base_ref, seen + (ref,), flagged)
+            # A bare ref means the module of the spec that wrote it: inherited members keep pointing there.
+            if isinstance(base.get("members"), list):
+                base = {**base, "members": [{**m, "agent_ref": self.qualify(m["agent_ref"], base_ns)}
+                                            if isinstance(m, dict) and isinstance(m.get("agent_ref"), str) else m
+                                            for m in base["members"]]}
             if flagged is not None and _major(data.get("base_version")) is not None \
                     and _major(base.get("version")) != _major(data.get("base_version")):
                 flagged.append(f"{ref}: made for {base_ref} {data.get('base_version')}, base is now {base.get('version')}")

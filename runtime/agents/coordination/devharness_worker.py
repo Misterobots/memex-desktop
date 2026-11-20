@@ -389,6 +389,7 @@ async def _run_async(
     refocus: bool = True,
     refocus_at_tokens: int | None = None,
     spec_ref: str = "",
+    mode: str | None = None,
 ):
     """Async core: runs the DevHarness loop, publishing this worker's activity live.
 
@@ -408,7 +409,7 @@ async def _run_async(
 
     system_prompt = compose_worker_system(role, system_prompt, pioneer, contract)
     from specs.runtime import append_layers, guidance_layers
-    system_prompt, layer_report = append_layers(system_prompt, guidance_layers(role, prompt))
+    system_prompt, layer_report = append_layers(system_prompt, guidance_layers(role, prompt, mode=mode))
     history = History(system=system_prompt, turns=[UserMessage(prompt)])
     primary = devharness_provider(
         model, host_url, context_profile=context_profile, task_mode=task_mode,
@@ -644,6 +645,7 @@ def run_devharness_worker(
             refocus=spec_cfg.refocus,
             refocus_at_tokens=spec_cfg.refocus_at_tokens,
             spec_ref=spec_cfg.source,
+            mode=getattr(session, "run_mode", "") or None,
         ))
 
         worker.result = summary

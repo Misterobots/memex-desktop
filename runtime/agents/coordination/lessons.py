@@ -172,3 +172,96 @@ def on_user_correction(role: str, message: str, session_id: str, **kw) -> str:
 def on_objection_resolved(role: str, objection: str, resolution: str, run_id: str, **kw) -> str:
     lesson = f"An objection (\"{objection.strip()}\") was resolved: {resolution.strip()}"
     return record(role, make("objection_resolved", objection, lesson, evidence_ref=f"run:{run_id}", confidence=0.85), **kw)
+
+
+# -- curation (plan D4) ----------------------------------------------------------------------------------------
+# A stored lesson may carry ``pinned`` (always recalled, first), ``retired`` (never recalled, kept so it can be
+# restored) and ``promoted_to`` (where its text was copied: team culture or project guidance).
+
+PROMOTE_TARGETS = ("team", "project")
+PROJECT_GUIDANCE = (".memex", "guidance.md")
+
+
+def parse(value: Any) -> dict:
+    """A stored value as a lesson dict; a plain-text memory becomes {lesson: text}."""
+    if isinstance(value, dict):
+        return dict(value)
+    try:
+        parsed = json.loads(value)
+        if isinstance(parsed, dict):
+            return parsed
+    except (TypeError, ValueError):
+        pass
+    return {"lesson": str(value or ""), "trigger": "manual"}
+
+
+def list_all(role: str) -> list[dict]:
+    """Every lesson of a member, newest first, as [{key, ...lesson}]. Raises when MemPalace fails."""
+    from coordination import palace
+    import requests
+    ref = agent_ref(role)
+    resp = requests.get(f"{palace._MEMPALACE_URL}/v1/team/{palace._member_scope_id(ref)}",
+                        headers=palace.memory_headers(), timeout=palace._MEMPALACE_TIMEOUT)
+    if resp.status_code != 200:
+        raise RuntimeError(f"lessons list HTTP {resp.status_code}")
+    rows = [r for r in (resp.json() or []) if isinstance(r, dict) and r.get("key")]
+    return [{"key": str(r["key"]), **parse(r.get("value"))} for r in reversed(rows)]
+
+
+def curate(recalled: dict[str, str], all_rows: list[dict] | None = None) -> dict[str, str]:
+    """What a worker sees: retired lessons dropped, pinned lessons first (even when the search missed them)."""
+    out: dict[str, str] = {}
+    for row in all_rows or []:
+        if row.get("pinned") and not row.get("retired"):
+            out[row["key"]] = json.dumps({k: v for k, v in row.items() if k != "key"}, ensure_ascii=False)
+    for key, value in recalled.items():
+        if key not in out and not parse(value).get("retired"):
+            out[key] = value
+    return out
+
+
+def update(role: str, key: str, patch: dict, *, rows: list[dict] | None = None, store=None) -> dict:
+    """Edit a stored lesson (text, situation, pinned, retired, promoted_to). Returns the new lesson."""
+    current = next((r for r in (rows if rows is not None else list_all(role)) if r["key"] == key), None)
+    if current is None:
+        raise KeyError(key)
+    allowed = {"lesson", "situation", "pinned", "retired", "promoted_to"}
+    bad = set(patch) - allowed
+    if bad:
+        raise ValueError(f"can't change {sorted(bad)}")
+    new = {k: v for k, v in current.items() if k != "key"}
+    for k, v in patch.items():
+        if k in ("lesson", "situation"):
+            v = " ".join(str(v or "").split())[:_MAX[k]]
+            if k == "lesson" and not v:
+                raise ValueError("a lesson needs text")
+        if k in ("pinned", "retired"):
+            v = bool(v)
+        new[k] = v
+    new["edited"] = int(time.time())
+    if store is None:
+        from coordination.palace import _member_store
+        store = _member_store
+    if not store(agent_ref(role), key, json.dumps(new, ensure_ascii=False), author="memex-curation"):
+        raise RuntimeError("lesson was not saved")
+    return new
+
+
+def promotion_text(lesson: dict) -> str:
+    return "- " + " ".join(str(lesson.get("lesson") or "").split())
+
+
+def promoted_culture(current: str, lesson: dict) -> str:
+    line = promotion_text(lesson)
+    current = (current or "").rstrip()
+    return current if line in current.splitlines() else (f"{current}\n{line}" if current else line)
+
+
+def promoted_guidance(current: str, lesson: dict) -> str:
+    line = promotion_text(lesson)
+    current = current or ""
+    if line in current.splitlines():
+        return current
+    head = "" if current.strip() else "# Project guidance\n\nPromoted from agent lessons in Memex. Edit freely.\n\n"
+    sep = "" if not current or current.endswith("\n") else "\n"
+    return f"{head}{current}{sep}{line}\n"

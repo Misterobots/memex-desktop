@@ -396,6 +396,14 @@ except Exception as _e:
     import logging as _logging
     _logging.getLogger("main").warning(f"Specs router not loaded: {_e}")
 
+# Lesson curation and promotion (plan D4)
+try:
+    from coordination.lessons_routes import router as lessons_router
+    app.include_router(lessons_router)
+except Exception as _e:
+    import logging as _logging
+    _logging.getLogger("main").warning(f"Lessons router not loaded: {_e}")
+
 # Work items: Gauntlet handoff migration and status sync (plan C3)
 try:
     from work_items.routes import router as work_items_router

@@ -155,6 +155,15 @@ def _recall_lessons(role: str, task: str) -> tuple[dict, bool]:
         from coordination.palace import _member_recall
         lessons = _member_recall(f"core:{role}", query=task[:500], budget_tokens=LAYER_BUDGETS["lessons"])
         failed = not lessons and time.monotonic() - started > LESSONS_SLOW_S
+        if not failed:
+            # Plan D4: retired lessons are never recalled; pinned ones always are, first.
+            from coordination import lessons as lesson_store
+            try:
+                rows = lesson_store.list_all(role)
+            except Exception as exc:
+                logger.info("[specs] pinned lessons unavailable: %s", exc)
+                rows = []
+            lessons = lesson_store.curate(lessons or {}, rows)
     except Exception as exc:
         logger.info("[specs] member lessons failed: %s", exc)
         lessons, failed = {}, True
@@ -177,9 +186,25 @@ def _cap(text: str, tokens: int) -> str:
     return text if len(text) <= limit else text[:limit].rstrip() + "\n[…truncated]"
 
 
-def guidance_layers(role: str, task: str, *, culture: str = "", project_root: str | None = None) -> list[tuple[str, str]]:
+def team_culture(mode: str | None) -> str:
+    """The culture of the run's team (TeamSpec ``culture``, including a user overlay's), or ""."""
+    ref = team_for_mode(mode or "")
+    reg = get_registry() if ref else None
+    if reg is None or ref not in reg.team_refs():
+        return ""
+    try:
+        return reg.team(ref).team.culture or ""
+    except Exception as exc:
+        logger.info("[specs] team culture unavailable: %s", exc)
+        return ""
+
+
+def guidance_layers(role: str, task: str, *, culture: str = "", project_root: str | None = None,
+                    mode: str | None = None) -> list[tuple[str, str]]:
     """[(layer name, text)] to append after the worker's base prompt. Empty layers are dropped."""
     layers: list[tuple[str, str]] = []
+    if not culture.strip() and mode:
+        culture = team_culture(mode)
     if culture.strip():
         layers.append(("culture", "## Team culture\n" + _cap(culture.strip(), LAYER_BUDGETS["culture"])))
     root = project_root or os.environ.get("MEMEX_PROJECT_ROOT")
@@ -193,6 +218,13 @@ def guidance_layers(role: str, task: str, *, culture: str = "", project_root: st
                     break
             except Exception as exc:
                 logger.info("[specs] project guidance skipped: %s", exc)
+        guide = Path(root) / ".memex" / "guidance.md"  # plan D4: lessons promoted to the project
+        try:
+            if guide.is_file() and guide.read_text(encoding="utf-8", errors="replace").strip():
+                layers.append(("project", "## Project guidance (.memex/guidance.md)\n"
+                               + _cap(guide.read_text(encoding="utf-8", errors="replace"), LAYER_BUDGETS["project"])))
+        except Exception as exc:
+            logger.info("[specs] .memex/guidance.md skipped: %s", exc)
     lessons, available = _recall_lessons(role, task)
     if lessons:
         from coordination.lessons import format_for_prompt

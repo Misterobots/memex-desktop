@@ -18,6 +18,7 @@ import { LoadoutView, RARITY_GLOW, seatOf } from "./LoadoutView";
 import { EvalBenchView } from "./EvalBenchView";
 import { AgentGuidancePanel } from "./AgentGuidancePanel";
 import { TeamBuilderView } from "./TeamBuilderView";
+import { LessonsView } from "./LessonsView";
 import { deleteSpec, listSpecs, migrateBuilds, syncBuildSpec } from "../../lib/specs-api";
 import { specIdFor } from "../../lib/deck-format";
 import { tabAllowed, useStore } from "../../lib/store";
@@ -267,12 +268,12 @@ function AgentBuilds() {
  * head to head (the old Eval Bench). The arena is its own feature, so it follows
  * the backend's `eval` flag and is simply absent when that is revoked.
  */
-export function AgentsView({ initial = "builds" }: { initial?: "builds" | "teams" | "arena" }) {
+export function AgentsView({ initial = "builds" }: { initial?: "builds" | "teams" | "lessons" | "arena" }) {
   const { codeEnabled, featureFlags } = useStore(useShallow((s) => ({ codeEnabled: s.codeEnabled, featureFlags: s.featureFlags })));
   const arenaAllowed = tabAllowed({ codeEnabled, featureFlags }, "eval");
-  const [section, setSection] = useState<"builds" | "teams" | "arena">(initial);
+  const [section, setSection] = useState<"builds" | "teams" | "lessons" | "arena">(initial);
   const shown = section === "arena" && !arenaAllowed ? "builds" : section;
-  const tab = (id: "builds" | "teams" | "arena", label: string) => (
+  const tab = (id: "builds" | "teams" | "lessons" | "arena", label: string) => (
     <button
       key={id}
       role="tab"
@@ -286,10 +287,11 @@ export function AgentsView({ initial = "builds" }: { initial?: "builds" | "teams
       <div role="tablist" aria-label="Agents" className="flex h-10 flex-shrink-0 items-center gap-1 border-b border-border/60 bg-surface px-4">
         {tab("builds", "Builds")}
         {tab("teams", "Teams")}
+        {tab("lessons", "Lessons")}
         {arenaAllowed && tab("arena", "Model Arena")}
       </div>
       <div className="flex min-h-0 min-w-0 flex-1 [&>*]:min-h-0 [&>*]:min-w-0 [&>*]:flex-1">
-        {shown === "arena" ? <EvalBenchView /> : shown === "teams" ? <TeamBuilderView /> : <AgentBuilds />}
+        {shown === "arena" ? <EvalBenchView /> : shown === "teams" ? <TeamBuilderView /> : shown === "lessons" ? <LessonsView /> : <AgentBuilds />}
       </div>
     </div>
   );
