@@ -35,7 +35,7 @@ export const SETTINGS_CATEGORIES: SettingsCategoryMeta[] = [
     id: "runtime",
     label: "Runtime & Routing",
     subtitle: "Active profile, built-in Python runtime & GPU lanes",
-    sections: ["Routing", "Built-in Memex runtime", "PocketPal phone access", "GPU lanes"],
+    sections: ["Routing", "Built-in Memex runtime", "PocketPal phone access", "CLI and MCP bridge", "GPU lanes"],
   },
   {
     id: "workspace",
@@ -78,6 +78,7 @@ export const SECTION_KEYWORDS: Record<string, string> = {
   "Routing": "profiles active profile internal lan external api base url agent runtime",
   "Built-in Memex runtime": "local harness python server bundled runtime pc",
   "PocketPal phone access": "PocketPal mobile phone Android paired bridge LAN assistant local model",
+  "CLI and MCP bridge": "memex command line CLI terminal MCP server Claude Code agents bridge lock file key",
   "GPU lanes": "gpu lanes role routing coordinator coder architect verifier",
   "Permission Mode": "trusted workspace ask approval security sandbox",
   "Workspace Roots": "allowed folders directories paths browse root",

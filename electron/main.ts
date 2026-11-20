@@ -39,6 +39,7 @@ import { WorktreeManager }    from "./worktree-manager";
 import { GauntletHandoffStore } from "./gauntlet-handoff-store";
 import { HarnessService } from "./harness-service";
 import { MobileBridge } from "./mobile-bridge";
+import { CliBridge } from "./cli-bridge";
 import { startEngine, stopEngine } from "./sandbox-setup";
 import { applyUserDataOverride } from "./user-data-override";
 import { SkillApprovalStore } from "./skill-approval-store";
@@ -71,6 +72,7 @@ let worktrees:   WorktreeManager;
 let gauntletHandoffs: GauntletHandoffStore;
 let harness: HarnessService | null = null;
 let mobileBridge: MobileBridge | null = null;
+let cliBridge: CliBridge | null = null;
 const lsp     = new LspManager(() => mainWindow);
 const browser = new BrowserBridge();
 const browserPane = new BrowserPane(() => mainWindow);
@@ -127,6 +129,9 @@ app.whenReady().then(() => {
   harness = new HarnessService(config, getMain);
   mobileBridge = new MobileBridge(harness, safeStorage, join(userData, "pocketpal-bridge-key.bin"));
   harness.onStatus(() => { void mobileBridge?.syncWithHarness(); });
+  // Plan I1: the memex CLI/MCP bridge, with runtime.lock in the harness data folder (MEMEX_DATA_DIR).
+  cliBridge = new CliBridge(harness, safeStorage, join(userData, "harness-data"), app.getVersion());
+  harness.onStatus(() => { void cliBridge?.syncWithHarness(); });
   // The agent sandbox, when it has been set up: started alongside the app so Code runs
   // have their container engine. Not set up means nothing runs here.
   void startEngine({ root: join(app.getPath("userData"), "sandbox") }).catch(() => undefined);
@@ -144,7 +149,7 @@ app.whenReady().then(() => {
   registerNativeHost();
   browser.start((msg) => mainWindow?.webContents.send("browser:message", msg));
 
-  registerAllIpc({ config, firewall, permissions, skillApprovals, worktrees, lsp, browser, browserPane, runs, evals, artifacts, hooks, gauntletHandoffs, harness, mobileBridge, getMain, startHealthLoop: doStartHealthLoop });
+  registerAllIpc({ config, firewall, permissions, skillApprovals, worktrees, lsp, browser, browserPane, runs, evals, artifacts, hooks, gauntletHandoffs, harness, mobileBridge, cliBridge, getMain, startHealthLoop: doStartHealthLoop });
 
   // Managed mode is opt-in. The returned status is surfaced to the renderer;
   // a disabled or unavailable embedded runtime never changes a user's saved
@@ -169,10 +174,10 @@ app.on("before-quit", (event) => {
   isQuitting = true;
   // Electron's quit event is synchronous. Hold it only long enough to end a
   // child we own; a second app.quit() below is allowed through.
-  if (!finishingQuit && (harness?.isRunning() || mobileBridge?.status().state === "ready")) {
+  if (!finishingQuit && (harness?.isRunning() || mobileBridge?.status().state === "ready" || cliBridge?.status().state === "ready")) {
     event.preventDefault();
     finishingQuit = true;
-    void Promise.all([mobileBridge?.stop(false), harness?.stop("Memex is quitting")]).finally(() => app.quit());
+    void Promise.all([mobileBridge?.stop(false), cliBridge?.stop(false), harness?.stop("Memex is quitting")]).finally(() => app.quit());
   }
 });
 app.on("will-quit", () => { globalShortcut.unregisterAll(); lsp.stopAll(); browser.stop(); browserPane.dispose(); void stopEngine({ root: join(app.getPath("userData"), "sandbox") }); });

@@ -34,3 +34,16 @@ def test_reset_restores_inherited_access(tmp_path):
     assert store.delete("alice") is True
     assert store.get("alice")["configured"] is False
     assert store.feature_allowed("alice", "chat")
+
+
+def test_cli_bridge_is_off_once_permissions_are_configured(tmp_path):
+    from agents.user_permissions import bridge_feature
+    store = UserPermissionStore(str(tmp_path / "permissions.json"))
+    assert store.feature_allowed("alice", "cli_bridge"), "unconfigured users keep today's access"
+    store.set("alice", None, {"chat": True})
+    assert not store.feature_allowed("alice", "cli_bridge")
+    assert not store.feature_allowed("alice", "mobile_bridge")
+    store.set("alice", None, {"chat": True, "cli_bridge": True})
+    assert store.feature_allowed("alice", "cli_bridge")
+    assert bridge_feature("cli") == "cli_bridge" and bridge_feature(" CLI ") == "cli_bridge"
+    assert bridge_feature("") is None and bridge_feature("mobile") is None

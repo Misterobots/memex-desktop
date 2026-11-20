@@ -48,6 +48,7 @@ import type { GauntletHandoffStore }   from "./gauntlet-handoff-store";
 import { GauntletWorkItemSync }       from "./gauntlet-work-items";
 import type { HarnessService } from "./harness-service";
 import type { MobileBridge } from "./mobile-bridge";
+import type { CliBridge } from "./cli-bridge";
 import { networkInterfaces, homedir } from "os";
 import { fetchSkillFiles, listRepoSkills, type FetchLike } from "./skill-fetch";
 import { installSkill, type InstallSource } from "./skill-install";
@@ -145,12 +146,13 @@ export interface IpcContext {
   gauntletHandoffs: GauntletHandoffStore;
   harness?: HarnessService;
   mobileBridge?: MobileBridge;
+  cliBridge?: CliBridge;
   getMain:   () => BrowserWindow | null;
   startHealthLoop: () => void;
 }
 
 export function registerAllIpc(ctx: IpcContext): void {
-  const { config, firewall, permissions, skillApprovals, worktrees, lsp, browser, browserPane, runs, evals, artifacts, hooks, gauntletHandoffs, harness, mobileBridge, getMain, startHealthLoop } = ctx;
+  const { config, firewall, permissions, skillApprovals, worktrees, lsp, browser, browserPane, runs, evals, artifacts, hooks, gauntletHandoffs, harness, mobileBridge, cliBridge, getMain, startHealthLoop } = ctx;
   const gpuLaneManager = new ManagedGpuLaneManager({
     platform: process.platform,
     run: async (command, args, timeoutMs = 30_000) => {
@@ -344,6 +346,10 @@ export function registerAllIpc(ctx: IpcContext): void {
   ipcMain.handle("harness:authorizeWebSocket", (_e, url: string) => harness?.authorizeWebSocket(url) ?? null);
   ipcMain.handle("mobileBridge:status", () => mobileBridge?.status() ?? { state: "disabled", url: null, lastError: null });
   ipcMain.handle("mobileBridge:enableAndPair", () => mobileBridge?.enableAndPair() ?? Promise.reject(new Error("Mobile bridge is unavailable.")));
+  const cliOff = { state: "disabled", url: null, lockPath: null, lastError: null };
+  ipcMain.handle("cliBridge:status", () => cliBridge?.status() ?? cliOff);
+  ipcMain.handle("cliBridge:enable", () => cliBridge?.enable() ?? Promise.reject(new Error("CLI bridge is unavailable.")));
+  ipcMain.handle("cliBridge:disable", async () => { await cliBridge?.stop(true); return cliBridge?.status() ?? cliOff; });
   ipcMain.handle("mobileBridge:disable", async () => { await mobileBridge?.stop(true); return mobileBridge?.status() ?? { state: "disabled", url: null, lastError: null }; });
 
   ipcMain.handle("api:request", async (_e, request: ApiRequest) => {

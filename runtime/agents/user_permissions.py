@@ -15,9 +15,13 @@ from pathlib import Path
 from typing import Any, Optional
 
 
+# Bridges that reach the harness from outside the app stay off once an admin has configured permissions.
+OFF_ONCE_CONFIGURED = frozenset({"mobile_bridge", "cli_bridge"})
+
 FEATURES: dict[str, str] = {
     "chat": "Chat",
     "mobile_bridge": "PocketPal mobile access to configured MCP tools",
+    "cli_bridge": "The memex CLI and MCP bridge (local command-line access to runs)",
     "code": "Code and workspace tools",
     "research": "Research",
     "grounding_web": "Web grounding",
@@ -71,7 +75,7 @@ class UserPermissionStore:
             allowed = sorted({str(model).strip() for model in allowed if str(model).strip()})
         supplied_features = raw.get("features") if isinstance(raw.get("features"), dict) else {}
         features = {
-            key: bool(supplied_features.get(key, False if configured and key == "mobile_bridge" else True))
+            key: bool(supplied_features.get(key, False if configured and key in OFF_ONCE_CONFIGURED else True))
             for key in FEATURES
         }
         return {
@@ -129,3 +133,8 @@ class UserPermissionStore:
 
 
 user_permissions = UserPermissionStore()
+
+
+def bridge_feature(header_value: str) -> Optional[str]:
+    """The feature a bridged request needs, from the app's X-Memex-Bridge header (plan I1), or None."""
+    return "cli_bridge" if (header_value or "").strip().lower() == "cli" else None

@@ -867,11 +867,22 @@ _FEATURE_ROUTE_PREFIXES = (
 )
 
 
+# Plan I1: the app's CLI bridge marks every request it forwards. Those need the cli_bridge feature on top of
+# whatever the route itself needs. Only the app can send this (the harness requires the launch secret).
+CLI_BRIDGE_HEADER = "x-memex-bridge"
+
+
 @app.middleware("http")
 async def enforce_feature_route_permissions(request: Request, call_next):
     """Prevent direct API calls from bypassing the desktop feature controls."""
     if request.method != "OPTIONS":
         from user_permissions import user_permissions
+        from user_permissions import bridge_feature
+        bridged = bridge_feature(request.headers.get(CLI_BRIDGE_HEADER, ""))
+        if bridged:
+            if not user_permissions.feature_allowed(_permission_owner(request), bridged):
+                from fastapi.responses import JSONResponse
+                return JSONResponse(status_code=403, content={"detail": "Feature access denied: cli_bridge"})
         for prefix, feature in _FEATURE_ROUTE_PREFIXES:
             if request.url.path.startswith(prefix):
                 if not user_permissions.feature_allowed(_permission_owner(request), feature):

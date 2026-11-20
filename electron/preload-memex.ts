@@ -79,6 +79,11 @@ contextBridge.exposeInMainWorld("memex", {
     },
   },
 
+  cliBridge: {
+    status: () => ipcRenderer.invoke("cliBridge:status"),
+    enable: () => ipcRenderer.invoke("cliBridge:enable"),
+    disable: () => ipcRenderer.invoke("cliBridge:disable"),
+  },
   mobileBridge: {
     status: () => ipcRenderer.invoke("mobileBridge:status"),
     enableAndPair: () => ipcRenderer.invoke("mobileBridge:enableAndPair"),

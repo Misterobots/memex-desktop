@@ -288,6 +288,13 @@ export interface MemexBridge {
     onStatus: (cb: (status: { state: string; error?: string; baseUrl?: string | null }) => void) => () => void;
   };
 
+  /** The loopback bridge the memex CLI and MCP server use (plan I1). The secret is returned once by enable(). */
+  cliBridge?: {
+    status: () => Promise<{ state: "disabled" | "waiting-for-harness" | "starting" | "ready" | "failed"; url: string | null; lockPath: string | null; lastError: string | null }>;
+    enable: () => Promise<{ status: { state: string; url: string | null; lockPath: string | null; lastError: string | null }; clientSecret?: string }>;
+    disable: () => Promise<{ state: string; url: string | null; lockPath: string | null; lastError: string | null }>;
+  };
+
   /** A narrow, paired PocketPal route into the app-managed harness. */
   mobileBridge: {
     status: () => Promise<{ state: "disabled" | "waiting-for-harness" | "starting" | "ready" | "failed"; url: string | null; lastError: string | null }>;
