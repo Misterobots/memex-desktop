@@ -1,5 +1,7 @@
 # AgentSpec and TeamSpec (A0)
 
+> Last validated against code: not yet
+
 *Status: design, settled 2026-11-19 (milestone M0; open points resolved in §9). Plan: [AGENT_PLATFORM_EXECUTION_PLAN.md](../AGENT_PLATFORM_EXECUTION_PLAN.md) §4 A0. Module system: [MODULES.md](MODULES.md) (A0.5, implemented). Consumers: A1 (schema/loader), A2 (built-in specs), A3 (runtime), A4 (Agent Builder).*
 
 Every agent and every team in Memex becomes a YAML spec. Built-in modes (Code, Collective, Gauntlet, Plan) are specs too, shipped by modules, and must reproduce today's behavior exactly until someone edits them.

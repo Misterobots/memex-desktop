@@ -1,5 +1,7 @@
 # MCP Bridge — status finding (I0)
 
+> Last validated against code: `1c6f5bcc` (2026-11-20)
+
 Status: finding, no code changed. Feeds I1–I4 in `docs/AGENT_PLATFORM_EXECUTION_PLAN.md` §4 WS-I.
 
 ## 1. What Claude Code is configured to run today

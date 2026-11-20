@@ -1,5 +1,7 @@
 # External Harness Guardrails (H0)
 
+> Last validated against code: not yet
+
 Status: **draft for user approval.** Nothing in H1–H3 may be built until the user approves this review.
 Plan reference: `docs/AGENT_PLATFORM_EXECUTION_PLAN.md` §4 WS-H.
 

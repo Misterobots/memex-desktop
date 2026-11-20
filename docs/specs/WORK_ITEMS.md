@@ -1,5 +1,7 @@
 # Work Items: Design
 
+> Last validated against code: `79b8133e` (2026-11-19)
+
 *Task C0 of [AGENT_PLATFORM_EXECUTION_PLAN.md](../AGENT_PLATFORM_EXECUTION_PLAN.md). Checked against the code at `79b8133e` (0.1.213 + B1/B2), 2026-11-19. Settled decisions S2 and C0 D-1…D-4 apply and are not reopened here.*
 
 ## 1. Purpose

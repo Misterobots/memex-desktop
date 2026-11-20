@@ -15,7 +15,8 @@
     "prepackage": "node scripts/bump-version.mjs",
     "package": "npm run typecheck && npm run build:electron && electron-builder",
     "package:install:local": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/package-install-local.ps1",
-    "start": "electron ."
+    "start": "electron .",
+    "docs:check": "node scripts/docs-freshness.mjs"
   },
   "dependencies": {
     "@xterm/addon-fit": "^0.11.0",

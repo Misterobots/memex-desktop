@@ -1,5 +1,7 @@
 # Memex modules (A0.5)
 
+> Last validated against code: not yet
+
 *Status: implemented (minimal). Code: `runtime/agents/modules/{manifest,registry}.py`. Tests: `runtime/tests/test_modules_*.py`. Plan: [AGENT_PLATFORM_EXECUTION_PLAN.md](../AGENT_PLATFORM_EXECUTION_PLAN.md) §4 A0.5, decision S1.*
 
 Memex is a **core** install plus **modules**. A module is a folder that contributes agent specs, team specs, skills and experts. The core discovers modules; it never hard-codes what they contain. This is the smallest system that lets specs ship with the feature that owns them (see [AGENT_TEAM_SPEC.md](AGENT_TEAM_SPEC.md)). A future installer extends it; it should not need to replace it.
