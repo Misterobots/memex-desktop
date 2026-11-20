@@ -46,6 +46,18 @@ def _contract(role: str) -> dict:
     return {"owns": c.owns, "done_means": c.done_means, "returns": c.returns, "never": list(c.never)}
 
 
+def _lens_contract(lens: str) -> dict:
+    """Plan K3: a Collective lens's contract, scoped to its perspective (lenses research; they don't edit)."""
+    label = lens.replace("_", " ")
+    base = CONTRACTS["researcher"]
+    return {
+        "owns": f"the {label} perspective on the question: what it sees that the other lenses would miss",
+        "done_means": f"the strongest {label} findings are stated with their evidence, and the gaps in that evidence are named",
+        "returns": f"{label} findings with evidence, how confident you are in each, and what this lens cannot judge",
+        "never": list(base.never) + [f"argue outside the {label} perspective to sound balanced"],
+    }
+
+
 def _agent(id_, name, kind, role, *, pool=None, contract=None, notes="", slot=None, tools=None):
     spec = {"spec": "agent/1", "id": id_, "version": "1.0.0", "name": name, "kind": kind, "role": role}
     if pool:
@@ -101,10 +113,10 @@ def build() -> dict[str, dict]:
     for lens in LENSES:
         files[f"{coll}/agents/lens-{lens.replace('_', '-')}.yaml"] = _agent(
             f"lens-{lens.replace('_', '-')}", f"{lens.replace('_', ' ').title()} lens", "worker", "researcher",
-            pool=_pool(lens), slot="default", tools=_ROLE_ALLOWED_TOOLS["researcher"])
+            pool=_pool(lens), contract=_lens_contract(lens), slot="default", tools=_ROLE_ALLOWED_TOOLS["researcher"])
     files[f"{coll}/agents/critic.yaml"] = _agent(
         "critic", "Collective critic", "critic", "critic", pool=_pool("verifier"),
-        slot="collective.critic", tools=READ_TOOLS)
+        contract=_contract("verifier"), slot="collective.critic", tools=READ_TOOLS)
     lens_members = [{"id": f"lens_{l}", "agent_ref": f"lens-{l.replace('_', '-')}", "count": "auto"} for l in LENSES]
     files[f"{coll}/teams/collective.yaml"] = team(
         "collective", "Collective", ["core>=1", "collective>=1"], "answer",
