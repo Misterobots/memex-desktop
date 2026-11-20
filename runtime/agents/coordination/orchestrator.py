@@ -3192,6 +3192,12 @@ def coordinate_task(
                 _lessons.on_run_end(user_input, _outcome, _outcome_error, _cid)
                 if _vv(verify_result) == "FAIL" and _impl_roles:
                     _lessons.on_verifier_fail(_impl_roles, user_input, verify_result, _cid)
+                # Plan G3: each expert learns whether the advice it gave in this run held up.
+                _ledger = getattr(session, "expert_ledger", None)
+                for _c in (list(_ledger.consults.values()) if _ledger is not None else []):
+                    if _c.status == "answered" and _c.block:
+                        _lessons.on_consult_outcome(_c.expert_ref, _c.question, _c.block.get("GUIDANCE", ""),
+                                                    _vv(verify_result) or "NONE", _cid)
             _threading.Thread(target=_capture_lessons, daemon=True).start()
         except Exception as _le:
             logger.warning(f"[Coordinator] lesson capture not started: {_le}")

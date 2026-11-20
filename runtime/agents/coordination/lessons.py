@@ -7,6 +7,7 @@ A lesson is written to the member's MemPalace namespace (``agent/core:<role>``, 
   verifier_fail      a verifier or critic FAIL, with its reason, written for each role whose work it judged
   user_correction    the user steered a running Code session
   objection_resolved the user answered a worker's objection (wired by the caller that receives the answer)
+  consult_outcome    plan G3: for each expert consulted in a run, whether the run that used its advice passed
 
 Shape, stored as JSON in the memory value::
 
@@ -29,7 +30,7 @@ from typing import Any
 
 logger = logging.getLogger("agents.coordination.lessons")
 
-TRIGGERS = ("run_end", "stuck", "verifier_fail", "user_correction", "objection_resolved")
+TRIGGERS = ("run_end", "stuck", "verifier_fail", "user_correction", "objection_resolved", "consult_outcome")
 DUP_SCORE = 0.92
 DUP_TEXT = 0.85
 _MAX = {"situation": 400, "lesson": 600, "evidence_ref": 300}
@@ -172,6 +173,16 @@ def on_user_correction(role: str, message: str, session_id: str, **kw) -> str:
 def on_objection_resolved(role: str, objection: str, resolution: str, run_id: str, **kw) -> str:
     lesson = f"An objection (\"{objection.strip()}\") was resolved: {resolution.strip()}"
     return record(role, make("objection_resolved", objection, lesson, evidence_ref=f"run:{run_id}", confidence=0.85), **kw)
+
+
+def on_consult_outcome(expert_ref: str, question: str, guidance: str, outcome: str, run_id: str, **kw) -> str:
+    """Plan G3: tell an expert whether advice it gave held up. Written to the expert's own namespace."""
+    held = outcome == "PASS"
+    lesson = (f"Advice that held up (the run passed verification): {guidance.strip()[:300]}" if held else
+              f"Advice given here was followed by a run that {'failed verification' if outcome == 'FAIL' else 'ended without a pass'}; "
+              f"reconsider it: {guidance.strip()[:300]}")
+    return record(expert_ref, make("consult_outcome", question, lesson, evidence_ref=f"run:{run_id}",
+                                   confidence=0.7 if held else 0.6), **kw)
 
 
 # -- curation (plan D4) ----------------------------------------------------------------------------------------

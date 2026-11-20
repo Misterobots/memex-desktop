@@ -24,6 +24,7 @@ def expert_yaml(cap=10):
 
 @pytest.fixture
 def reg(tmp_path, monkeypatch):
+    monkeypatch.setattr(experts, "knowledge_context", lambda *a, **k: "")  # G3 context is tested on its own
     def make(cap=10, team_cap=None):
         user = tmp_path / "user"
         (user / "agents").mkdir(parents=True, exist_ok=True)
