@@ -530,6 +530,7 @@ def coordinate_task(
     role_routes: Optional[dict] = None,
     recovery_state: Optional[dict] = None,
     replay_worker_ids: Optional[list] = None,
+    team: Optional[str] = None,
 ) -> Generator[dict, None, None]:
     """
     Main coordinator generator. Yields status/progress/response dicts
@@ -872,6 +873,53 @@ def coordinate_task(
             session.project_root = "/workspace"
         session.recovery_contract["workspace_ready"] = True
         session.checkpoint()
+
+        # === WORKFLOW TEAMS (plan J1) ===
+        # A team whose loop is `workflow` runs its steps as a state machine over work items instead of
+        # the decompose -> implement -> verify pipeline below.
+        from coordination.workflow_driver import workflow_team, run_team_workflow
+        _wf_team = workflow_team(session.run_mode, team)
+        if _wf_team is not None:
+            yield {"type": "swarm_phase", "phase_num": 1, "phase_name": "Workflow", "total_phases": 1}
+            swarm_run_store.update_run_phase(session.coordination_id, 1, "Workflow")
+            _wf_scope = "codebase" if session.deliverable != "answer" else "general"
+
+            def _wf_step(member, role, prompt, *, claim):
+                _ensure_not_cancelled(session)
+                worker_id = session.register_worker(role, prompt[:200], "workflow")
+                claim(worker_id)
+                agent = _get_agent_for_role(
+                    role, session_id=session_id, scope=_wf_scope,
+                    model_name=session.model_for_role(role), host_url=session.host_for_role(role),
+                )
+                _p = session.workers[worker_id].pioneer
+                yield {"type": "swarm_worker_created", "worker_id": worker_id, "role": role,
+                       "model": session.model_metadata_for_role(role), "pioneer_name": _p["name"],
+                       "pioneer_full_name": _p["full_name"], "pioneer_motto": _p["motto"],
+                       "task": member.id, "phase": "workflow", "content": f"Spawned {_p['name']} ({role})"}
+                reply = yield from _run_worker_streaming(
+                    session, worker_id=worker_id, agent=agent, prompt=prompt,
+                    ace_token=ace_token, role=role, task_text=prompt[:200], scope=_wf_scope,
+                )
+                w = session.workers[worker_id]
+                try:
+                    yield _terminal_worker_event(worker_id, role, _p["name"], w)
+                except ValueError:
+                    pass
+                return reply, getattr(w.state, "value", w.state) == WorkerState.COMPLETED.value
+
+            _wf = yield from run_team_workflow(
+                _wf_team, coordination_id=session.coordination_id, owner_id=str(session.owner_id or "anonymous"),
+                task=user_input, context={"artifact": session.deliverable != "answer"}, run_step=_wf_step,
+                extra_prompt=f"[Original Context]:\n{extracted_context}" if extracted_context else "",
+            )
+            _finish_run(session.coordination_id, status=_wf["status"],
+                        reason=f"workflow ended at {_wf['terminal']} ({_wf['reason']})",
+                        error=None if _wf["status"] == "completed" else _wf["reason"],
+                        summary=_wf.get("result") or "",
+                        ended_at=None if _wf["status"] == "needs_input" else int(time.time()))
+            yield {"type": "response", "content": _wf.get("result") or f"Workflow ended at {_wf['terminal']}."}
+            return
 
         # === PHASE 1: DECOMPOSE ===
         _ensure_not_cancelled(session)

@@ -43,8 +43,14 @@ def direct_task_team_problem(team: str) -> Optional[str]:
     known = set(reg.team_refs()) if reg is not None else set()
     if want not in known:
         return f"unknown team {want!r}" + (f"; teams: {', '.join(sorted(known))}" if known else "")
+    try:
+        t = reg.team(want).team
+        if t.loop.kind == "workflow" and t.workflow is not None:
+            return None   # plan J1: the orchestrator runs workflow teams directly
+    except Exception as exc:
+        return f"team {want!r} is invalid: {exc}"
     return (f"team {want!r} can't be started as a direct task yet: direct tasks run the Code team ({code}). "
-            "Start other teams from the app.")
+            "A team whose loop is `workflow` can also run directly. Start other teams from the app.")
 
 
 def _context():

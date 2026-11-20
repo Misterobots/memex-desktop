@@ -4887,7 +4887,8 @@ def _dispatch_task_now(coordination_id: str, dispatch_kwargs: dict) -> None:
             event_seq = 0
             import swarm_run_event_store
             from coordination.orchestrator import coordinate_task
-            for event in coordinate_task(**dispatch_kwargs):
+            # task_scope_id is the queue's own bookkeeping, not a coordinate_task argument.
+            for event in coordinate_task(**{k: v for k, v in dispatch_kwargs.items() if k != "task_scope_id"}):
                 if isinstance(event, dict):
                     event_type = str(event.get("type") or "status")
                     payload = {key: value for key, value in event.items() if key != "type"}
@@ -5019,6 +5020,9 @@ async def create_task(body: CreateTaskRequest, request: Request):
         session_mode=session_mode,
         coordination_id=coordination_id,
     )
+    if body.team:
+        # Plan J1: a workflow team runs its own steps; the Code team (and its edits) use the normal pipeline.
+        dispatch_kwargs["team"] = body.team
 
     # The live_repo lock only protects the one shared-host-path resource:
     # live_repo mode (multiple containers, same mount) and no-project-linked
