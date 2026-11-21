@@ -1,6 +1,6 @@
 {
   "name": "memex-desktop",
-  "version": "0.1.218",
+  "version": "0.1.219",
   "description": "Memex Desktop — local-first AI development harness",
   "author": "Misterobots",
   "main": "dist-electron/main.js",
@@ -107,7 +107,7 @@
     "publish": {
       "provider": "github",
       "owner": "Misterobots",
-      "repo": "memex-desktop"
+      "repo": "memex-releases"
     },
     "win": {
       "target": [
