@@ -931,7 +931,7 @@ describe("runRoleRoutes", () => {
     });
   });
 
-  it("rejects two different model pins on the same managed GPU lane", () => {
+  it("allows different role models to swap on the same managed GPU", () => {
     const routed = structuredClone(D2);
     routed.runStyle = "multi";
     routed.engines["ollama-local"] = {
@@ -940,7 +940,7 @@ describe("runRoleRoutes", () => {
       runtimeBaseUrl: "http://host.docker.internal:49153",
     };
     routed.routing.researcher = { engine: "ollama-local", model: "qwen3:8b" };
-    expect(paths(validateRouting(routed))).toContain("routing.researcher.engine");
+    expect(validateRouting(routed)).toEqual([]);
     routed.routing.researcher = { engine: "ollama-local", model: "qwen3.8:27b" };
     expect(validateRouting(routed)).toEqual([]);
   });
@@ -949,6 +949,14 @@ describe("runRoleRoutes", () => {
     const broken = structuredClone(D2);
     broken.engines["ollama-local"].runtimeBaseUrl = "  ";
     expect(runRoleRoutes(broken).coordinator?.runtime_base_url).toBe("");
+  });
+
+  it("routes a combined placement without claiming a single device UUID", () => {
+    const routed = structuredClone(D2);
+    routed.engines["ollama-local"] = { ...routed.engines["ollama-local"], managedGpuLane: true, gpuUuid: "all", runtimeBaseUrl: "http://127.0.0.1:49153" };
+    expect(validateRouting(routed)).toEqual([]);
+    expect(runRoleRoutes(routed).coordinator?.runtime_base_url).toBe("http://127.0.0.1:49153");
+    expect(runRoleRoutes(routed).coordinator).not.toHaveProperty("gpu_uuid");
   });
 
   it("keeps stale role routes out of a single-model request", () => {

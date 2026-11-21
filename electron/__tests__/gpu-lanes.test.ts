@@ -10,6 +10,8 @@ import {
   managedGpuLaneIdentity,
   ManagedGpuLaneManager,
   createPullProgressParser,
+  SHARED_OLLAMA_VOLUME,
+  ALL_GPUS,
 } from "../gpu-lanes";
 
 const GPU_A = "GPU-0236956d-3c81-9ccd-d1f5-c12e0745366e";
@@ -24,12 +26,48 @@ function inspect(uuid: string, running = true, hostPort = "49153") {
       "com.memex.managed-by": "memex-desktop",
     } },
     State: { Running: running },
+    Mounts: [{ Type: "volume", Name: SHARED_OLLAMA_VOLUME, Destination: "/root/.ollama" }],
     HostConfig: { DeviceRequests: [{ Driver: "nvidia", Count: 0, DeviceIDs: [uuid], Capabilities: [["gpu"]] }] },
     NetworkSettings: { Ports: { "11434/tcp": [{ HostIp: "127.0.0.1", HostPort: hostPort }] } },
   }]);
 }
 
 describe("managed Ollama GPU lanes", () => {
+  it("exposes exactly the requested devices for the combined placement", () => {
+    const identity = managedGpuLaneIdentity(ALL_GPUS);
+    const args = buildManagedGpuLaneArgs({ uuid: ALL_GPUS, gpuUuids: [GPU_A, GPU_B], ...identity });
+    expect(args).toContain(`"device=${GPU_A},${GPU_B}"`);
+    expect(args).toContain(`${SHARED_OLLAMA_VOLUME}:/root/.ollama`);
+    expect(args).not.toContain("--gpus all");
+    const data = JSON.parse(inspect(ALL_GPUS));
+    data[0].HostConfig.DeviceRequests[0].DeviceIDs = [GPU_A, GPU_B];
+    expect(inspectManagedGpuLane(JSON.stringify(data), ALL_GPUS, [GPU_A, GPU_B]).hostPort).toBe(49153);
+    expect(() => inspectManagedGpuLane(JSON.stringify(data), ALL_GPUS, [GPU_A])).toThrow(/not pinned/);
+    expect(() => buildManagedGpuLaneArgs({ uuid: ALL_GPUS, ...identity })).toThrow(/UUID/);
+  });
+
+  it("imports existing model volumes read-only without another model download", async () => {
+    const legacy = `memex-ollama-models-${GPU_A.slice(4).replace(/-/g, "")}`;
+    let created = false;
+    const run = vi.fn(async (command: string, args: string[]) => {
+      if (command === "nvidia-smi") return inventory;
+      if (args[0] === "volume" && args[1] === "ls") return `${legacy}\n${SHARED_OLLAMA_VOLUME}\nforeign-volume`;
+      if (args.some((arg) => arg.includes("du -sb"))) return "100 /source/models";
+      if (args[0] === "container" && args[1] === "inspect") {
+        if (!created) throw new Error("No such container");
+        return inspect(GPU_A);
+      }
+      if (args[0] === "run" && args.includes("-d")) created = true;
+      return "ok";
+    });
+    await new ManagedGpuLaneManager({ run, hostFreeBytes: async () => 100e9, platform: "win32", fetchFn: vi.fn(async () => new Response("{}")) }).start(GPU_A);
+    const copy = run.mock.calls.find(([, args]) => args.includes(`${legacy}:/source:ro`) && args.includes(`${SHARED_OLLAMA_VOLUME}:/library`))![1];
+    expect(copy).toContain("none");
+    expect(copy).toContain(`${SHARED_OLLAMA_VOLUME}:/library`);
+    expect(copy.join(" ")).toContain("cp -an");
+    expect(run.mock.calls.some(([, args]) => args[0] === "rm" || args[0] === "pull")).toBe(false);
+  });
+
   it("keeps lane identities stable and distinct by GPU UUID", () => {
     expect(managedGpuLaneIdentity(GPU_A)).toEqual(managedGpuLaneIdentity(GPU_A));
     expect(managedGpuLaneIdentity(GPU_A).engineId).not.toBe(managedGpuLaneIdentity(GPU_B).engineId);
@@ -37,13 +75,29 @@ describe("managed Ollama GPU lanes", () => {
     expect(gpuUuidFromInventoryId("wmi:0")).toBeNull();
   });
 
-  it("creates each container with one UUID device request and a dedicated model volume", () => {
+  it("refuses a model migration before copying when the backing drive lacks headroom", async () => {
+    const legacy = `memex-ollama-models-${GPU_A.slice(4).replace(/-/g, "")}`;
+    const run = vi.fn(async (command: string, args: string[]) => {
+      if (command === "nvidia-smi") return inventory;
+      if (args[0] === "container") throw new Error("No such container");
+      if (args[0] === "volume" && args[1] === "ls") return legacy;
+      if (args.some((arg) => arg.includes("du -sb"))) return "20000000000 /source/models";
+      return "ok";
+    });
+    const manager = new ManagedGpuLaneManager({ run, hostFreeBytes: async () => 1024 ** 3, platform: "win32" });
+    await expect(manager.start(GPU_A)).rejects.toThrow(/backing drive/);
+    expect(run.mock.calls.some(([, args]) => args.includes(`${SHARED_OLLAMA_VOLUME}:/library`))).toBe(false);
+  });
+
+  it("isolates compute by UUID while sharing one model library", () => {
     const identity = managedGpuLaneIdentity(GPU_A);
     const args = buildManagedGpuLaneArgs({ uuid: GPU_A, ...identity });
     expect(args).toContain(`device=${GPU_A}`);
     expect(args).toContain(`CUDA_VISIBLE_DEVICES=${GPU_A}`);
     expect(args).toContain(`NVIDIA_VISIBLE_DEVICES=${GPU_A}`);
     expect(args).toContain(`${identity.volumeName}:/root/.ollama`);
+    expect(identity.volumeName).toBe(managedGpuLaneIdentity(GPU_B).volumeName);
+    expect(args).toContain("OLLAMA_MAX_LOADED_MODELS=1");
     expect(args).not.toContain("all");
     expect(args).not.toContain(GPU_B);
     expect(args).toContain("127.0.0.1::11434");
@@ -95,8 +149,8 @@ describe("managed Ollama GPU lanes", () => {
 
     const lanes = await manager.list();
 
-    expect(lanes).toHaveLength(2);
-    expect(lanes.map((lane) => lane.state)).toEqual(["available", "available"]);
+    expect(lanes).toHaveLength(3);
+    expect(lanes.map((lane) => lane.state)).toEqual(["available", "available", "available"]);
     expect(lanes.every((lane) => lane.error === undefined)).toBe(true);
   });
 

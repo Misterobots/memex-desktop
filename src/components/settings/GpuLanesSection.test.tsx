@@ -101,6 +101,23 @@ describe("GPU lane settings", () => {
     expect(screen.queryByLabelText("researcher engine")).toBeNull();
   });
 
+  it("keeps an empty GPU selectable and assigns a model from the shared library", async () => {
+    bridge.engines.models.mockImplementation(async (id: string) => id === "gpuA"
+      ? [{ engineId: id, engineKind: "ollama", engineLabel: "GPU A", model: "shared-model:latest" }]
+      : []);
+    render(<GpuLanesSection />);
+    const engine = await screen.findByLabelText("researcher engine");
+    await waitFor(() => expect(bridge.engines.models).toHaveBeenCalledWith("gpuB"));
+    fireEvent.change(engine, { target: { value: "gpuB" } });
+    expect((engine as HTMLSelectElement).value).toBe("gpuB");
+    await screen.findByText(/Assignments can be saved now/);
+    fireEvent.change(screen.getByLabelText("researcher model"), { target: { value: "shared-model:latest" } });
+    await waitFor(() => expect(bridge.routing.set).toHaveBeenCalledWith(expect.objectContaining({
+      routing: { researcher: { engine: "gpuB", model: "shared-model:latest" } },
+    })));
+    expect(bridge.engines.pull).not.toHaveBeenCalled();
+  });
+
   it("assigns a role to an API-provider model", async () => {
     render(<GpuLanesSection />);
     const engine = await screen.findByLabelText("Coordinator engine");

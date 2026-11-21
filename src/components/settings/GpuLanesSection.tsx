@@ -12,6 +12,7 @@ export function GpuLanesSection() {
   const [routing, setRouting] = useState<RoutingConfig | null>(null);
   const [engines, setEngines] = useState<EngineDescriptor[]>([]);
   const [models, setModels] = useState<Record<string, EngineModel[]>>({});
+  const [roleEngines, setRoleEngines] = useState<Record<string, string>>({});
   // Models served through connected API providers; a role can run on one instead of a lane.
   const [apiModels, setApiModels] = useState<string[]>([]);
   const [runtimeHost, setRuntimeHost] = useState("http://127.0.0.1");
@@ -86,6 +87,7 @@ export function GpuLanesSection() {
       const result = await bridge.routing.set(next);
       if (!result.ok) throw new Error(result.issues.map((issue) => issue.message).join("; ") || "Could not save role assignment");
       setRouting(result.routing);
+      setRoleEngines((current) => { const next = { ...current }; delete next[key]; return next; });
       setNotice(`${key} now uses ${model} ${engineId === API_ENGINE_ID ? "through its API provider" : `on ${engineId}`}.`);
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "Could not save role assignment");
@@ -101,6 +103,7 @@ export function GpuLanesSection() {
       const result = await bridge.routing.set({ ...routing, routing: nextRouting });
       if (!result.ok) throw new Error(result.issues.map((issue) => issue.message).join("; ") || "Could not clear role assignment");
       setRouting(result.routing);
+      setRoleEngines((current) => { const next = { ...current }; delete next[key]; return next; });
       setNotice(`${key} is unassigned and will use the runtime default.`);
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "Could not clear role assignment");
@@ -128,7 +131,7 @@ export function GpuLanesSection() {
       const result = await bridge.engines.pull({ id: engineId, model: modelToPull.trim(), jobId });
       if (!result.ok) throw new Error(result.error ?? "Model pull failed");
       await refresh();
-      setNotice(`${modelToPull.trim()} is available on ${engineId}. Each GPU lane keeps its own model copy.`);
+      setNotice(`${modelToPull.trim()} is downloaded. Placements using the shared library can use it without another download.`);
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "Model pull failed");
     } finally { setBusy(null); }
@@ -145,14 +148,14 @@ export function GpuLanesSection() {
       </div>
       <div className="p-4 space-y-4">
         <p className="text-xs text-muted">
-          A managed lane runs a separate Ollama container constrained to one stable NVIDIA UUID. Starting it creates a container and model volume and may pull the Ollama image if Docker does not have it; your existing Ollama service is left alone. Pull each model needed by a lane into that lane.
+          Download models once, then choose which GPU runs each role. Start a placement for one GPU, or choose Both GPUs for models that need more memory. These placements share one model library. Starting a placement imports existing Memex downloads without removing the original volumes.
         </p>
         <label className="block text-[11px] text-muted">Host address the harness can use to reach this machine
           <input aria-label="GPU lane runtime host" value={runtimeHost} onChange={(event) => setRuntimeHost(event.target.value)}
             className="mt-1 w-full px-2 py-1.5 rounded-lg bg-canvas border border-border/60 text-xs text-text font-mono" />
         </label>
         <p className="text-[11px] text-muted">The lane’s allocated port is added automatically. A harness in Docker may need `http://host.docker.internal`; use it only when that runtime can reach the published host port.</p>
-        <p className="text-[11px] text-muted">The lane container is pinned to one UUID, but other applications and containers can still use that same GPU. Check existing GPU workloads before assigning a model.</p>
+        <p className="text-[11px] text-muted">A single-GPU placement uses only that card. Both GPUs lets Ollama use the combined cards and choose how to split the model. Placements share GPU memory with other running applications; use Stop lane to free a placement before switching to an overlapping one.</p>
 
         {lanes.length === 0 && <p className="text-xs text-muted">No NVIDIA GPU with a stable UUID was found, or NVIDIA tooling is unavailable.</p>}
         <div className="space-y-2">
@@ -161,7 +164,7 @@ export function GpuLanesSection() {
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
                   <div className="text-sm font-medium text-text">{lane.gpuName}</div>
-                  <div className="text-[10px] text-muted font-mono break-all">{lane.gpuUuid}</div>
+                  <div className="text-[10px] text-muted font-mono break-all">{lane.gpuUuids?.join(" + ") ?? lane.gpuUuid}</div>
                   <div className="text-[11px] text-muted">
                     {lane.memoryUsedGb === undefined ? "VRAM use unknown" : `${lane.memoryUsedGb.toFixed(1)} / ${lane.vramGb.toFixed(1)} GB VRAM`}
                     {lane.utilizationPercent === undefined ? " · utilization unknown" : ` · ${lane.utilizationPercent}% GPU`}
@@ -179,7 +182,7 @@ export function GpuLanesSection() {
                   <button type="button" disabled={busy !== null || lane.state === "unavailable" || !runtimeHost.trim()}
                     onClick={() => void startLane(lane.gpuUuid)}
                     className="px-2.5 py-1 rounded-md bg-accent text-xs text-black disabled:opacity-50">
-                    {busy === lane.gpuUuid ? "Starting…" : "Start pinned lane"}
+                    {busy === lane.gpuUuid ? "Starting…" : lane.gpuUuid === "all" ? "Start both GPUs" : "Start pinned lane"}
                   </button>
                 )}
               </div>
@@ -189,7 +192,7 @@ export function GpuLanesSection() {
                     placeholder="qwen3:14b" className="min-w-0 flex-1 px-2 py-1 rounded-md bg-canvas border border-border/60 text-xs font-mono text-text" />
                   <button type="button" disabled={busy !== null || !modelToPull.trim()} onClick={() => void pullModel(lane.engineId)}
                     className="px-2.5 py-1 rounded-md border border-border/60 text-xs text-text disabled:opacity-50">Pull model</button>
-                  <span className="text-[10px] text-muted">{(models[lane.engineId] ?? []).map((model) => model.model).join(", ") || "no models"}</span>
+                  <span className="text-[10px] text-muted">{lane.sharedModels ? "Shared library · " : "Legacy library · "}{(models[lane.engineId] ?? []).map((model) => model.model).join(", ") || "no models"}</span>
                 </div>
               )}
             </div>
@@ -205,17 +208,26 @@ export function GpuLanesSection() {
             </div>
           ) : assignableRows.map((row) => {
             const assigned = routing?.routing[row.key];
-            const currentEngine = assigned?.engine ?? "";
+            const currentEngine = roleEngines[row.key] ?? assigned?.engine ?? "";
+            const sharedPlacement = engines.some((engine) => engine.id === currentEngine && engine.managedGpuLane);
             const candidates = currentEngine === API_ENGINE_ID
               ? apiModels.map((model) => ({ model }))
-              : (models[currentEngine] ?? []);
+              : sharedPlacement
+                ? [...new Map(engines.filter((engine) => engine.managedGpuLane).flatMap((engine) => models[engine.id] ?? []).map((model) => [model.model, model])).values()]
+                : (models[currentEngine] ?? []);
             return (
               <div key={row.key} className="grid grid-cols-[minmax(100px,1fr)_minmax(120px,1.2fr)_minmax(130px,1.4fr)_auto] items-center gap-2">
                 <span className="text-xs text-text">{row.label}</span>
                 <select aria-label={`${row.label} engine`} value={currentEngine} disabled={busy !== null}
                   onChange={(event) => {
                     const nextEngine = event.target.value;
-                    const firstModel = nextEngine === API_ENGINE_ID ? apiModels[0] : (models[nextEngine] ?? [])[0]?.model;
+                    if (!nextEngine) { void clearRole(row.key); return; }
+                    setRoleEngines((current) => ({ ...current, [row.key]: nextEngine }));
+                    const nextCandidates = engines.some((engine) => engine.id === nextEngine && engine.managedGpuLane)
+                      ? engines.filter((engine) => engine.managedGpuLane).flatMap((engine) => models[engine.id] ?? [])
+                      : models[nextEngine] ?? [];
+                    const firstModel = nextEngine === API_ENGINE_ID ? apiModels[0]
+                      : nextCandidates.some((model) => model.model === assigned?.model) ? assigned?.model : (models[nextEngine] ?? [])[0]?.model;
                     if (nextEngine && firstModel) void updateRole(row.key, nextEngine, firstModel);
                   }}
                   className="min-w-0 px-2 py-1 rounded-md bg-canvas border border-border/60 text-xs text-text">
@@ -235,6 +247,11 @@ export function GpuLanesSection() {
                   {candidates.map((model) => <option key={model.model} value={model.model}>{model.model}</option>)}
                 </select>
                 {assigned && <button type="button" disabled={busy !== null} onClick={() => void clearRole(row.key)} className="text-[10px] text-muted hover:text-text disabled:opacity-50">Clear</button>}
+                {currentEngine && currentEngine !== API_ENGINE_ID && !(models[currentEngine]?.length) && (
+                  <span className="col-span-full text-[11px] text-muted">
+                    {candidates.length ? "Start this placement to use the shared model library. Assignments can be saved now." : "No downloaded models are listed. Download a model once in Add or import a model, then refresh."}
+                  </span>
+                )}
               </div>
             );
           })}

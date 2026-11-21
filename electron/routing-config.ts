@@ -58,6 +58,7 @@ export interface EngineConfig {
   runtimeBaseUrl?: string;
   /** Stable NVIDIA UUID for a Memex-managed Ollama container. The endpoint is
    * isolated to this device by Docker; this is metadata for auditing/routing. */
+  /** Stable device UUID, or "all" for a Docker-verified combined placement. */
   gpuUuid?: string;
   managedGpuLane?: boolean;
   /** Set only when someone deliberately points Memex at ANOTHER machine's Ollama. Without it a non-local
@@ -345,8 +346,9 @@ export function validateRouting(candidate: unknown): RoutingIssue[] {
     if (rawEngine.pinnedModel !== undefined && !text(rawEngine.pinnedModel)) {
       issues.push({ path: `${path}.pinnedModel`, message: "give it a model name or remove the key; an empty pin pins nothing" });
     }
-    if (rawEngine.gpuUuid !== undefined && !/^GPU-[0-9a-f-]{20,}$/i.test(text(rawEngine.gpuUuid))) {
-      issues.push({ path: `${path}.gpuUuid`, message: "must be a stable NVIDIA GPU UUID" });
+    if (rawEngine.gpuUuid !== undefined && !/^GPU-[0-9a-f-]{20,}$/i.test(text(rawEngine.gpuUuid))
+        && !(rawEngine.gpuUuid === "all" && rawEngine.managedGpuLane === true && rawEngine.kind === "ollama")) {
+      issues.push({ path: `${path}.gpuUuid`, message: "must be a stable NVIDIA GPU UUID (or all for a managed multi-GPU placement)" });
     }
     if (rawEngine.allowRemote !== undefined && typeof rawEngine.allowRemote !== "boolean") {
       issues.push({ path: `${path}.allowRemote`, message: "must be true or false" });
@@ -367,7 +369,6 @@ export function validateRouting(candidate: unknown): RoutingIssue[] {
     issues.push({ path: "routing", message: `expected a map of slot name to { engine, model }, found ${describe(candidate.routing)}` });
   }
   const table = isRecord(candidate.routing) ? candidate.routing : {};
-  const managedLaneModelByEngine = new Map<string, { model: string; slot: string }>();
   for (const [slot, rawTarget] of Object.entries(table)) {
     const path = `routing.${slot}`; // dotted slot names read as the file spells them
     if (!isRecord(rawTarget)) {
@@ -386,18 +387,6 @@ export function validateRouting(candidate: unknown): RoutingIssue[] {
     const model = text(rawTarget.model);
     if (!model) {
       issues.push({ path: `${path}.model`, message: `slot ${slot} names no model` });
-    }
-    const explicitRoleSlot = ROUTING_ROWS.some((row) => row.key === slot && !!row.role && row.perRoleBindable);
-    if (explicitRoleSlot && engine && model && isRecord(engines[engine]) && engines[engine]!.managedGpuLane === true) {
-      const prior = managedLaneModelByEngine.get(engine);
-      if (prior && prior.model !== model) {
-        issues.push({
-          path: `${path}.engine`,
-          message: `managed GPU lane ${engine} is already assigned ${prior.model} for routing.${prior.slot}; it cannot pin a second model on the same device at the same time`,
-        });
-      } else if (!prior) {
-        managedLaneModelByEngine.set(engine, { model, slot });
-      }
     }
     // The D4 override. Judged by the same rule as every other field in a hand-edited
     // file: each problem gets its own path, so `capabilities[3]` names the token that is
@@ -908,7 +897,7 @@ export function buildRoleRoute(routing: RoutingConfig, engineId: string, model: 
     ...(runtimeUrlDeclared ? {
       runtime_base_url: typeof rawRuntimeUrl === "string" ? normaliseBaseUrl(rawRuntimeUrl) : "",
     } : {}),
-    ...(engine?.managedGpuLane === true ? { gpu_uuid: typeof engine.gpuUuid === "string" ? engine.gpuUuid : "" } : {}),
+    ...(engine?.managedGpuLane === true && engine.gpuUuid !== "all" ? { gpu_uuid: typeof engine.gpuUuid === "string" ? engine.gpuUuid : "" } : {}),
     model: model.trim(),
   };
 }
