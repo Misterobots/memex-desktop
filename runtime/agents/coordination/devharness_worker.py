@@ -155,6 +155,7 @@ def compose_worker_system(role: str, tool_guidance: str, pioneer: dict | None, c
 
 _BRIEF_LEN = 80
 _MAX_WORKER_ITERS = 16
+_FOLLOWUP_ITERS = 2  # return-block / consult-citation re-prompts
 
 class WorkerExecutionError(RuntimeError):
     """A worker's own run failed, and the run must not be reported as a completed step.
@@ -517,8 +518,12 @@ async def _run_async(
 
     for attempt in range(2):
         try:
-            async for ch in DevHarness(max_iterations=_MAX_WORKER_ITERS, refocus=refocus,
-                                       refocus_at_tokens=refocus_at_tokens).run(
+            # A re-prompt only asks for the closing block of work already done: no verifier
+            # (it would reject the block alone and restart the research) and a short cap.
+            harness = (DevHarness(max_iterations=_MAX_WORKER_ITERS, refocus=refocus,
+                                  refocus_at_tokens=refocus_at_tokens) if attempt == 0 else
+                       DevHarness(max_iterations=_FOLLOWUP_ITERS, refocus=False, review=False))
+            async for ch in harness.run(
                 history, tool_defs, executor, router, **({"gate": gate} if gate is not None else {})
             ):
                 if ch.type == "clarification_card":

@@ -106,3 +106,35 @@ def test_reminder_label_matches_harness_label():
     from dev_harness.loop import _REMINDER_NOTE
     from prompts.role_contracts import AUTOMATED_REMINDER
     assert AUTOMATED_REMINDER == _REMINDER_NOTE
+
+
+def test_reprompt_runs_without_verifier_and_short_cap(monkeypatch):
+    """2026-11-21: the block-only reply was judged against the whole task, rejected,
+    and the Collective worker redid its research for 16 turns instead of finishing."""
+    import dev_harness.loop as loop_mod
+    import providers.coordination_client as cc
+    seen, configs = [], []
+    Fake = _fake_harness(["prose only", FULL.split("\n\n", 1)[1]], seen)
+
+    class Recording(Fake):
+        def __init__(self, max_iterations, **kw):
+            configs.append({"max_iterations": max_iterations, **kw})
+
+    monkeypatch.setattr(loop_mod, "DevHarness", Recording)
+    monkeypatch.setattr(cc, "devharness_provider", lambda *a, **k: object())
+
+    class Q:
+        def put_nowait(self, d):
+            pass
+
+    asyncio.run(dw._run_async("s", Q(), "researcher", "sys", "m", [], "do it"))
+    assert len(configs) == 2
+    assert configs[0].get("review", True) is True
+    assert configs[1]["review"] is False
+    assert configs[1]["max_iterations"] <= 2
+
+
+def test_harness_review_flag_disables_router_review():
+    from dev_harness.loop import DevHarness
+    assert DevHarness().review is True
+    assert DevHarness(review=False).review is False

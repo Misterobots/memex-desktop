@@ -172,9 +172,13 @@ ToolExecutor = Callable[[str, str, dict], Awaitable[str]]
 class DevHarness:
     def __init__(self, max_iterations: int = 12, synthesis_level: str = "balanced",
                  compact_at_tokens: int | None = None, refocus: bool = True,
-                 refocus_at_tokens: int | None = None):
+                 refocus_at_tokens: int | None = None, review: bool = True):
         from dev_harness.compaction import compact_at_tokens as _compact_at, refocus_at_tokens as _refocus_at
         self.max_iterations = max_iterations
+        # False for a formatting-only follow-up (a worker's missing return block): the
+        # process verifier would judge that reply against the whole task, find no
+        # evidence in the fresh run, and send the worker back to redo its research.
+        self.review = bool(review)
         self.compact_at_tokens = _compact_at(compact_at_tokens)
         # Plan E2: per-AgentSpec (context.refocus / context.refocus_at_tokens).
         self.refocus = bool(refocus)
@@ -243,7 +247,7 @@ class DevHarness:
         process_corrections = 0
         completed_pioneers = 0
         delegation_reminders = 0
-        review = getattr(router, "review_progress", None)
+        review = getattr(router, "review_progress", None) if self.review else None
 
         todo_items: list[dict] = []
         todo_note_due = False
