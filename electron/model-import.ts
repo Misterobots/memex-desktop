@@ -90,6 +90,21 @@ export function parseModelfile(text: string, dir: string): ParsedModelfile {
   return out;
 }
 
+/**
+ * Node's fetch rejects with the bare text "fetch failed" and keeps the real reason
+ * (ECONNREFUSED, a timeout, a DNS miss) on `error.cause`. Say what failed and where.
+ */
+export function explainFetchFailure(error: unknown, baseUrl: string): Error {
+  const cause = (error as { cause?: { code?: string; message?: string } } | null)?.cause;
+  const code = cause?.code;
+  const reason = code === "ECONNREFUSED" ? "nothing is listening there, so Ollama is not running on that address"
+    : code === "ENOTFOUND" || code === "EAI_AGAIN" ? "the host name could not be found"
+    : code === "ETIMEDOUT" || code === "UND_ERR_CONNECT_TIMEOUT" ? "the connection timed out"
+    : code === "ECONNRESET" || code === "UND_ERR_SOCKET" ? "the connection was dropped"
+    : cause?.message || (error instanceof Error ? error.message : "") || "unknown error";
+  return new Error(`Could not reach Ollama at ${baseUrl}: ${reason}${code ? ` (${code})` : ""}. If you have more than one engine, choose a running one under "Add to".`);
+}
+
 /** Newline-delimited JSON, as Ollama streams pull / create progress. */
 async function readProgress(response: Response, onProgress?: (p: TransferProgress) => void): Promise<void> {
   if (!response.body) return;
@@ -130,7 +145,7 @@ export async function pullOllamaModel(
   const response = await fetchFn(`${baseUrl}/api/pull`, {
     method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ model, stream: true }),
-  });
+  }).catch((error) => { throw explainFetchFailure(error, baseUrl); });
   if (!response.ok) throw new Error((await response.text()).slice(0, 500) || `Ollama answered ${response.status}`);
   await readProgress(response, onProgress);
 }
@@ -176,6 +191,8 @@ export async function importOllamaModel(
   onProgress?: (p: TransferProgress) => void,
 ): Promise<{ unsupported: string[] }> {
   if (!MODEL_NAME_PATTERN.test(request.name)) throw new Error("Invalid model name");
+  const rawFetch = deps.fetchFn;
+  deps = { ...deps, fetchFn: (url, init) => rawFetch(url, init).catch((error) => { throw explainFetchFailure(error, request.baseUrl); }) };
   if (!deps.exists(request.path)) throw new Error("That file no longer exists");
 
   const body: Record<string, unknown> = { model: request.name, stream: true };

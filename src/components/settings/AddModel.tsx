@@ -31,12 +31,17 @@ export function AddModel({ onDone, compact = false }: { onDone?: () => void; com
 
   useEffect(() => {
     let alive = true;
-    void (bridge?.engines?.list?.() ?? Promise.resolve([])).then((all) => {
+    void (bridge?.engines?.list?.() ?? Promise.resolve([])).then(async (all) => {
       if (!alive) return;
       const ollama = all.filter((l) => l.kind === "ollama");
       setLanes(ollama);
-      setLaneId((current) => current || ollama[0]?.id || "");
       setLanesRead(true);
+      // Reachability is independent of library contents: an empty engine must
+      // still be selectable for its first download. Main applies host policy.
+      const snapshot = await bridge?.engines?.status?.(true).catch(() => null);
+      if (!alive) return;
+      const live = ollama.find((l) => snapshot?.engines.some((e) => e.id === l.id && e.allowed && e.reachable));
+      setLaneId((current) => current || live?.id || ollama[0]?.id || "");
     }).catch(() => { if (alive) setLanesRead(true); });
     const off = bridge?.engines?.onProgress?.((p) => { if (p.jobId === jobRef.current) setProgress(p); });
     return () => { alive = false; off?.(); };
@@ -61,19 +66,24 @@ export function AddModel({ onDone, compact = false }: { onDone?: () => void; com
     if (!lane) return;
     jobRef.current = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
     setPhase("working"); setProgress(null); setMessage("");
-    const result = mode === "pull"
-      ? await bridge.engines.pull({ id: lane.id, model: tag.trim(), jobId: jobRef.current })
-      : await bridge.engines.importModel({ id: lane.id, token: file!.token, name: name.trim(), jobId: jobRef.current });
-    if (result.ok) {
-      const dropped = (result as { unsupported?: string[] }).unsupported ?? [];
-      const skipped = dropped.length ? ` Not carried over from the Modelfile: ${dropped.join(", ")}.` : "";
-      setPhase("done");
-      setMessage(`${mode === "pull" ? tag.trim() : name.trim()} is now on ${lane.label ?? lane.id}.${skipped}`);
-      setTag(""); setFile(null); setName("");
-      onDone?.();
-    } else {
+    try {
+      const result = mode === "pull"
+        ? await bridge.engines.pull({ id: lane.id, model: tag.trim(), jobId: jobRef.current })
+        : await bridge.engines.importModel({ id: lane.id, token: file!.token, name: name.trim(), jobId: jobRef.current });
+      if (result.ok) {
+        const dropped = (result as { unsupported?: string[] }).unsupported ?? [];
+        const skipped = dropped.length ? ` Not carried over from the Modelfile: ${dropped.join(", ")}.` : "";
+        setPhase("done");
+        setMessage(`${mode === "pull" ? tag.trim() : name.trim()} is now on ${lane.label ?? lane.id}.${skipped}`);
+        setTag(""); setFile(null); setName("");
+        onDone?.();
+      } else {
+        setPhase("failed");
+        setMessage(result.error ?? "That did not work.");
+      }
+    } catch (error) {
       setPhase("failed");
-      setMessage(result.error ?? "That did not work.");
+      setMessage(`Could not ${mode === "pull" ? "download" : "import"} on ${lane.label ?? lane.id} (${lane.baseUrl}): ${error instanceof Error ? error.message : String(error)}`);
     }
   };
 

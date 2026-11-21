@@ -30,6 +30,14 @@ describe("pullOllamaModel", () => {
     await expect(pullOllamaModel("http://h", "a:1", async () => ndjson({ error: "not found" }))).rejects.toThrow("not found");
   });
 
+  it("says where and why when Ollama cannot be reached, not just 'fetch failed'", async () => {
+    const refused = async () => { throw Object.assign(new TypeError("fetch failed"), { cause: Object.assign(new Error("connect ECONNREFUSED 127.0.0.1:11434"), { code: "ECONNREFUSED" }) }); };
+    const error = await pullOllamaModel("http://127.0.0.1:11434", "a:1", refused).catch((e: Error) => e);
+    expect((error as Error).message).toContain("http://127.0.0.1:11434");
+    expect((error as Error).message).toContain("not running");
+    expect((error as Error).message).not.toBe("fetch failed");
+  });
+
   it("rejects an unsafe name before any request", async () => {
     const fetchFn = vi.fn();
     await expect(pullOllamaModel("http://h", "a b;rm", fetchFn)).rejects.toThrow("Invalid model name");
