@@ -1291,22 +1291,6 @@ def coordinate_task(
             yield {"type": "thought", "content": "→ Creative writing task detected — skipping perspective research mode"}
 
         if _use_perspective_mode:
-            if not _perspective_probe:
-                _perspective_probe = _decompose_task_perspectives(
-                    user_input, history_context, model_name=session.model_for_role("coordinator"),
-                    host_url=session.host_for_role("coordinator"),
-                )
-
-            session.recovery_contract["perspective_probe"] = _perspective_probe
-            session.checkpoint()
-            perspectives = _perspective_probe.get("perspectives", [])
-            if not perspectives:
-                perspectives = [
-                    {"role": "technical",   "perspective_label": "Technical Analysis",   "task": user_input, "lens_description": "Engineering and implementation perspective"},
-                    {"role": "ethical",     "perspective_label": "Ethical Analysis",     "task": user_input, "lens_description": "Moral and societal impact perspective"},
-                    {"role": "economic",    "perspective_label": "Economic Analysis",    "task": user_input, "lens_description": "Financial and market perspective"},
-                ]
-
             # Associated project files must reach every research lens without
             # relying on a worker to discover and open them opportunistically.
             # The collector is read-only and bound to Phase 0's project root.
@@ -1336,6 +1320,34 @@ def coordinate_task(
             ]
             if _resource_issues:
                 yield {"type": "log", "content": "Collective resource limitations: " + json.dumps(_resource_issues, ensure_ascii=False)}
+
+            if not _perspective_probe:
+                # Collective is a declared choice: plan lenses with concrete tasks, from
+                # the conversation and the project files, never "is this multi-faceted?".
+                yield {"type": "thought", "content": "→ Planning the lenses and what each one investigates..."}
+                _perspective_probe = _decompose_task_perspectives(
+                    user_input, history_context, model_name=session.model_for_role("coordinator"),
+                    host_url=session.host_for_role("coordinator"),
+                    required=True, project_context=perspective_context,
+                )
+
+            session.recovery_contract["perspective_probe"] = _perspective_probe
+            session.checkpoint()
+            perspectives = _perspective_probe.get("perspectives", [])
+            if not perspectives:
+                # This used to fall back to three generic lenses that were each handed the
+                # user's raw message (2026-11-21: "review and continue" went verbatim to
+                # Technical, Ethical and Economic). That is no coordination; say so instead.
+                _plan_error = (
+                    "The coordinator couldn't plan the Collective lenses ("
+                    + str(_perspective_probe.get("error") or "no usable plan")
+                    + "), so no lens was started. Send the request again, or name the "
+                    "perspectives you want (one per line, e.g. \"Perspective A: ...\")."
+                )
+                _finish_run(session.coordination_id, status="failed",
+                            error=_plan_error, ended_at=int(time.time()))
+                yield {"type": "error", "content": _plan_error}
+                return
 
             yield {
                 "type": "narration",
