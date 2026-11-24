@@ -127,7 +127,7 @@ are other users who need it.
 Use a vetted handshake, never a hand-rolled one: the **Noise Protocol
 Framework**, pattern **IK** for reconnects and **XX** for first pairing, with
 X25519, ChaCha20-Poly1305 and BLAKE2s (`Noise_XX_25519_ChaChaPoly_BLAKE2s`).
-Choosing the library is a work item (section 12). The requirement is a
+Choosing the library is a work item (section 13). The requirement is a
 maintained implementation, not a custom one, ideally the same one on both
 ends.
 
@@ -354,13 +354,114 @@ considered and rejected: it costs battery and needs a permanent notification.
 
 ---
 
-## 12. Decisions and open items
+## 12. Monitoring and follow-up
+
+Two features that make the companion more than a chat window. Both run on the
+desktop, which is always on; the phone only receives and answers. Android
+pauses background apps (Doze), so a phone that polled services itself would
+miss outages or drain the battery.
+
+### 12.1 Monitoring
+
+When a monitored service goes down, Memex tells the user.
+
+- **The watched list lives in Memex.** Each entry has a name, a check (HTTP
+  health URL, TCP port, ping, or a Home Assistant entity), an interval, and a
+  failure threshold (consecutive failed checks before it counts as down, so
+  one dropped check never pages anyone). Recovery is reported the same way.
+- **Starting point:** `runtime/agents/tools/monitor_tool.py` already checks a
+  fixed set of control-plane services when an agent calls it. It does not
+  run on a schedule, alert, or take user-defined services; the watcher
+  replaces that with a scheduled loop over the user's list.
+- **Incidents are events.** A service going down or recovering is appended
+  to the event log (section 7) like any other event, so it replays and is
+  audited.
+- **The user can act.** The notification, or the spoken alert, leads into a
+  conversation about the incident ("restart it", "ignore it for an hour",
+  "what do the logs say"). Actions go through the harness's normal approval
+  rules; a spoken yes in that conversation can serve as the approval.
+
+### 12.2 Follow-up
+
+A request handed to Memex, or any long-horizon task, is tracked until it is
+done, and the user hears about it without asking.
+
+- **Hand-off returns at once.** Today the bridge holds the request open and
+  gives up after 5 minutes. Instead, a hand-off starts a harness run and
+  returns its run ID immediately. The assistant says it has handed the task
+  to Memex and will report back, and the conversation ends.
+- **Memex reports state changes.** The run queue already records the states
+  (running, needs input, done, failed); the companion endpoint turns
+  each change into an event and a notification.
+- **Status on demand.** At any time the user can ask about a task ("how's the
+  recompile going?") and gets its phase and progress.
+- **Short and long tasks.** A task is long-horizon when Memex estimates it
+  will run longer than 15 minutes, or when it is still running after
+  15 minutes. The cutoff is a starting value, to be tuned.
+
+### 12.3 Update schedule
+
+| Kind | When | Delivery |
+|---|---|---|
+| Daily system status | Once a day, at a time the user picks | One summary: machines, projects, open issues, monitored services. Spoken on request when the ringer is on. |
+| Task done | When it happens | Alert (ringer rule, 12.4) |
+| Task has an issue or failed | When it happens | Alert (ringer rule) |
+| Task needs the user's input | When it happens | Alert (ringer rule); answerable by voice |
+| Task updated or plan changed | When it happens | Alert with sound, not spoken |
+| Service down or recovered | When it happens | Alert (ringer rule) |
+| Progress, short-horizon task | About every 2 minutes | Silent update in place |
+| Progress, long-horizon task | About every 5 minutes | Silent update in place |
+
+These are starting values, to be tuned in use.
+
+### 12.4 One notification per thread
+
+- **Each task, service incident, or the daily status has exactly one
+  notification,** keyed by its run ID, service ID or "daily". Every update
+  for it replaces the previous one; the notification shade shows one current
+  line per thread, never a history.
+- **Replacing is not the same as alerting.** Android decides per update
+  whether to alert. Progress updates replace silently; done, issue,
+  needs-input and plan-change updates replace and alert.
+- **A needs-input notification stays** until it is answered. The task is
+  paused, so no progress update replaces it. Once the user answers, normal
+  updates resume.
+- **Ringer rule.** When an alert arrives, the app checks the phone's ringer
+  mode. On silent or vibrate it posts the notification only. With the ringer
+  on, it also speaks the alert in the assistant's voice and listens for an
+  answer.
+- **Android limit, to verify on the device.** A background app cannot start
+  speaking and open the microphone on its own. The ringer-on path uses a
+  full-screen alert, like an incoming call, that opens voice mode. It may
+  take one tap or one lock-screen step before the assistant speaks; measure
+  this on the target phone before promising hands-free.
+
+### 12.5 Messages
+
+| Type | Direction | Body |
+|---|---|---|
+| `task.start` | phone → desktop | request text; returns the run ID at once |
+| `task.status` | both | phone asks with a run ID; desktop answers with phase, progress, workers done/failed, elapsed |
+| `task.update` | desktop → phone | run ID, new state, one-line summary, `alert` true/false |
+| `task.answer` | phone → desktop | run ID, the user's input for a needs-input task |
+| `monitor.event` | desktop → phone | service ID, name, down/recovered, failing check |
+| `status.daily` | desktop → phone | the daily summary |
+
+FCM (section 11) stays a wake-up only: the reason ("Task finished", "Memex
+needs your input", "Service down"), the project or service name, and the
+opaque ID. The app fetches the rest over the encrypted channel.
+
+---
+
+## 13. Decisions and open items
 
 **Decided**
 
 - Notifications: FCM wake-up with a generic reason, project name and opaque
   ID only (section 11).
 - Transport v1: LAN + Tailscale; relay later on the same frames (section 4).
+- Monitoring and follow-up are first-wave features, with the update schedule
+  and one notification per thread (section 12).
 
 **To do (work items, not open questions)**
 
@@ -386,10 +487,12 @@ considered and rejected: it costs battery and needs a permanent notification.
    Piper engine, the stress fixes, the model loading and pre-warm approach)
    as a starting point, and from then on owns that code outright. No shared
    packages with PocketPal; the two are expected to diverge.
+6. **Monitored services list.** The user names the first services to watch.
+7. **Daily status time.** The user picks when the daily summary arrives.
 
 ---
 
-## 13. Proposed phases
+## 14. Proposed phases
 
 1. **Companion endpoint v1:** shared protocol package (message types and the
    Noise channel, used by both Electron and the app), device registry, QR
@@ -397,10 +500,16 @@ considered and rejected: it costs battery and needs a permanent notification.
    event log with replay, audit log, Settings → Companion. Exit: a paired
    phone exchanges encrypted messages with the verification code matching on
    both screens, and a reconnect test that drops the link mid-reply replays
-   with no gaps or duplicates.
+   with no gaps or duplicates. Also on the desktop side: the service watcher,
+   run-state events, `task.*` / `monitor.event` / `status.daily`, and FCM
+   sending (section 12).
 2. **App v1:** chat, push-to-talk, on-device speech recognition, Friday voice,
-   approvals, connection status. Exit: a voice round trip measured end to end
-   on the phone.
+   approvals, connection status, plus the phone side of monitoring and
+   follow-up: one notification per thread, silent progress updates, the
+   ringer rule and the full-screen voice alert. Exit: a voice round trip
+   measured end to end on the phone; a test task's done, needs-input and
+   progress updates land as one replacing notification; and a service taken
+   down on purpose alerts within its threshold.
 3. **Fallback and routing:** on-device model, routing rules, deep-thinking
    phrases. Exit: desktop-off test answered on-device and labeled.
 4. **Relay** when other users need it: stateless frame relay, metadata-only
