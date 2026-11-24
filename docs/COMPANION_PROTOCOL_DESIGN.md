@@ -487,7 +487,12 @@ opaque ID. The app fetches the rest over the encrypted channel.
    Piper engine, the stress fixes, the model loading and pre-warm approach)
    as a starting point, and from then on owns that code outright. No shared
    packages with PocketPal; the two are expected to diverge.
-6. **Monitored services list.** The user names the first services to watch.
+6. **Monitored services (decided, first set).** The SaltMedia stack (the
+   Saltbox build and its containers on the Turing machine) and the services
+   on the Lovelace machine. Home Assistant is added after its integration is
+   confirmed working. The individual checks are discovered from each machine
+   (running containers, listening services) and confirmed by the user, not
+   hard-coded.
 7. **Daily status time.** The user picks when the daily summary arrives.
 
 ---
