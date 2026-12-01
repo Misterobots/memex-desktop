@@ -1,8 +1,12 @@
+import { Jargon } from "../shared/Jargon";
 import { useCallback, useEffect, useState } from "react";
-import type { Task, TaskWorker } from "../../types/memex";
-import { getTask, getTaskDiff, setTaskApproval, stopTask, type TaskDiff } from "../../lib/tasks-api";
+import type { MessageEvent, Task, TaskWorker } from "../../types/memex";
+import { getTask, getTaskDiff, getTaskEventsDetailed, setTaskApproval, stopTask, taskEventsToMessageEvents, type TaskDiff } from "../../lib/tasks-api";
 import { WebDiffViewer } from "./WebDiffViewer";
 import { PushPreviewModal } from "./PushPreviewModal";
+import { LiveActivity } from "../chat/LiveActivity";
+import { WorkItemList } from "./WorkItemList";
+import { JudgmentCard } from "../chat/JudgmentCard";
 
 const WORKER_DOT: Record<string, string> = {
   running: "bg-yellow", completed: "bg-green", failed: "bg-red-400", pending: "bg-muted",
@@ -13,10 +17,13 @@ export function TaskDetailPanel({ id, onClose, onChange }: {
 }) {
   const [run,      setRun]      = useState<Task | null>(null);
   const [workers,  setWorkers]  = useState<TaskWorker[]>([]);
+  const [events,   setEvents]   = useState<MessageEvent[]>([]);
   const [diff,     setDiff]     = useState<TaskDiff | null>(null);
   const [diffMsg,  setDiffMsg]  = useState<string | null>(null);
   const [approving, setApproving] = useState(false);
   const [stopping, setStopping] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   // Gated GitHub push/PR (Phase F). Local-only: a page refresh losing the
   // shown PR link is acceptable — push/status exists for a defensive re-fetch
@@ -26,14 +33,44 @@ export function TaskDetailPanel({ id, onClose, onChange }: {
   const [pushedPrUrl,   setPushedPrUrl]   = useState<string | null>(null);
 
   const load = useCallback(async () => {
-    const res = await getTask(id);
-    if (res) { setRun(res.run); setWorkers(res.workers); }
+    try {
+      const [res, taskEvents] = await Promise.all([getTask(id), getTaskEventsDetailed(id)]);
+      if (!res) {
+        setLoadError("Could not load this task or refresh its latest state. Check the runtime connection and retry.");
+        return;
+      }
+      setRun(res.run);
+      setWorkers(res.workers);
+      if (taskEvents.ok) {
+        setEvents(taskEventsToMessageEvents(taskEvents.events));
+        setLoadError(null);
+      } else {
+        setLoadError("Task details refreshed, but activity could not be refreshed. Check the runtime connection and retry.");
+      }
+    } catch {
+      setLoadError("Could not load this task or refresh its latest state. Check the runtime connection and retry.");
+    }
+  }, [id]);
+
+  const loadDiff = useCallback(async (isCurrent: () => boolean = () => true) => {
+    setDiffMsg(null);
+    try {
+      const { diff: nextDiff, status } = await getTaskDiff(id);
+      if (!isCurrent()) return;
+      if (nextDiff) { setDiff(nextDiff); setDiffMsg(null); }
+      else if (status === 409) setDiffMsg("Diff still being prepared…");
+      else if (status === 0) setDiffMsg("Could not load the diff. Check the runtime connection and retry.");
+      else setDiffMsg("No diff available.");
+    } catch {
+      if (!isCurrent()) return;
+      setDiffMsg("Could not load the diff. Check the runtime connection and retry.");
+    }
   }, [id]);
 
   useEffect(() => {
-    setRun(null); setDiff(null); setDiffMsg(null);
+    setRun(null); setWorkers([]); setEvents([]); setDiff(null); setDiffMsg(null); setLoadError(null); setActionError(null);
     setPushModalOpen(false); setPushedPrUrl(null);
-    load();
+    void load();
   }, [load]);
 
   // Poll detail while the run is still in flight.
@@ -48,27 +85,43 @@ export function TaskDetailPanel({ id, onClose, onChange }: {
     if (!run || run.status === "running") return;
     if (!run.has_diff) { setDiffMsg("No file changes recorded for this run."); return; }
     let alive = true;
-    (async () => {
-      const { diff, status } = await getTaskDiff(id);
-      if (!alive) return;
-      if (diff) setDiff(diff);
-      else if (status === 409) setDiffMsg("Diff still being prepared…");
-      else setDiffMsg("No diff available.");
-    })();
+    void loadDiff(() => alive);
     return () => { alive = false; };
-  }, [run?.status, run?.has_diff, id]);
+  }, [run?.status, run?.has_diff, loadDiff]);
 
   const stop = async () => {
     if (!run || run.status !== "running") return;
     setStopping(true);
-    if (await stopTask(id)) { await load(); onChange?.(); }
-    setStopping(false);
+    setActionError(null);
+    try {
+      if (await stopTask(id)) { await load(); onChange?.(); }
+      else setActionError("Could not stop this task. Check the runtime connection and retry.");
+    } catch {
+      setActionError("Could not stop this task. Check the runtime connection and retry.");
+    } finally { setStopping(false); }
   };
   const decide = async (decision: "approve" | "deny") => {
     setApproving(true);
-    if (await setTaskApproval(id, decision)) { await load(); onChange?.(); }
-    setApproving(false);
+    setActionError(null);
+    try {
+      if (await setTaskApproval(id, decision)) { await load(); onChange?.(); }
+      else setActionError(`Could not ${decision} this task. Check the runtime connection and retry.`);
+    } catch {
+      setActionError(`Could not ${decision} this task. Check the runtime connection and retry.`);
+    } finally { setApproving(false); }
   };
+
+  if (!run && loadError) {
+    return (
+      <div className="fixed inset-0 z-40 bg-canvas flex flex-col items-center justify-center gap-3 px-6 text-center md:static md:z-auto md:flex-1">
+        <p role="alert" className="max-w-sm text-sm text-red-300">{loadError}</p>
+        <div className="flex gap-2">
+          <button type="button" onClick={() => void load()} className="rounded-md border border-border/60 px-3 py-1.5 text-xs text-text hover:bg-surface2">Retry</button>
+          <button type="button" onClick={onClose} className="rounded-md px-3 py-1.5 text-xs text-muted hover:bg-surface2 hover:text-text">Close</button>
+        </div>
+      </div>
+    );
+  }
 
   if (!run) {
     return (
@@ -92,12 +145,20 @@ export function TaskDetailPanel({ id, onClose, onChange }: {
             {run.workers_failed ? ` · ${run.workers_failed} failed` : ""}
           </div>
         </div>
-        <button onClick={onClose} className="text-muted hover:text-text p-1 flex-shrink-0">
-          <svg width="14" height="14" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.8">
-            <path d="M2 2l8 8M10 2L2 10" />
-          </svg>
-        </button>
+        <div className="flex items-center gap-1">
+          <button type="button" onClick={() => void load()} title="Refresh task details" aria-label="Refresh task details" className="text-muted hover:text-text p-1 flex-shrink-0">↻</button>
+          <button type="button" onClick={onClose} title="Close task details" aria-label="Close task details" className="text-muted hover:text-text p-1 flex-shrink-0">
+            <svg width="14" height="14" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.8">
+              <path d="M2 2l8 8M10 2L2 10" />
+            </svg>
+          </button>
+        </div>
       </div>
+
+      {loadError && <div role="alert" className="border-b border-red-400/30 bg-red-400/10 px-4 py-2 text-xs text-red-200">
+        {loadError} <button type="button" onClick={() => void load()} className="ml-2 underline hover:text-text">Retry</button>
+      </div>}
+      {actionError && <div role="alert" className="border-b border-red-400/30 bg-red-400/10 px-4 py-2 text-xs text-red-200">{actionError}</div>}
 
       {run.status === "running" && (
         <div className="flex-shrink-0 border-b border-border/40 px-4 py-3">
@@ -115,7 +176,7 @@ export function TaskDetailPanel({ id, onClose, onChange }: {
           </div>
         )}
         <div>
-          <div className="text-[10px] text-muted uppercase tracking-wide mb-1.5">Pioneers</div>
+          <div className="text-[10px] text-muted uppercase tracking-wide mb-1.5"><Jargon term="pioneers">Pioneers</Jargon></div>
           <div className="space-y-1.5">
             {workers.map((w) => (
               <div key={w.worker_id} className="flex items-center gap-2 text-xs min-w-0">
@@ -126,6 +187,28 @@ export function TaskDetailPanel({ id, onClose, onChange }: {
             ))}
             {workers.length === 0 && <div className="text-xs text-muted">No workers yet.</div>}
           </div>
+        </div>
+
+        <JudgmentCard runId={run.coordination_id} onJudged={() => { void load(); onChange?.(); }} />
+
+        <div>
+          <div className="text-[10px] text-muted uppercase tracking-wide mb-1.5">Work items</div>
+          <WorkItemList runId={run.coordination_id} />
+        </div>
+
+        <div>
+          <div className="text-[10px] text-muted uppercase tracking-wide mb-1.5">Activity</div>
+          {events.length ? (
+            <LiveActivity
+              events={events}
+              active={run.status === "running"}
+              waiting={run.status === "queued" || run.status === "needs_input"}
+              verbose
+              hideHeader
+            />
+          ) : (
+            <p className="text-xs text-muted">No runtime activity recorded yet.</p>
+          )}
         </div>
 
         {run.summary && (
@@ -146,7 +229,7 @@ export function TaskDetailPanel({ id, onClose, onChange }: {
             <div className="text-[10px] text-muted uppercase tracking-wide mb-1">
               Changes{diff?.truncated ? " (truncated)" : ""}
             </div>
-            {diff ? <WebDiffViewer diff={diff.diff_text} /> : <div className="text-xs text-muted">{diffMsg ?? "Loading diff…"}</div>}
+            {diff ? <WebDiffViewer diff={diff.diff_text} /> : <div className="text-xs text-muted">{diffMsg ?? "Loading diff…"}{diffMsg?.startsWith("Could not load") && <button type="button" onClick={() => void loadDiff()} className="ml-2 underline hover:text-text">Retry</button>}</div>}
           </div>
         )}
       </div>

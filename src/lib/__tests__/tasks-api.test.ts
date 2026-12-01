@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("../api-fetch", () => ({ apiFetch: vi.fn() }));
 
 import { apiFetch } from "../api-fetch";
-import { filterTasks, listTasksDetailed, normalizeTask, normalizeTaskList } from "../tasks-api";
+import { filterTasks, getTaskEventsDetailed, listTasksDetailed, normalizeTask, normalizeTaskList } from "../tasks-api";
 import { listDevProjectsDetailed } from "../dev-projects-api";
 
 const task = { coordination_id: "t1", status: "queued", started_at: 1 };
@@ -26,6 +26,17 @@ describe("task response normalization", () => {
 
     vi.mocked(apiFetch).mockResolvedValueOnce(new Response(JSON.stringify({ tasks: [] }), { status: 200 }));
     await expect(listTasksDetailed()).resolves.toMatchObject({ tasks: [], ok: true, status: 200 });
+  });
+
+  it("distinguishes unavailable task activity from a valid empty event list", async () => {
+    vi.mocked(apiFetch).mockResolvedValueOnce(new Response("offline", { status: 503 }));
+    await expect(getTaskEventsDetailed("t1")).resolves.toMatchObject({ events: [], ok: false, status: 503 });
+
+    vi.mocked(apiFetch).mockResolvedValueOnce(new Response(JSON.stringify({ events: [] }), { status: 200 }));
+    await expect(getTaskEventsDetailed("t1")).resolves.toMatchObject({ events: [], ok: true, status: 200 });
+
+    vi.mocked(apiFetch).mockRejectedValueOnce(new Error("offline"));
+    await expect(getTaskEventsDetailed("t1")).resolves.toMatchObject({ events: [], ok: false, status: 0 });
   });
 
   it("distinguishes an unavailable project list from a valid empty list", async () => {

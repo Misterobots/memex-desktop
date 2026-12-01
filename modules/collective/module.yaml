@@ -1,0 +1,11 @@
+# Collective: persona debate. Specs land in A2.
+id: collective
+version: 1.0.0
+name: Collective
+description: Multi-perspective debate team with a synthesizing coordinator.
+requires_core: ">=1"
+requires_modules: [core>=1]
+enabled_by_default: true
+provides:
+  agent_specs: [specs/agents/*.yaml]
+  team_specs: [specs/teams/*.yaml]

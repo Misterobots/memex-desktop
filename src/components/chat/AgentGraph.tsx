@@ -48,6 +48,7 @@ const NODE_COLOR: Record<string, string> = {
   memory_write: "#9580ff",
   error:        "#f06d6d",
   done:         "#34d399",
+  consult:      "#e879f9",
 };
 
 const NODE_ICON: Record<string, string> = {
@@ -76,6 +77,16 @@ function buildGraph(events: RunEvent[]): GraphNode[] {
   ];
 
   for (const e of significant) {
+    // Plan G4: an expert consult is a side node, so the thread is visible next to the work.
+    if (e.type === "status" && e.payload?.type === "expert_consult") {
+      const expert = String(e.payload.expert ?? "expert").split(":").pop() ?? "expert";
+      nodes.push({
+        id: `n${e.seq}`, seq: e.seq, type: e.type, lane: "right", payload: e.payload,
+        label: `${String(e.payload.status ?? "consult")} ${expert}`.slice(0, 18),
+        color: NODE_COLOR.consult,
+      });
+      continue;
+    }
     const lane: "left" | "center" | "right" =
       e.type === "memory_read" || e.type === "memory_write" ? "left" :
       e.type === "file_write"  || e.type === "permission"   ? "right" :

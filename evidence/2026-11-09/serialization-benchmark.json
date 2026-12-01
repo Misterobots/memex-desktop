@@ -1,0 +1,27 @@
+{
+  "description": "Synthetic serialization workload only; no Electron end-to-end speedup claim",
+  "snapshotBytes": 1628264,
+  "updatesPerBurst": 200,
+  "trials": [
+    {
+      "previousMs": 233.4346,
+      "deferredMs": 1.6842000000000041
+    },
+    {
+      "previousMs": 219.216,
+      "deferredMs": 1.0382000000000176
+    },
+    {
+      "previousMs": 229.7683,
+      "deferredMs": 0.9892999999999574
+    },
+    {
+      "previousMs": 203.1861,
+      "deferredMs": 0.9500999999999067
+    },
+    {
+      "previousMs": 233.50569999999993,
+      "deferredMs": 0.9338999999999942
+    }
+  ]
+}

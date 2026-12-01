@@ -7,6 +7,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getMempalace } from "../../lib/runtime-urls";
 import { apiFetch } from "../../lib/api-fetch";
+import { consumePendingMemoryQuery } from "../../lib/memory-search";
 
 // ---------------------------------------------------------------------------
 // Types (matches MemPalace API)
@@ -27,11 +28,55 @@ interface MemStats {
   breakdown: Array<{ type: string; domain: string; count: number }>;
 }
 
+/** Present only when the in-process Memex Memory service is the active endpoint. */
+interface MemoryHealth {
+  status?: string;
+  service?: string;
+  embedder?: {
+    model?: string;
+    revision?: string;
+    dim?: number;
+    prefix_scheme?: string;
+  };
+}
+
+function NativeEmbedderCard({ health }: { health: MemoryHealth | null }) {
+  const embedder = health?.embedder;
+  // Older/external MemPalace endpoints deliberately do not have to imitate the
+  // native service's identity shape. Only claim the bundled model when the
+  // running endpoint positively identifies it.
+  if (!embedder?.model || !/embeddinggemma/i.test(embedder.model)) return null;
+
+  const revision = embedder.revision ? embedder.revision.slice(0, 8) : null;
+  return (
+    <section
+      className="border-b border-border/40 bg-accent/5 px-3 py-2.5"
+      data-testid="native-embedder-status"
+      aria-label="Memex Memory native embedder"
+    >
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-[10px] font-semibold uppercase tracking-wide text-accent">Memex Memory</span>
+        <span className="rounded-full bg-accent/15 px-1.5 py-0.5 text-[9px] font-medium text-accent">Active</span>
+      </div>
+      <div className="mt-1 text-xs font-medium text-text/90">EmbeddingGemma 2 text</div>
+      <div className="mt-0.5 text-[10px] text-muted">
+        Bundled native embedder{embedder.dim ? ` · ${embedder.dim} dimensions` : ""}
+        {revision ? ` · revision ${revision}` : ""}
+      </div>
+      <p className="mt-1 text-[10px] leading-relaxed text-muted">
+        Used for memory search and storage. It is not pulled through Ollama and is not assignable to Pioneer roles.
+      </p>
+    </section>
+  );
+}
+
 // ---------------------------------------------------------------------------
 // MemPalace fetch helper — same-origin "/mp" proxy on web, profile URL on desktop
 // ---------------------------------------------------------------------------
 async function mpFetch(path: string, init?: RequestInit) {
   const base = getMempalace();
+  // An unset address would otherwise become a request to this app's own origin.
+  if (!base) throw new Error("No memory service is configured. Run guided setup or add its address in Settings.");
   return apiFetch(`${base}${path}`, { headers: { "Content-Type": "application/json" }, ...init });
 }
 
@@ -45,8 +90,57 @@ export function MemoryView() {
   const [status,   setStatus]   = useState<"idle" | "loading" | "error">("idle");
   const [msg,      setMsg]      = useState<string | null>(null);
   const [stats,    setStats]    = useState<MemStats | null>(null);
+  const [health,   setHealth]   = useState<MemoryHealth | null>(null);
   const [searched, setSearched] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
+  const detailRef = useRef<HTMLDivElement>(null);
+  const closeDetailRef = useRef<HTMLButtonElement>(null);
+  const resultTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const [narrow, setNarrow] = useState(() => typeof window !== "undefined" && window.innerWidth < 768);
+
+  useEffect(() => {
+    const onResize = () => setNarrow(window.innerWidth < 768);
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+
+  const closeDetail = (focusSearch = false) => {
+    setSelected(null);
+    const restoreFocus = () => {
+      if (focusSearch || !resultTriggerRef.current?.isConnected) inputRef.current?.focus();
+      else resultTriggerRef.current.focus();
+    };
+    if (window.requestAnimationFrame) window.requestAnimationFrame(restoreFocus);
+    else window.setTimeout(restoreFocus, 0);
+  };
+
+  useEffect(() => {
+    if (!selected || !narrow) return;
+    closeDetailRef.current?.focus();
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        closeDetail();
+        return;
+      }
+      if (event.key !== "Tab") return;
+      const focusable = detailRef.current?.querySelectorAll<HTMLElement>(
+        'button:not([disabled]), input:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])',
+      );
+      if (!focusable?.length) return;
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [selected?.id, narrow]);
 
   const search = useCallback(async (q: string) => {
     setStatus("loading");
@@ -81,14 +175,30 @@ export function MemoryView() {
     } catch { /* stats are best-effort */ }
   }, []);
 
-  useEffect(() => { loadStats(); }, [loadStats]);
+  // The native service adds embedder identity to its normal health response.
+  // This stays a best-effort read so an older/external MemPalace remains fully
+  // usable and does not turn opening Memory into a blocking health check.
+  const loadHealth = useCallback(async () => {
+    try {
+      const res = await mpFetch("/health", { signal: AbortSignal.timeout(6000) });
+      if (res.ok) setHealth(await res.json());
+    } catch { /* Native identity is optional presentation, not a requirement. */ }
+  }, []);
+
+  useEffect(() => { void loadStats(); void loadHealth(); }, [loadHealth, loadStats]);
+
+  // A memory picked in the command palette opens here already searched.
+  useEffect(() => {
+    const pending = consumePendingMemoryQuery();
+    if (pending) { setQuery(pending); void search(pending); }
+  }, [search]);
 
   const deleteMemory = async (id: string) => {
     try {
       const res = await mpFetch(`/v1/memories/${id}`, { method: "DELETE" });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       setResults((r) => r.filter((m) => m.id !== id));
-      if (selected?.id === id) setSelected(null);
+      if (selected?.id === id) closeDetail(true);
       setMsg("Memory deleted");
     } catch (e: any) { setMsg(`Delete failed: ${e.message}`); }
   };
@@ -130,6 +240,8 @@ export function MemoryView() {
           </div>
         </div>
 
+        <NativeEmbedderCard health={health} />
+
         {stats && (
           <div className="px-3 py-2 border-b border-border/40 text-[10px] text-muted">
             <span className="text-text/70 font-medium">{stats.total.toLocaleString()}</span> memories
@@ -150,7 +262,7 @@ export function MemoryView() {
         )}
 
         {status === "error" && (
-          <div className="px-3 py-2 text-xs text-red-400 border-b border-border/40">{msg ?? "Search failed"}</div>
+          <div role="alert" className="px-3 py-2 text-xs text-red-400 border-b border-border/40">{msg ?? "Search failed"}</div>
         )}
 
         <div className="flex-1 overflow-y-auto">
@@ -160,7 +272,7 @@ export function MemoryView() {
           {results.map((m) => (
             <button
               key={m.id}
-              onClick={() => setSelected(m)}
+              onClick={(event) => { resultTriggerRef.current = event.currentTarget; setSelected(m); }}
               className={`w-full text-left px-3 py-2.5 border-b border-border/20 transition-colors
                 ${selected?.id === m.id ? "bg-accent/10 border-l-2 border-l-accent" : "hover:bg-surface2/40"}`}
             >
@@ -190,9 +302,16 @@ export function MemoryView() {
 
       {/* Right: detail pane — full-screen overlay on mobile, side pane on desktop */}
       {selected ? (
-        <div className="fixed inset-0 z-40 bg-canvas flex flex-col overflow-hidden md:static md:z-auto md:flex-1">
+        <div
+          ref={detailRef}
+          role={narrow ? "dialog" : "region"}
+          aria-modal={narrow ? true : undefined}
+          aria-labelledby="memory-detail-title"
+          tabIndex={narrow ? -1 : undefined}
+          className="fixed inset-0 z-40 bg-canvas flex flex-col overflow-hidden md:static md:z-auto md:flex-1"
+        >
           <div className="flex items-center justify-between px-4 py-3 border-b border-border/40 flex-shrink-0">
-            <span className="text-xs font-semibold text-muted uppercase tracking-wide">Memory detail</span>
+            <h2 id="memory-detail-title" className="text-xs font-semibold text-muted uppercase tracking-wide">Memory detail</h2>
             <div className="flex items-center gap-2">
               <button
                 onClick={() => pinMemory(selected)}
@@ -205,12 +324,14 @@ export function MemoryView() {
                 </svg>
               </button>
               <button
-                onClick={() => deleteMemory(selected.id)}
+                onClick={() => {
+                  if (window.confirm("Delete this saved memory? This cannot be undone.")) void deleteMemory(selected.id);
+                }}
                 title="Delete memory"
                 className="p-1 rounded hover:bg-red/10 text-red-400 text-xs"
               >Delete</button>
-              <button onClick={() => setSelected(null)} className="text-muted hover:text-text p-0.5">
-                <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.8">
+              <button ref={closeDetailRef} type="button" aria-label="Close memory detail" onClick={() => closeDetail()} className="text-muted hover:text-text p-0.5">
+                <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
                   <path d="M2 2l8 8M10 2L2 10" />
                 </svg>
               </button>

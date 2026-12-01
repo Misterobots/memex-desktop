@@ -1,0 +1,14 @@
+{
+  "schema": 1,
+  "complete": true,
+  "python": {
+    "archive": "python/python-runtime.tar.gz",
+    "sha256": "0f7defa7a0ed99b61e0df0bba5027474711521f1307cc3830c2f456401beeed5",
+    "executable": "python/python.exe"
+  },
+  "requirements": {
+    "lock": "requirements-win-amd64.lock",
+    "sha256": "fcc6c5d00cf49fa29a6dc47e8ddc25513f336aa0cee92ede340e884973c5d469",
+    "wheelhouse": "wheelhouse"
+  }
+}

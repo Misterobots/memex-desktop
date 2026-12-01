@@ -39,8 +39,10 @@ export function WorkspaceSafetyBadge() {
     const handler = (e: MouseEvent) => {
       if (!ref.current?.contains(e.target as Node)) setOpen(false);
     };
+    const onEscape = (event: KeyboardEvent) => { if (event.key === "Escape") setOpen(false); };
     document.addEventListener("mousedown", handler);
-    return () => document.removeEventListener("mousedown", handler);
+    document.addEventListener("keydown", onEscape);
+    return () => { document.removeEventListener("mousedown", handler); document.removeEventListener("keydown", onEscape); };
   }, [open]);
 
   const select = useCallback(async (m: PermissionMode) => {

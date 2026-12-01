@@ -1,3 +1,4 @@
+import { useShallow } from "zustand/react/shallow";
 import { useEffect, useRef } from "react";
 import { FileTree } from "../sidebar/FileTree";
 import { ipc } from "../../lib/ipc";
@@ -10,7 +11,7 @@ interface Props {
 }
 
 export function FilePanel({ open, onClose, onFileClick }: Props) {
-  const { cwd, setCwd } = useStore();
+  const { cwd, setCwd } = useStore(useShallow((s) => ({ cwd: s.cwd, setCwd: s.setCwd })));
   const folderName = cwd ? cwd.split(/[/\\]/).filter(Boolean).pop() : null;
   const panelRef = useRef<HTMLDivElement>(null);
 

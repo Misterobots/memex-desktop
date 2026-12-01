@@ -27,11 +27,18 @@ These instructions apply to Codex agents working in this repository, including L
 - Use an independent reviewer when authorized and useful for substantial changes. Reviewers use the original contract and evidence, reproduce critical checks, and return failed items to implementation. A larger model is not a mandatory approval gate.
 - Persist a compact handoff in the plan: original objective, milestone/item status, evidence, failures/blockers, relevant commits/files, and next action. Do not store credentials or copy unrelated user data into evidence.
 - Every completion/check-in report states: implemented scope; verified scope and method; remaining criteria/blockers; commit; packaged version; installed acceptance. Use “not performed” where applicable. Never use “done,” “fixed,” or “reviewed successfully” to imply acceptance beyond the evidence.
+- PR checklist (calibration test): for every prompt, rule or guidance change, ask "does this help the agent make a better decision faster?" Keep it only if the answer is yes; quality beats speed, but added text that does not change a decision is cost, not quality.
 - Do not produce repeated installers as substitutes for acceptance testing. Package and qualify the requested behavior before claiming a release resolves it. Continue remaining authorized work after intermediate check-ins.
 
-## Memex tool routing
+## Retired Memex service tools
 
-- For builds spanning multiple files/components, call `mcp__memex__memex_swarm` first when available. For research/evaluation outside the current codebase, call `mcp__memex__memex_perspectives` first when available. Explicitly named Memex tools take precedence.
-- If a tool is unavailable after discovery, report that briefly and continue with available capabilities within scope; do not imply it ran.
-- If a Memex result begins with `[MEMEX QUESTION`, relay the question verbatim and stop for the answer. Reinvoke swarm with the original prompt unchanged and the answer parameter.
+- The former Memex agent-service backend, including `mcp__memex__memex_swarm` and `mcp__memex__memex_perspectives`, was scrapped for the Memex harness. These service tools and their question/answer handoff protocol are retired; do not attempt to discover or invoke them for repository work.
+- Use the available local harness, repository tools, and normal project workflows to build, test, research, and review. State a concrete capability blocker only when the required current capability is actually unavailable.
 - For an explicit `/graphify` request, read and follow the available graphify skill first.
+
+## Agent flow routing
+
+- Bulk, generative, or sweep-style work routes through the five flows in `.agents/skills/`: `flow-blockout`, `flow-batch-edit`, `flow-audit`, `flow-scaffold`, `flow-variants`. Read `.agents/skills/agent-flows/SKILL.md` first — it carries the selection gate and the disambiguation rules. `.agents/skills` is the canonical, vendor-neutral copy; `.claude/skills` is an uncommitted mirror kept for tools that read only their own directory, so edits belong in `.agents/skills`.
+- Route only when the target set is enumerable by a rule, the operation is identical per item, and success is verifiable without visual judgment. Otherwise handle the request directly; a flow applied to a judgment task hides the judgment rather than making it.
+- Flows are skill definitions, not a runtime feature. The suggested Memex mode in each skill is composer guidance over existing `MemexMode` values; the agent runtime has no flow concept and no new mode flags were introduced.
+- Mutating flows (`flow-batch-edit`, `flow-variants`) state their rollback before the first write. `flow-audit` never writes; if a sweep starts fixing what it found, it has become a batch edit and takes that flow's discipline.

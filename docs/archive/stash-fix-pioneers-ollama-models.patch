@@ -1,0 +1,344 @@
+diff --git a/MEMEX_CODE_QOL_PLAN.md b/MEMEX_CODE_QOL_PLAN.md
+index e58cd56c..7aa66672 100644
+--- a/MEMEX_CODE_QOL_PLAN.md
++++ b/MEMEX_CODE_QOL_PLAN.md
+@@ -294,6 +294,14 @@ Classification: **Repair** links to observed/source defects; **Verify** closes e
+ - Preserve selection and scroll position, offer jump-to-latest after completion, retain collapsed states, support find-in-task and readable/wide code layouts. Virtualization must not break search, copying or screen-reader use.
+ - Acceptance: event replay produces the same chronology without duplicates; long runs remain readable; no fabricated thinking or unearned success state fills missing runtime information.
+ 
++#### Code narration and startup wait copy — packaged; installed acceptance pending (2026-10-14)
++
++- Expected behavior: Code opens with a truthful first-person intention before workspace/model setup; model-authored user-facing prose streams while it is generated and before requested tools execute; the prompt asks for concise, task-linked next steps without filler. Harness updates distinguish workspace setup from model wait, remain clear that the request is active, and do not guess whether a model is loading or queued. Tool-call markup and private reasoning are not streamed as prose.
++- Acceptance checks: focused callback/ordering checks across native and text-format tool calls; provider fallback and error behavior do not duplicate or lose narration; a cold-model live run confirms the opening arrives before setup/model wait and generated narration arrives before tool activity; installed Code run confirms displayed chronology.
++- Scope: `runtime/agents/dev_harness/{base,loop,router}.py`, `runtime/agents/providers/{ollama_provider,github_models_provider,anthropic_provider}.py`, `runtime/agents/main.py`, `runtime/agents/prompts/hivecode.py`, and `src/lib/workspace-outputs.ts`. This does not expose provider-private thinking or diagnose model startup latency.
++- Packaged build (2026-10-14): `npm run package` passed TypeScript typecheck, Vite builds, Electron packaging, and Windows x64 NSIS generation with Electron 31.7.7. Artifact: `release/Memex Desktop Setup 0.1.134.exe`, 230,458,358 bytes, SHA-256 `C5BB3D08C51E03D93EB389BBAB16938F15A44FDDE690BC47C34695F74E783518`. `release/latest.yml` SHA-512 and size match the installer. Bundle inspection confirmed the startup narration label in `app.asar` and the updated prompt, event streamer, and initial Code message under `resources/harness/agents`.
++- Installed acceptance and live cold-model behavior remain unverified. Automated tests were not run. Vite emitted its large-chunk warning; `git diff --check` passed. Memex Swarm was unavailable in this session.
++
+ #### C06/C08 activity-attribution repair — pending verification (2026-10-08)
+ 
+ - Expected behavior: while a Pioneer runs, its card and the selected Task show the runtime-provided thought, tool/command start and result events in chronological order. Coordinator and System cards are independently inspectable control-plane timelines, never fabricated Pioneer rows. A task opened after its stream began replays its persisted events. Provider-private scratchpad remains absent.
+diff --git a/package-lock.json b/package-lock.json
+index f0d10475..08279dfb 100644
+--- a/package-lock.json
++++ b/package-lock.json
+@@ -1,12 +1,12 @@
+ {
+   "name": "memex-desktop",
+-  "version": "0.1.115",
++  "version": "0.1.134",
+   "lockfileVersion": 3,
+   "requires": true,
+   "packages": {
+     "": {
+       "name": "memex-desktop",
+-      "version": "0.1.115",
++      "version": "0.1.134",
+       "dependencies": {
+         "@xterm/addon-fit": "^0.11.0",
+         "@xterm/addon-web-links": "^0.12.0",
+diff --git a/package.json b/package.json
+index 041858b4..cc826701 100644
+--- a/package.json
++++ b/package.json
+@@ -1,6 +1,6 @@
+ {
+   "name": "memex-desktop",
+-  "version": "0.1.133",
++  "version": "0.1.134",
+   "description": "Memex Desktop — local-first AI development harness",
+   "author": "Misterobots",
+   "main": "dist-electron/main.js",
+diff --git a/runtime/agents/dev_harness/base.py b/runtime/agents/dev_harness/base.py
+index 19e29f00..d7087173 100644
+--- a/runtime/agents/dev_harness/base.py
++++ b/runtime/agents/dev_harness/base.py
+@@ -12,7 +12,7 @@ original github_models loop used).
+ from __future__ import annotations
+ 
+ from dataclasses import dataclass, field
+-from typing import Protocol, runtime_checkable
++from typing import Callable, Protocol, runtime_checkable
+ 
+ from dev_harness.history import History, ToolCall
+ 
+@@ -33,7 +33,8 @@ class Provider(Protocol):
+     name: str   # short id used in logs + escalation agent_events ("ollama"|"github"|"anthropic")
+     model: str
+ 
+-    def chat_with_tools(self, history: History, tools: list[dict]) -> ProviderResult:
++    def chat_with_tools(self, history: History, tools: list[dict], on_text: Callable[[str], None] | None = None) -> ProviderResult:
+         """One blocking model call.  Raises on transport/HTTP failure (the loop
+-        decides whether to escalate or surface the error)."""
++        decides whether to escalate or surface the error). Providers may report
++        user-facing assistant text as it arrives through `on_text`."""
+         ...
+diff --git a/runtime/agents/dev_harness/loop.py b/runtime/agents/dev_harness/loop.py
+index 688f385e..8685d778 100644
+--- a/runtime/agents/dev_harness/loop.py
++++ b/runtime/agents/dev_harness/loop.py
+@@ -19,6 +19,7 @@ dev branch so the existing approval wiring keeps working unchanged.
+ from __future__ import annotations
+ 
+ import asyncio
++import inspect
+ import logging
+ import time
+ from typing import Awaitable, Callable
+@@ -98,15 +99,44 @@ class DevHarness:
+ 
+         state = HarnessState()
+         event_loop = asyncio.get_event_loop()
++        try:
++            parameters = inspect.signature(router.complete).parameters.values()
++            router_supports_live_text = any(
++                parameter.name == "on_text" or parameter.kind is inspect.Parameter.VAR_KEYWORD
++                for parameter in parameters
++            )
++        except (TypeError, ValueError):
++            router_supports_live_text = True
+ 
+         for _ in range(self.max_iterations):
+             state.turn += 1
+ 
+             # --- one model turn (blocking call + escalation, off the event loop) ---
++            text_queue: asyncio.Queue = asyncio.Queue()
++            end_of_call = object()
++
++            def publish_text(piece: str) -> None:
++                if piece:
++                    event_loop.call_soon_threadsafe(text_queue.put_nowait, piece)
++
++            def complete_turn():
++                try:
++                    if router_supports_live_text:
++                        return router.complete(history, tools, state, on_text=publish_text)
++                    return router.complete(history, tools, state)
++                finally:
++                    event_loop.call_soon_threadsafe(text_queue.put_nowait, end_of_call)
++
+             try:
+-                result, notices = await event_loop.run_in_executor(
+-                    None, router.complete, history, tools, state
+-                )
++                pending = event_loop.run_in_executor(None, complete_turn)
++                streamed_text = ""
++                while True:
++                    piece = await text_queue.get()
++                    if piece is end_of_call:
++                        break
++                    streamed_text += piece
++                    yield StreamChunk(type="content", content=piece)
++                result, notices = await pending
+             except Exception as e:  # transport/HTTP failure with no escalation path
+                 logger.error("[dev_harness] model call failed (turn %d): %s", state.turn, e, exc_info=True)
+                 if checkpoint is not None:
+@@ -140,8 +170,18 @@ class DevHarness:
+ 
+             # Stream any assistant prose (preamble before tools, or the final answer).
+             if result.text:
+-                for i in range(0, len(result.text), _STREAM_CHUNK_SIZE):
+-                    yield StreamChunk(type="content", content=result.text[i : i + _STREAM_CHUNK_SIZE])
++                # Ollama text already reached the client as it was generated.
++                # Emit only the remaining suffix (e.g. text after a suppressed
++                # text-format tool call) to avoid duplicating streamed prose.
++                if result.text.startswith(streamed_text):
++                    remaining_text = result.text[len(streamed_text):]
++                else:
++                    overlap = min(len(streamed_text), len(result.text))
++                    while overlap and not streamed_text.endswith(result.text[:overlap]):
++                        overlap -= 1
++                    remaining_text = result.text[overlap:]
++                for i in range(0, len(remaining_text), _STREAM_CHUNK_SIZE):
++                    yield StreamChunk(type="content", content=remaining_text[i : i + _STREAM_CHUNK_SIZE])
+ 
+             if not result.tool_calls:
+                 return  # model is done
+diff --git a/runtime/agents/dev_harness/router.py b/runtime/agents/dev_harness/router.py
+index 14cea88e..5f931832 100644
+--- a/runtime/agents/dev_harness/router.py
++++ b/runtime/agents/dev_harness/router.py
+@@ -22,6 +22,7 @@ import hashlib
+ import json
+ import logging
+ import os
++from typing import Callable
+ from dataclasses import dataclass, field
+ 
+ from dev_harness.base import ProviderResult, Provider
+@@ -80,13 +81,13 @@ class ModelRouter:
+         self._current_target: Provider | None = None
+ 
+     # -- public -------------------------------------------------------------
+-    def complete(self, history: History, tools: list[dict], state: HarnessState):
++    def complete(self, history: History, tools: list[dict], state: HarnessState, on_text: Callable[[str], None] | None = None):
+         """Run one assistant turn; returns (ProviderResult, [notice StreamChunks])."""
+         notices: list[StreamChunk] = []
+         provider = self._select(state, notices)
+ 
+         try:
+-            result = provider.chat_with_tools(history, tools)
++            result = provider.chat_with_tools(history, tools, on_text=on_text)
+         except Exception as e:
+             # Transport/HTTP failure: escalate once if we still can.
+             if not state.escalated and self._targets:
+@@ -94,6 +95,9 @@ class ModelRouter:
+                 logger.warning("[router] primary %s failed (%s); escalating to %s", provider.name, e, target.name)
+                 state.escalated = True
+                 notices.append(_escalation_chunk(provider.name, target.name, f"call failed: {e}"))
++                # The primary may have emitted a partial sentence before its
++                # transport failed. Keep fallback text buffered so the loop can
++                # remove any overlap once the complete fallback response exists.
+                 result = target.chat_with_tools(history, tools)
+             else:
+                 raise
+diff --git a/runtime/agents/main.py b/runtime/agents/main.py
+index fa9fd759..7e128751 100644
+--- a/runtime/agents/main.py
++++ b/runtime/agents/main.py
+@@ -2207,8 +2207,8 @@ async def _dev_harness_stream(
+     # the user sees anything.  Yield immediately so the proxy and client both
+     # know this stream is alive.
+     yield _event_sse({
+-        "type": "status",
+-        "content": "Preparing Code workspace…",
++        "type": "content",
++        "content": "I’ll get your Code workspace ready, then inspect the project and take the first useful step.",
+     })
+ 
+     checkpoint_session_id = request.session_id or uid
+@@ -2491,7 +2491,7 @@ async def _dev_harness_stream(
+         # report elapsed waits below without cancelling useful work.
+         yield _event_sse({
+             "type": "status",
+-            "content": f"Workspace ready. Waiting for {request.model}…",
++            "content": f"Your workspace is ready. Waiting for {request.model} to respond…",
+         })
+         stream = DevHarness().run(
+             history, DEV_TOOL_DEFINITIONS, _tool_executor, router,
+@@ -2511,8 +2511,9 @@ async def _dev_harness_stream(
+                     yield _event_sse({
+                         "type": "status",
+                         "content": (
+-                            f"Still waiting for {request.model} "
+-                            f"({waited_seconds}s). The model may be loading or queued."
++                            f"{request.model} has not responded yet "
++                            f"({waited_seconds}s). The request is still active; "
++                            "the model may be starting or busy."
+                         ),
+                     })
+                 else:
+diff --git a/runtime/agents/prompts/hivecode.py b/runtime/agents/prompts/hivecode.py
+index 120c1e09..d6c210c8 100644
+--- a/runtime/agents/prompts/hivecode.py
++++ b/runtime/agents/prompts/hivecode.py
+@@ -39,6 +39,7 @@ You work directly in an isolated sandbox at /workspace through these tools:
+ 5. **Verify your work.** After changing code, run it (run_command) or its tests, and fix what fails.
+ 6. **Stay in /workspace.** All paths are relative to /workspace. `.env`, `docker-compose.yml`, and security files are protected and cannot be written.
+ 7. **Be concise.** Let tool results speak; don't repeat file contents or command output unless it adds value.
++8. **Narrate useful next steps.** Before a tool call, when the action is not self-explanatory, give one short first-person sentence that says what you are checking or changing and why. Tie it to the user's request and the next concrete action (for example, "I’ll inspect the project scripts to find its build and test commands."). After a result, mention only a meaningful finding or a change in direction. Avoid generic filler such as "Starting code task", "Let me think", or "I’ll take a look", repeated status statements, and claims about work not yet performed. Tool events already show the exact command, so do not narrate every command. Keep progress statements separate from the final summary, and never present private chain-of-thought as narration.
+ 
+ ## Plan mode
+ If the user has enabled **plan mode**, mutating tools (write_file, edit_file, run_command, git) are blocked. Investigate with read/glob/grep, lay out your plan with TodoWrite, present it clearly, and ask the user to approve it (turn off plan mode) before you make changes.
+diff --git a/runtime/agents/providers/anthropic_provider.py b/runtime/agents/providers/anthropic_provider.py
+index 0dd0a783..5f509a74 100644
+--- a/runtime/agents/providers/anthropic_provider.py
++++ b/runtime/agents/providers/anthropic_provider.py
+@@ -130,7 +130,7 @@ class AnthropicProvider:
+     # ------------------------------------------------------------------ #
+     # Dev-harness adapter — single-turn tool call over the neutral history
+     # ------------------------------------------------------------------ #
+-    def chat_with_tools(self, history, tools: list[dict[str, Any]]):
++    def chat_with_tools(self, history, tools: list[dict[str, Any]], on_text=None):
+         """One non-streaming Messages call; returns a neutral ProviderResult.
+ 
+         Anthropic already hands back tool args as a dict (tool_use.input) and
+@@ -167,7 +167,10 @@ class AnthropicProvider:
+                         args=getattr(block, "input", {}) or {},
+                     )
+                 )
+-        return ProviderResult(text="".join(text_parts), tool_calls=calls, malformed_args=False)
++        text = "".join(text_parts)
++        if on_text is not None and text:
++            on_text(text)
++        return ProviderResult(text=text, tool_calls=calls, malformed_args=False)
+ 
+     # ------------------------------------------------------------------ #
+     # Non-streaming
+diff --git a/runtime/agents/providers/github_models_provider.py b/runtime/agents/providers/github_models_provider.py
+index 81ec1ff9..eaf6954f 100644
+--- a/runtime/agents/providers/github_models_provider.py
++++ b/runtime/agents/providers/github_models_provider.py
+@@ -307,7 +307,7 @@ class GitHubProvider:
+         self._inner = GitHubModelsProvider(user_id=user_id, model=model)
+         self.model = model
+ 
+-    def chat_with_tools(self, history, tools: list[dict]):
++    def chat_with_tools(self, history, tools: list[dict], on_text=None):
+         import urllib.request
+         import uuid as _uuid
+         from dev_harness.base import ProviderResult
+@@ -334,6 +334,8 @@ class GitHubProvider:
+ 
+         message = body["choices"][0].get("message", {})
+         text = message.get("content") or ""
++        if on_text is not None and text:
++            on_text(text)
+         calls: list = []
+         malformed = False
+         for tc in message.get("tool_calls") or []:
+diff --git a/runtime/agents/providers/ollama_provider.py b/runtime/agents/providers/ollama_provider.py
+index e4718a96..7d6c2060 100644
+--- a/runtime/agents/providers/ollama_provider.py
++++ b/runtime/agents/providers/ollama_provider.py
+@@ -16,6 +16,7 @@ from __future__ import annotations
+ import logging
+ import os
+ import uuid
++from typing import Callable
+ 
+ import requests
+ 
+@@ -149,7 +150,7 @@ class OllamaProvider:
+             output_tokens=QWEN_OUTPUT_RESERVE,
+         )
+ 
+-    def chat_with_tools(self, history: History, tools: list[dict]) -> ProviderResult:
++    def chat_with_tools(self, history: History, tools: list[dict], on_text: Callable[[str], None] | None = None) -> ProviderResult:
+         import json as _json
+         from providers.streaming import (
+             DEFAULT_FIRST_BUDGET, DEFAULT_IDLE_BUDGET, StreamWatchdog,
+@@ -188,12 +189,20 @@ class OllamaProvider:
+             lines = (_json.loads(raw.decode("utf-8")) for raw in resp.iter_lines() if raw)
+             text_parts: list[str] = []
+             native: list[dict] = []
++            text_markup_seen = False
+             for obj in StreamWatchdog(
+                 lines, first_budget=first_budget, idle_budget=idle_budget,
+             ):
+                 message = obj.get("message") or {}
+                 if message.get("content"):
+-                    text_parts.append(str(message["content"]))
++                    piece = str(message["content"])
++                    text_parts.append(piece)
++                    # Qwen can place tool calls in its text channel. Do not leak
++                    # markup into the conversation; once a markup marker appears,
++                    # let the cleaned result be emitted by the harness at turn end.
++                    text_markup_seen = text_markup_seen or "<" in piece
++                    if on_text is not None and not text_markup_seen:
++                        on_text(piece)
+                 # Captured whole, not incrementally: verified against the live endpoint on
+                 # 2026-10-06 — the tool call arrives complete in a single chunk with
+                 # `arguments` already parsed, and the final `done` chunk does not repeat it.
+diff --git a/src/lib/workspace-outputs.ts b/src/lib/workspace-outputs.ts
+index d6014006..e1038bc4 100644
+--- a/src/lib/workspace-outputs.ts
++++ b/src/lib/workspace-outputs.ts
+@@ -53,7 +53,7 @@ export function activityLabel(value: string): string {
+   if (/validating.*html|validating.*output/.test(lower)) return "Validating output";
+   if (/saving.*(html|output|artifact)/.test(lower)) return "Saving output";
+   if (/research mode:.*activat|librarian agent|grounding.*web/.test(lower)) return "Researching";
+-  if (/coordinator.*(launch|start)|starting.*code/.test(lower)) return "Starting code task";
++  if (/coordinator.*(launch|start)|starting.*code/.test(lower)) return "Setting up your Code task";
+   if (/architect.*(plan|design)|implementation plan/.test(lower)) return "Planning implementation";
+   if (/devops.*(environment|check)|checking out/.test(lower)) return "Preparing workspace";
+   if (/runtime is still waiting|since the last server update/.test(lower)) return "Waiting for update";

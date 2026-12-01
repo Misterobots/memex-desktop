@@ -1,0 +1,24 @@
+{
+  "format": "agent-build/1",
+  "id": "build-2026-10-02-generalist-draft",
+  "name": "The Generalist",
+  "intent": "Balanced reasoning, agency, and compatibility; speed keeps responses snappy.",
+  "seat": "coordinator",
+  "persona": null,
+  "model": { "engine": "ollama", "model": "deepseek-ai/DeepSeek-V3:latest" },
+  "gear": {
+    "weapon": "deepseek-ai/DeepSeek-V3",
+    "amulet": "composio-community/awesome-claude-plugins",
+    "helm": "thedotmack/claude-mem",
+    "knowledge": "Manavarya09/design-extract",
+    "chest": "multica-ai/andrej-karpathy-skills",
+    "ring1": "anthropics/skills",
+    "gloves": "punkpeye/awesome-mcp-servers",
+    "ring2": "headroomlabs-ai/headroom",
+    "boots": "wshobson/agents",
+    "integrations": "feder-cr/invisible_playwright_mcp",
+    "defense": "kenryu42/cc-safety-net",
+    "belt": ["deepseek-ai/DeepSeek-V3", "deepseek-ai/DeepSeek-R1", "deepseek-ai/DeepSeek-V2"]
+  },
+  "catalog": { "format": "unfurl-catalog/1", "forkCommit": "d413cacfcafd5f363927ddcad534445389fbc6d3", "upstreamDataVersion": 76 }
+}

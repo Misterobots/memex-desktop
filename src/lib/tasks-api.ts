@@ -5,7 +5,7 @@
  */
 import { getAgentRuntime } from "./runtime-urls";
 import { apiFetch } from "./api-fetch";
-import type { Task, TaskWorker } from "../types/memex";
+import type { EventType, MessageEvent, Task, TaskWorker } from "../types/memex";
 
 export type TaskUpdate = Partial<Pick<Task, "title" | "scope" | "branch">> & { prompt?: string };
 export interface TaskMutationResult { ok: boolean; status: number; error?: string; }
@@ -58,7 +58,7 @@ export type TaskFilter = "all" | "active" | "attention" | "completed";
 /** Client-side board filters keep the server contract backwards-compatible. */
 export function filterTasks(tasks: Task[], filter: TaskFilter): Task[] {
   if (filter === "active") return tasks.filter((task) => task.status === "queued" || task.status === "running");
-  if (filter === "attention") return tasks.filter((task) => task.status === "failed" || task.status === "needs_input" || task.approval_state === "pending");
+  if (filter === "attention") return tasks.filter((task) => task.status === "failed" || task.status === "needs_input" || task.status === "awaiting_judgment" || task.approval_state === "pending");
   if (filter === "completed") return tasks.filter((task) => task.status === "completed" || task.status === "cancelled");
   return tasks;
 }
@@ -120,21 +120,69 @@ export interface TaskEvent {
   payload: Record<string, unknown>;
 }
 
-export async function getTaskEvents(id: string, afterSeq = -1): Promise<TaskEvent[]> {
+/**
+ * Convert durable task events into the renderer's regular activity contract.
+ * This keeps a Task opened mid-run truthful: it replays exactly the events the
+ * coordinator persisted, instead of synthesising worker progress from status.
+ */
+export function taskEventsToMessageEvents(events: TaskEvent[]): MessageEvent[] {
+  const typeMap: Record<string, EventType> = {
+    tool_start: "tool_call_start",
+    tool_result: "tool_call_result",
+    content: "message",
+    error: "log",
+    work_item_error: "status",
+    objection: "status",
+    proof_candidate: "status",
+    expert_consult: "status",
+    consult_evidence: "status",
+  };
+  const known = new Set<EventType>([
+    "artifact", "message", "status", "thought", "response", "log",
+    "agent_event", "clarification_card", "tool_call_start", "tool_call_result",
+  ]);
+  return [...events]
+    .sort((left, right) => left.seq - right.seq)
+    .map((event) => {
+      const payload = event.payload && typeof event.payload === "object" ? event.payload : {};
+      const rawType = event.type || "status";
+      const type = typeMap[rawType] ?? (known.has(rawType as EventType) ? rawType as EventType : "log");
+      const toolName = typeof payload.tool_name === "string" ? payload.tool_name : "Command";
+      const content = typeof payload.content === "string" ? payload.content
+        : rawType === "tool_start" ? `${toolName} started.`
+        : rawType === "tool_result" ? `${toolName} completed.`
+        : "";
+      const receivedAt = Number.isFinite(Date.parse(event.ts)) ? Date.parse(event.ts) : undefined;
+      return {
+        type,
+        content,
+        agent_name: typeof payload.agent_name === "string" ? payload.agent_name : undefined,
+        pioneer_name: typeof payload.pioneer_name === "string" ? payload.pioneer_name : undefined,
+        data: { type: rawType, ...payload },
+        receivedAt,
+      };
+    });
+}
+
+export async function getTaskEventsDetailed(id: string, afterSeq = -1): Promise<{ events: TaskEvent[]; ok: boolean; status: number }> {
   try {
     const r = await apiFetch(
       `${getAgentRuntime()}/v1/tasks/${encodeURIComponent(id)}/events?after_seq=${afterSeq}`,
       { signal: AbortSignal.timeout(8000) },
     );
-    if (!r.ok) return [];
+    if (!r.ok) return { events: [], ok: false, status: r.status };
     const data = await r.json();
-    return Array.isArray(data?.events) ? data.events.filter((event: unknown): event is TaskEvent =>
+    const events = Array.isArray(data?.events) ? data.events.filter((event: unknown): event is TaskEvent =>
       !!event && typeof event === "object" && typeof (event as TaskEvent).run_id === "string" &&
       typeof (event as TaskEvent).seq === "number" && typeof (event as TaskEvent).type === "string"
     ) : [];
-  } catch {
-    return [];
-  }
+    return { events, ok: true, status: r.status };
+  } catch { return { events: [], ok: false, status: 0 }; }
+}
+
+/** Backwards-compatible helper for consumers that intentionally treat unavailable history as empty. */
+export async function getTaskEvents(id: string, afterSeq = -1): Promise<TaskEvent[]> {
+  return (await getTaskEventsDetailed(id, afterSeq)).events;
 }
 
 /** Update mutable task metadata/prompt without changing its approval state. */

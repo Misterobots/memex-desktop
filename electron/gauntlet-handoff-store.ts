@@ -66,7 +66,18 @@ const ALLOWED: Record<GauntletHandoffStatus, GauntletHandoffStatus[]> = {
 
 export class GauntletHandoffStore {
   private readonly path: string;
+  /** Called after a packet is created or its status changes; the runtime mirrors it as a work item (plan C3). */
+  private statusListener?: (record: GauntletHandoff) => void;
   constructor(userData: string) { this.path = join(userData, "gauntlet-handoffs.jsonl"); }
+
+  onStatusChange(listener: (record: GauntletHandoff) => void): void { this.statusListener = listener; }
+
+  /** Every packet, newest first (used for the one-time work-item migration). */
+  list(): GauntletHandoff[] { return this.all(); }
+
+  private notify(record: GauntletHandoff): void {
+    try { this.statusListener?.(record); } catch (error) { console.error("[gauntlet-handoffs] status listener failed:", error); }
+  }
 
   create(input: NewGauntletHandoff): GauntletHandoff {
     const now = new Date().toISOString();
@@ -78,6 +89,7 @@ export class GauntletHandoffStore {
       ...input,
     };
     this.append(record);
+    this.notify(record);
     return record;
   }
 
@@ -90,15 +102,17 @@ export class GauntletHandoffStore {
     return this.patch(id, { status: "accepted", owner, acceptedAt: new Date().toISOString(), nextAction: "Coordinate a builder handoff against the preserved quality bar." });
   }
 
-  /** Reopen a user-stopped checkpoint without replacing its original contract. */
+  /** Reopen a paused checkpoint without replacing its original contract. */
   resume(id: string, clarification: string, owner = "desktop coordinator"): GauntletHandoff | null {
     const existing = this.get(id);
-    if (!existing || existing.status !== "cancelled") return null;
+    if (!existing || !["cancelled", "needs_input"].includes(existing.status)) return null;
     const note = clarification.trim();
     return this.patch(id, {
       status: "accepted", owner, acceptedAt: new Date().toISOString(),
       clarifications: note ? [...existing.clarifications, note] : existing.clarifications,
-      nextAction: "Coordinator is resuming from the preserved goal with the new context.",
+      nextAction: existing.status === "needs_input"
+        ? "Coordinator is resuming from the preserved goal, quality bar, and critic evidence with the added context."
+        : "Coordinator is resuming from the preserved goal with the new context.",
     });
   }
 
@@ -118,6 +132,7 @@ export class GauntletHandoffStore {
     if (mutable.status && mutable.status !== existing.status && !ALLOWED[existing.status].includes(mutable.status)) return null;
     const updated: GauntletHandoff = { ...existing, ...mutable, updatedAt: new Date().toISOString() };
     this.append({ id, _patch: true, ...mutable, updatedAt: updated.updatedAt });
+    if (mutable.status && mutable.status !== existing.status) this.notify(updated);
     return updated;
   }
 

@@ -41,7 +41,8 @@ export default defineConfig({
         },
       },
     ]),
-    renderer(),
+    // The renderer plugin swaps Node built-ins for CJS shims, which breaks node:http in tests.
+    ...(process.env.VITEST ? [] : [renderer()]),
   ],
 
   resolve: {

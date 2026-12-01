@@ -1,0 +1,44 @@
+{
+  "format": "memex-wiki/1",
+  "sections": [
+    {
+      "title": "Start here",
+      "pages": [
+        { "slug": "index", "title": "Welcome" },
+        { "slug": "getting-started", "title": "Getting started" },
+        { "slug": "modes", "title": "Chat, Code and the modes" }
+      ]
+    },
+    {
+      "title": "Agents and teams",
+      "pages": [
+        { "slug": "agents", "title": "Agents" },
+        { "slug": "teams", "title": "Teams" },
+        { "slug": "workflows", "title": "Workflows" },
+        { "slug": "lessons", "title": "Lessons" },
+        { "slug": "experts", "title": "Domain experts" },
+        { "slug": "bundles", "title": "Sharing teams (.memexteam)" },
+        { "slug": "external-agents", "title": "Claude Code and Codex members" }
+      ]
+    },
+    {
+      "title": "Working with runs",
+      "pages": [
+        { "slug": "runs-and-review", "title": "Runs, review and judgment" },
+        { "slug": "cli-and-mcp", "title": "The memex CLI and MCP server" },
+        { "slug": "search-and-shortcuts", "title": "Search and shortcuts" },
+        { "slug": "settings", "title": "Settings reference" },
+        { "slug": "troubleshooting", "title": "Troubleshooting" }
+      ]
+    },
+    {
+      "title": "Contributors",
+      "pages": [
+        { "slug": "architecture", "title": "Architecture" },
+        { "slug": "modules-and-specs", "title": "Modules and spec files" },
+        { "slug": "development", "title": "Building and testing" },
+        { "slug": "writing-docs", "title": "Writing these docs" }
+      ]
+    }
+  ]
+}

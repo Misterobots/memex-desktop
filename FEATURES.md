@@ -4,6 +4,8 @@ Reconciled 2026-08-26 against the current `memex-desktop` renderer/Electron shel
 
 Terminology note (2026-09-05): the desktop calls the multi-agent mode **Collective**. Legacy `swarm` storage/request values, `/swarm`, and `swarm_mode` remain compatible. See `UI_REVIEW.md` for the latest validation results and unresolved release checks; the dated snapshot below is historical.
 
+Mode contract note (2026-09-22): the runtime routes on request **flags only** — the desktop never sends a mode string — so `MODE_FLAGS` in `src/types/memex.ts` is the whole client/runtime contract. The Code workspace now has a **Code** mode of its own (`dev_mode` alone: the single project loop that calls Pioneers as the scope needs them), and **Collective** means perspective research (`swarm_mode` + `research_mode`). Before this, Code offered only Collective and Gauntlet and no desktop mode carried both flags, which made Perspective Research Mode unreachable from the client.
+
 This document is the current feature baseline. It distinguishes:
 
 - **Shipped** — implementation exists in the current source and has a clear product surface.
@@ -87,7 +89,8 @@ The remaining parity work is concentrated in five areas:
 
 | Capability | Status | Impact |
 |---|---|---|
-| Research mode and perspective matrix | **Shipped** | Multi-lens research and synthesis workflow. |
+| Collective perspective research | **Shipped** | The coordinator spins up domain-grounded Pioneer perspectives (technical, economic, ethical, legal, …) on one question and reconciles them into a convergent/divergent matrix with arguments for and against. Selected by `swarm_mode` **and** `research_mode` together; either flag alone is a build orchestration or a single librarian pass, not a Collective. |
+| Research mode | **Shipped** | Single-agent web and documentation research with synthesis. |
 | Design and mockup mode | **Shipped** | HTML visual generation and design workflow. |
 | Product workshop / discovery mode | **Shipped** | Guided product brief and follow-up continuation. |
 | MemPalace semantic memory | **Shipped** | Durable semantic recall beyond a single project. |
@@ -95,6 +98,24 @@ The remaining parity work is concentrated in five areas:
 | Langfuse observability | **Shipped** | Traces, token usage, latency, and process-reward visibility. |
 | CAD / fabrication workflow | **Shipped / specialized** | CAD render/export, approval-gated print workflow, and paired remote review. |
 | Goals and scheduled tasks | **Shipped / specialized** | Persistent goals, plans, scheduled triggers, and task continuation. |
+
+### 6. Agent platform (0.1.214, 2026-11-20)
+
+Plan: [docs/AGENT_PLATFORM_EXECUTION_PLAN.md](docs/AGENT_PLATFORM_EXECUTION_PLAN.md). Formats: [docs/specs/](docs/specs/).
+
+| Capability | Status | Impact |
+|---|---|---|
+| Agents and teams as specs | **Shipped** | Every agent and team, built-ins included, is a YAML spec shipped by a module (`core`, `collective`, `gauntlet`). Agent Builder and the Teams editor save user overlays; the runtime uses them on the next run. |
+| Work items | **Shipped** | Workers claim, block, hand off and close durable work items with a reason and a structured return block. A restart reopens what was in flight. |
+| Lessons | **Shipped** | Each role learns lessons from its runs; view, edit, pin, retire and promote them to team culture or project guidance in Agents > Lessons. |
+| Proof and judge | **Shipped** | A verified run is a candidate until you (or the judge agent, if chosen) accept it. |
+| Domain experts | **Shipped** | Read-only experts that teams consult and that cite their sources; enforced in code. |
+| `memex` CLI and MCP server | **Shipped** | Start, watch, steer and abort runs from a terminal or from Claude Code (`memex mcp`). |
+| Workflows | **Shipped** | A team can declare its own step-by-step workflow; the orchestrator runs it, one work item per step. |
+| Watchdogs, peer policy, honest status | **Shipped** | Timed checks on runs, limits on what members may do to each other's work, and a run status that says "unknown" instead of guessing. |
+| Team bundles | **Shipped** | Export a team as a `.memexteam` file and install one with a preview and per-skill approval. |
+| Global search for agents | **Shipped** | Ctrl+K finds agent and team specs and role lessons. |
+| Claude Code and Codex team members | **Partial** | Built in a hardened sandbox (worktree only, provider-only network, caps, consent). Needs the harness image built once; the containment test suite has not run yet. |
 
 ## Remaining work, grouped by impact
 
